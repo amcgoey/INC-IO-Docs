@@ -91,7 +91,7 @@ function sha256Hex(input: string): string {
 /**
  * Recursively canonicalizes JSON values by sorting object keys so digests are deterministic.
  */
-export function canonicalJsonStringify(value: unknown): string {
+function canonicalJsonStringify(value: unknown): string {
   if (value === null || typeof value !== 'object') {
     return JSON.stringify(value);
   }

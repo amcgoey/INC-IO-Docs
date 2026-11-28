@@ -15,7 +15,7 @@ import type { TransformedMigrationRow } from './plan-transforms';
 
 const MUSTACHE_TOKEN_REGEX = /\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g;
 
-export function extractTemplateTokenPaths(template: string): string[][] {
+function extractTemplateTokenPaths(template: string): string[][] {
   const paths: string[][] = [];
   const seen = new Set<string>();
   let match: RegExpExecArray | null;
@@ -48,7 +48,7 @@ function findOptionTuple(
   );
 }
 
-export function evaluateIdentityTemplate(params: {
+function evaluateIdentityTemplate(params: {
   template: string;
   fields: Readonly<Record<string, string | null>>;
   schema: DocumentTypeSchemaSnapshot;

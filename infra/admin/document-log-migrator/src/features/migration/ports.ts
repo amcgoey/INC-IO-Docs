@@ -115,6 +115,7 @@ export const MigrationWarningSchema = Type.Object({
     Type.Literal('unmapped_header'),
     Type.Literal('ambiguous_target_log'),
     Type.Literal('target_log_unavailable'),
+    Type.Literal('secondary_source_conflict'),
   ]),
   message: Type.String(),
   sheetName: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
@@ -122,6 +123,17 @@ export const MigrationWarningSchema = Type.Object({
   details: Type.Optional(Type.Union([Type.Record(Type.String(), Type.Unknown()), Type.Undefined()])),
 });
 export type MigrationWarning = Static<typeof MigrationWarningSchema>;
+
+export const OptionCandidateMappingSchema = Type.Object({
+  rawValue: Type.String(),
+  proposedKey: Type.String(),
+  matchedBy: Type.Union([
+    Type.Literal('target_option'),
+    Type.Literal('alias_dictionary'),
+    Type.Literal('proposed'),
+  ]),
+});
+export type OptionCandidateMapping = Static<typeof OptionCandidateMappingSchema>;
 
 export const InspectedLegacyRowSchema = Type.Object({
   rowNumber: Type.Number(),
@@ -143,6 +155,10 @@ export const DraftMigrationPlanSchema = Type.Object({
   statusMappings: Type.Record(Type.String(), Type.String()),
   actionMappings: Type.Record(Type.String(), Type.String()),
   contactCandidates: Type.Array(Type.String()),
+  optionMappings: Type.Record(
+    Type.String(),
+    Type.Record(Type.String(), OptionCandidateMappingSchema)
+  ),
   rowCount: Type.Number(),
 });
 export type DraftMigrationPlan = Static<typeof DraftMigrationPlanSchema>;

@@ -15,6 +15,7 @@ import type {
   LogMigrationPort,
   MigrationPlan,
   MigrationWarning,
+  OptionCandidateMapping,
   PlanMigrationRequest,
   PlanMigrationResult,
   TargetLogEntrySummary,
@@ -23,7 +24,11 @@ import type {
   TargetWriteMode,
   Tier1ValidationError,
 } from './ports';
-import { getMigrationProfile, type MigrationProfile } from './profiles/submittal-arch';
+import {
+  getMigrationProfile,
+  type MigrationProfile,
+  type SecondarySourceProfile,
+} from './profiles';
 import { computeCanonicalDigest } from './canonical-digest';
 import { getPresetDefinition, transformInspectedRows } from './plan-transforms';
 import {
@@ -75,17 +80,28 @@ function isIgnoredHeader(headerName: string, profile: MigrationProfile): boolean
   return profile.ignoredHeaderPrefixes.some((prefix) => lower.startsWith(prefix));
 }
 
-function findPrimarySheet(
+function findSheetByNames(
   sheets: readonly LegacyGridSheet[],
-  profile: MigrationProfile
-): LegacyGridSheet {
-  for (const candidateName of profile.primaryTabNames) {
+  candidateNames: readonly string[]
+): LegacyGridSheet | undefined {
+  for (const candidateName of candidateNames) {
     const match = sheets.find(
       (s) => s.title.trim().toLowerCase() === candidateName.toLowerCase()
     );
     if (match) {
       return match;
     }
+  }
+  return undefined;
+}
+
+function findPrimarySheet(
+  sheets: readonly LegacyGridSheet[],
+  profile: MigrationProfile
+): LegacyGridSheet {
+  const match = findSheetByNames(sheets, profile.primaryTabNames);
+  if (match) {
+    return match;
   }
   if (sheets.length > 0) {
     return sheets[0]!;
@@ -95,7 +111,8 @@ function findPrimarySheet(
 
 function detectHeaderRow(
   rows: readonly LegacyGridRow[],
-  profile: MigrationProfile
+  headerMappings: Readonly<Record<string, string>>,
+  ignoredFilter?: MigrationProfile
 ): {
   headerRowIndex: number;
   mappedColumns: Array<{ columnIndex: number; headerName: string; fieldKey: string }>;
@@ -112,7 +129,7 @@ function detectHeaderRow(
     let score = 0;
     for (const cell of row.cells) {
       const text = getCellText(cell).toLowerCase();
-      if (text && profile.headerMappings[text]) {
+      if (text && headerMappings[text]) {
         score++;
       }
     }
@@ -137,11 +154,11 @@ function detectHeaderRow(
     if (!headerName) {
       continue;
     }
-    if (isIgnoredHeader(headerName, profile)) {
+    if (ignoredFilter && isIgnoredHeader(headerName, ignoredFilter)) {
       ignoredHeaders.push(headerName);
       continue;
     }
-    const fieldKey = profile.headerMappings[headerName.toLowerCase()];
+    const fieldKey = headerMappings[headerName.toLowerCase()];
     if (fieldKey) {
       mappedColumns.push({ columnIndex: cell.columnIndex, headerName, fieldKey });
       mappedRecord[headerName] = fieldKey;
@@ -157,6 +174,76 @@ function detectHeaderRow(
     ignoredHeaders,
     unmappedHeaders,
   };
+}
+
+interface ExtractedSheetData {
+  skippedBlankOrErrorRows: number;
+  rows: InspectedLegacyRow[];
+  warnings: MigrationWarning[];
+}
+
+function extractSheetRows(
+  sheet: LegacyGridSheet,
+  headerRowIndex: number,
+  mappedColumns: ReadonlyArray<{ columnIndex: number; headerName: string; fieldKey: string }>,
+  linkFieldKey?: string
+): ExtractedSheetData {
+  const writableInputCols = linkFieldKey
+    ? mappedColumns.filter((c) => c.fieldKey !== linkFieldKey)
+    : [...mappedColumns];
+  const linkCol = linkFieldKey ? mappedColumns.find((c) => c.fieldKey === linkFieldKey) : undefined;
+
+  let skippedBlankOrErrorRows = 0;
+  const rows: InspectedLegacyRow[] = [];
+  const warnings: MigrationWarning[] = [];
+
+  for (let i = headerRowIndex + 1; i < sheet.rows.length; i++) {
+    const row = sheet.rows[i]!;
+    const cellByCol = new Map<number, LegacyGridCell>();
+    for (const cell of row.cells) {
+      cellByCol.set(cell.columnIndex, cell);
+    }
+
+    const hasWritableData = writableInputCols.some(
+      (col) => !isBlankOrSheetError(getCellText(cellByCol.get(col.columnIndex)))
+    );
+    if (!hasWritableData) {
+      skippedBlankOrErrorRows++;
+      continue;
+    }
+
+    const fields: Record<string, string | null> = {};
+    for (const col of writableInputCols) {
+      const text = getCellText(cellByCol.get(col.columnIndex));
+      fields[col.fieldKey] = text.length > 0 ? text : null;
+    }
+
+    const linkCell = linkCol ? cellByCol.get(linkCol.columnIndex) : undefined;
+    const link = linkCell?.link ?? null;
+
+    if (linkCell?.linkAnomaly) {
+      warnings.push({
+        code: 'link_anomaly',
+        sheetName: sheet.title,
+        rowNumber: row.rowNumber,
+        message: `Link anomaly (${linkCell.linkAnomaly}) on row ${row.rowNumber} of "${sheet.title}".`,
+        details: {
+          linkAnomaly: linkCell.linkAnomaly,
+          ...(linkCell.candidateLinks ? { candidateLinks: linkCell.candidateLinks } : {}),
+        },
+      });
+    }
+
+    rows.push({
+      rowNumber: row.rowNumber,
+      fields,
+      link,
+      ...(linkCell?.linkAnomaly !== undefined ? { linkAnomaly: linkCell.linkAnomaly } : {}),
+      ...(linkCell?.candidateLinks !== undefined ? { candidateLinks: linkCell.candidateLinks } : {}),
+    });
+  }
+
+  return { skippedBlankOrErrorRows, rows, warnings };
 }
 
 function inspectViewTabs(
@@ -289,6 +376,251 @@ function collectDeviations(
   };
 }
 
+const KEY_STOP_WORDS = new Set(['and', 'of', 'the', 'co', 'inc', 'llc', 'ltd']);
+
+function proposeCleanOptionKey(rawValue: string, usedKeysLower: Set<string>): string {
+  const words = rawValue
+    .replace(/[^a-zA-Z0-9\s]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length > 0);
+
+  let baseKey: string;
+  if (words.length === 0) {
+    baseKey = 'KEY';
+  } else if (words.length === 1) {
+    const word = words[0]!;
+    baseKey = word.length <= 8 ? word.toUpperCase() : word.slice(0, 6).toUpperCase();
+  } else {
+    const significant = words.filter((w) => !KEY_STOP_WORDS.has(w.toLowerCase()));
+    const sourceWords = significant.length > 0 ? significant : words;
+    baseKey = sourceWords.map((w) => w[0]!.toUpperCase()).join('');
+  }
+
+  let candidate = baseKey;
+  let suffix = 2;
+  while (usedKeysLower.has(candidate.toLowerCase())) {
+    candidate = `${baseKey}${suffix}`;
+    suffix++;
+  }
+  usedKeysLower.add(candidate.toLowerCase());
+  return candidate;
+}
+
+function collectOptionCandidates(
+  rows: readonly InspectedLegacyRow[],
+  optionSourceFieldMap: Readonly<Record<string, string>> | undefined,
+  candidatesBySource: Map<string, Set<string>>
+): void {
+  if (!optionSourceFieldMap) {
+    return;
+  }
+  for (const row of rows) {
+    for (const [fieldKey, sourceKey] of Object.entries(optionSourceFieldMap)) {
+      const val = row.fields[fieldKey]?.trim();
+      if (!val) {
+        continue;
+      }
+      let set = candidatesBySource.get(sourceKey);
+      if (!set) {
+        set = new Set<string>();
+        candidatesBySource.set(sourceKey, set);
+      }
+      set.add(val);
+    }
+  }
+}
+
+function resolveOptionMappings(
+  candidatesBySource: ReadonlyMap<string, ReadonlySet<string>>,
+  target: TargetLogResolution,
+  aliasDictionaries: Readonly<Record<string, Record<string, string[]>>>
+): Record<string, Record<string, OptionCandidateMapping>> {
+  const result: Record<string, Record<string, OptionCandidateMapping>> = {};
+
+  for (const [sourceKey, candidates] of candidatesBySource.entries()) {
+    const targetTuples = target.status === 'ready' ? (target.optionTables[sourceKey] ?? []) : [];
+    const targetLookup = new Map<string, string>();
+    const usedKeysLower = new Set<string>();
+
+    for (const tuple of targetTuples) {
+      usedKeysLower.add(tuple.key.trim().toLowerCase());
+      targetLookup.set(tuple.key.trim().toLowerCase(), tuple.key);
+      if (tuple.name) {
+        targetLookup.set(tuple.name.trim().toLowerCase(), tuple.key);
+      }
+    }
+
+    const aliasDict = aliasDictionaries[sourceKey] ?? {};
+    const aliasLookup = new Map<string, string>();
+    for (const [canonicalKey, aliases] of Object.entries(aliasDict)) {
+      usedKeysLower.add(canonicalKey.trim().toLowerCase());
+      aliasLookup.set(canonicalKey.trim().toLowerCase(), canonicalKey);
+      for (const alias of aliases) {
+        const trimmed = alias.trim().toLowerCase();
+        if (trimmed && !aliasLookup.has(trimmed)) {
+          aliasLookup.set(trimmed, canonicalKey);
+        }
+      }
+    }
+
+    const mappingsForSource: Record<string, OptionCandidateMapping> = {};
+    for (const rawValue of [...candidates].sort()) {
+      const normalized = rawValue.trim().toLowerCase();
+      const targetMatch = targetLookup.get(normalized);
+      if (targetMatch) {
+        mappingsForSource[rawValue] = {
+          rawValue,
+          proposedKey: targetMatch,
+          matchedBy: 'target_option',
+        };
+        continue;
+      }
+
+      const aliasMatch = aliasLookup.get(normalized);
+      if (aliasMatch) {
+        mappingsForSource[rawValue] = {
+          rawValue,
+          proposedKey: aliasMatch,
+          matchedBy: 'alias_dictionary',
+        };
+        continue;
+      }
+
+      mappingsForSource[rawValue] = {
+        rawValue,
+        proposedKey: proposeCleanOptionKey(rawValue, usedKeysLower),
+        matchedBy: 'proposed',
+      };
+    }
+
+    result[sourceKey] = mappingsForSource;
+  }
+
+  return result;
+}
+
+interface SecondaryExtraction {
+  source: SecondarySourceProfile;
+  sheetName: string;
+  rows: InspectedLegacyRow[];
+}
+
+function extractSecondarySources(
+  sheets: readonly LegacyGridSheet[],
+  profile: MigrationProfile
+): SecondaryExtraction[] {
+  const extractions: SecondaryExtraction[] = [];
+  for (const source of profile.secondarySources ?? []) {
+    const sheet = findSheetByNames(sheets, source.tabNames);
+    if (!sheet) {
+      continue;
+    }
+    const { headerRowIndex, mappedColumns } = detectHeaderRow(sheet.rows, source.headerMappings);
+    const extracted = extractSheetRows(sheet, headerRowIndex, mappedColumns);
+    extractions.push({
+      source,
+      sheetName: sheet.title,
+      rows: extracted.rows,
+    });
+  }
+  return extractions;
+}
+
+function normalizeComparableFieldValue(
+  fieldKey: string,
+  rawValue: string,
+  profile: MigrationProfile,
+  optionMappings: Readonly<Record<string, Record<string, OptionCandidateMapping>>>
+): string {
+  const sourceKey = profile.optionSourceFieldMap[fieldKey];
+  if (sourceKey) {
+    const mapped = optionMappings[sourceKey]?.[rawValue];
+    if (mapped && mapped.matchedBy !== 'proposed') {
+      return mapped.proposedKey.trim().toLowerCase();
+    }
+  }
+  return rawValue.trim().toLowerCase();
+}
+
+function reconcileSecondarySources(
+  primarySheetName: string,
+  primaryRows: readonly InspectedLegacyRow[],
+  secondaryExtractions: readonly SecondaryExtraction[],
+  profile: MigrationProfile,
+  optionMappings: Readonly<Record<string, Record<string, OptionCandidateMapping>>>
+): MigrationWarning[] {
+  const warnings: MigrationWarning[] = [];
+
+  for (const extraction of secondaryExtractions) {
+    const { source, sheetName, rows: secondaryRows } = extraction;
+    const secondaryByJoin = new Map<string, InspectedLegacyRow[]>();
+
+    for (const secRow of secondaryRows) {
+      const joinVal = secRow.fields[source.joinFieldKey]?.trim().toLowerCase();
+      if (!joinVal) {
+        continue;
+      }
+      const list = secondaryByJoin.get(joinVal) ?? [];
+      list.push(secRow);
+      secondaryByJoin.set(joinVal, list);
+    }
+
+    for (const primaryRow of primaryRows) {
+      const joinRaw = primaryRow.fields[source.joinFieldKey]?.trim();
+      if (!joinRaw) {
+        continue;
+      }
+      const matches = secondaryByJoin.get(joinRaw.toLowerCase());
+      if (!matches || matches.length === 0) {
+        continue;
+      }
+
+      for (const secRow of matches) {
+        for (const fieldKey of source.reconcileFieldKeys) {
+          const primaryVal = primaryRow.fields[fieldKey]?.trim();
+          const secondaryVal = secRow.fields[fieldKey]?.trim();
+          if (!primaryVal || !secondaryVal) {
+            continue;
+          }
+
+          const normPrimary = normalizeComparableFieldValue(
+            fieldKey,
+            primaryVal,
+            profile,
+            optionMappings
+          );
+          const normSecondary = normalizeComparableFieldValue(
+            fieldKey,
+            secondaryVal,
+            profile,
+            optionMappings
+          );
+          if (normPrimary !== normSecondary) {
+            warnings.push({
+              code: 'secondary_source_conflict',
+              sheetName: primarySheetName,
+              rowNumber: primaryRow.rowNumber,
+              message: `Disagreement between "${primarySheetName}" (row ${primaryRow.rowNumber}) and "${sheetName}" (row ${secRow.rowNumber}) for ${source.joinFieldKey} "${joinRaw}" on "${fieldKey}": "${primaryVal}" vs "${secondaryVal}".`,
+              details: {
+                joinFieldKey: source.joinFieldKey,
+                joinValue: joinRaw,
+                fieldKey,
+                primaryValue: primaryVal,
+                secondarySheetName: sheetName,
+                secondaryRowNumber: secRow.rowNumber,
+                secondaryValue: secondaryVal,
+              },
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return warnings;
+}
+
 /**
  * Pure Hexagonal domain service orchestrating DocumentLog migration inspection.
  */
@@ -301,7 +633,7 @@ export class LogMigrationService implements LogMigrationPort {
   async inspect(request: InspectMigrationRequest): Promise<InspectMigrationResult> {
     const profile = getMigrationProfile(request.documentTypeKey);
 
-    const [legacyGrid, target] = await Promise.all([
+    const [legacyGrid, target, aliasDictionaries] = await Promise.all([
       this.legacyReader.readSpreadsheetGrid({
         spreadsheetId: request.legacySpreadsheetId,
       }),
@@ -320,7 +652,7 @@ export class LogMigrationService implements LogMigrationPort {
       mappedRecord,
       ignoredHeaders,
       unmappedHeaders,
-    } = detectHeaderRow(primarySheet.rows, profile);
+    } = detectHeaderRow(primarySheet.rows, profile.headerMappings, profile);
 
     const warnings: MigrationWarning[] = [];
 
@@ -333,61 +665,39 @@ export class LogMigrationService implements LogMigrationPort {
       });
     }
 
-    const writableInputCols = mappedColumns.filter((c) => c.fieldKey !== profile.linkFieldKey);
-    const linkCol = mappedColumns.find((c) => c.fieldKey === profile.linkFieldKey);
+    const primaryExtracted = extractSheetRows(
+      primarySheet,
+      headerRowIndex,
+      mappedColumns,
+      profile.linkFieldKey
+    );
+    const { skippedBlankOrErrorRows, rows } = primaryExtracted;
+    warnings.push(...primaryExtracted.warnings);
 
-    let skippedBlankOrErrorRows = 0;
-    const rows: InspectedLegacyRow[] = [];
-    const contactSet = new Set<string>();
+    const secondaryExtractions = extractSecondarySources(legacyGrid.sheets, profile);
 
-    for (let i = headerRowIndex + 1; i < primarySheet.rows.length; i++) {
-      const row = primarySheet.rows[i]!;
-      const cellByCol = new Map<number, LegacyGridCell>();
-      for (const cell of row.cells) {
-        cellByCol.set(cell.columnIndex, cell);
-      }
-
-      const hasWritableData = writableInputCols.some(
-        (col) => !isBlankOrSheetError(getCellText(cellByCol.get(col.columnIndex)))
+    const candidatesBySource = new Map<string, Set<string>>();
+    collectOptionCandidates(rows, profile.optionSourceFieldMap, candidatesBySource);
+    for (const extraction of secondaryExtractions) {
+      collectOptionCandidates(
+        extraction.rows,
+        extraction.source.optionSourceFieldMap,
+        candidatesBySource
       );
-      if (!hasWritableData) {
-        skippedBlankOrErrorRows++;
-        continue;
-      }
-
-      const fields: Record<string, string | null> = {};
-      for (const col of writableInputCols) {
-        const text = getCellText(cellByCol.get(col.columnIndex));
-        fields[col.fieldKey] = text.length > 0 ? text : null;
-      }
-      if (fields.contact) {
-        contactSet.add(fields.contact);
-      }
-
-      const linkCell = linkCol ? cellByCol.get(linkCol.columnIndex) : undefined;
-      const link = linkCell?.link ?? null;
-
-      if (linkCell?.linkAnomaly) {
-        warnings.push({
-          code: 'link_anomaly',
-          sheetName: primarySheet.title,
-          rowNumber: row.rowNumber,
-          message: `Link anomaly (${linkCell.linkAnomaly}) on row ${row.rowNumber} of "${primarySheet.title}".`,
-          details: {
-            linkAnomaly: linkCell.linkAnomaly,
-            ...(linkCell.candidateLinks ? { candidateLinks: linkCell.candidateLinks } : {}),
-          },
-        });
-      }
-
-      rows.push({
-        rowNumber: row.rowNumber,
-        fields,
-        link,
-        ...(linkCell?.linkAnomaly !== undefined ? { linkAnomaly: linkCell.linkAnomaly } : {}),
-        ...(linkCell?.candidateLinks !== undefined ? { candidateLinks: linkCell.candidateLinks } : {}),
-      });
     }
+
+    const optionMappings = resolveOptionMappings(candidatesBySource, target, aliasDictionaries);
+    const contactCandidates = Object.keys(optionMappings.contacts ?? {}).sort();
+
+    warnings.push(
+      ...reconcileSecondarySources(
+        primarySheet.title,
+        rows,
+        secondaryExtractions,
+        profile,
+        optionMappings
+      )
+    );
 
     warnings.push(...inspectViewTabs(legacyGrid.sheets, profile));
 
@@ -420,7 +730,8 @@ export class LogMigrationService implements LogMigrationPort {
       columnMappings: mappedRecord,
       statusMappings: deviationResult.statusMappings,
       actionMappings: deviationResult.actionMappings,
-      contactCandidates: [...contactSet].sort(),
+      contactCandidates,
+      optionMappings,
       rowCount: rows.length,
     };
 
