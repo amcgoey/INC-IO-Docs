@@ -269,3 +269,261 @@ describe('LogMigrationService.inspect (Submittal Arch)', () => {
     expect(result.draftPlan.targetSpreadsheetId).toBeUndefined();
   });
 });
+
+describe('LogMigrationService.inspect (Submittal FF&E)', () => {
+  const readyTarget: TargetLogResolution = {
+    status: 'ready',
+    space: {
+      id: 'space-grundy',
+      typeId: 'projects',
+      name: 'Grundy Project',
+      abstractStorageId: 'drive-grundy',
+    },
+    spreadsheetId: 'target-ffe-sheet-1',
+    logName: 'Grundy Project Document Log',
+    optionTables: {
+      statuses: [
+        { key: 'Open', properties: { key: 'Open' } },
+        { key: 'Closed', properties: { key: 'Closed' } },
+      ],
+      actions: [
+        { key: 'REC', name: 'Received', properties: { key: 'REC', name: 'Received', suffix: '', order: '1' } },
+      ],
+      contacts: [
+        { key: 'INC', name: 'INC Architecture', properties: { key: 'INC', name: 'INC Architecture' } },
+      ],
+      vendors: [
+        { key: 'BM', name: 'Berman Falk', properties: { key: 'BM', name: 'Berman Falk' } },
+      ],
+    },
+  };
+
+  it('collects vendors from Log and Tag List, matches AliasDictionaries for contacts & vendors, proposes clean keys for unmatched entities, and flags Log vs Tag List disagreements without contact noise', async () => {
+    const legacyGrid: LegacySpreadsheetGrid = {
+      spreadsheetId: 'legacy-ffe-1',
+      sheets: [
+        {
+          sheetId: 1,
+          title: 'Log',
+          rows: [
+            {
+              rowNumber: 1,
+              cells: [
+                makeCell(0, 'Status'),
+                makeCell(1, 'Spec Tag'),
+                makeCell(2, 'Related Tag'),
+                makeCell(3, 'Revision'),
+                makeCell(4, 'Spec Title'),
+                makeCell(5, 'Vendor'),
+                makeCell(6, 'Date'),
+                makeCell(7, 'Contact'),
+                makeCell(8, 'Action'),
+                makeCell(9, 'Notes'),
+                makeCell(10, 'Link'),
+                makeCell(11, 'Calc File Name'),
+              ],
+            },
+            // Row 2: Vendor matches via AliasDictionary ('Berman Falk' -> 'BM'), Contact matches via AliasDictionary ('Benjamin West' -> 'BW'), agrees with Tag List
+            {
+              rowNumber: 2,
+              cells: [
+                makeCell(0, 'Open'),
+                makeCell(1, 'SE-101'),
+                makeCell(2, ''),
+                makeCell(3, '0'),
+                makeCell(4, 'Lounge Chair'),
+                makeCell(5, 'Berman Falk'),
+                makeCell(6, '260301'),
+                makeCell(7, 'Benjamin West'),
+                makeCell(8, 'REC'),
+                makeCell(9, 'Initial'),
+                makeCell(10, 'PDF', { link: 'https://drive.google.com/file/d/ffe1/view' }),
+                makeCell(11, 'SE-101-0 Berman Falk', { userEnteredFormula: '=B2&"-"&D2' }),
+              ],
+            },
+            // Row 3: Unmatched vendor ('Herman Miller') & unmatched contact ('Studio One'), disagrees with Tag List on Vendor & Spec Title
+            {
+              rowNumber: 3,
+              cells: [
+                makeCell(0, 'Open'),
+                makeCell(1, 'TB-202'),
+                makeCell(2, 'SE-101'),
+                makeCell(3, '1'),
+                makeCell(4, 'Dining Table'),
+                makeCell(5, 'Herman Miller'),
+                makeCell(6, '260302'),
+                makeCell(7, 'Studio One'),
+                makeCell(8, 'REC'),
+                makeCell(9, ''),
+                makeCell(10, 'PDF', { link: 'https://drive.google.com/file/d/ffe2/view' }),
+              ],
+            },
+          ],
+        },
+        {
+          sheetId: 2,
+          title: 'Tag List',
+          rows: [
+            {
+              rowNumber: 1,
+              cells: [
+                makeCell(0, 'Spec Tag'),
+                makeCell(1, 'Spec Title'),
+                makeCell(2, 'Vendor Names'),
+              ],
+            },
+            // Matches Log row 2 (BM == Berman Falk via alias/target, Lounge Chair == Lounge Chair) -> NO conflict
+            {
+              rowNumber: 2,
+              cells: [
+                makeCell(0, 'SE-101'),
+                makeCell(1, 'Lounge Chair'),
+                makeCell(2, 'BM'),
+              ],
+            },
+            // Disagrees with Log row 3 on both Spec Title and Vendor; also introduces 'Ashley Lighting' vendor from Tag List
+            {
+              rowNumber: 3,
+              cells: [
+                makeCell(0, 'TB-202'),
+                makeCell(1, 'Conference Table'),
+                makeCell(2, 'Ashley Lighting'),
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const legacyReader: LegacyLogReaderPort = {
+      readSpreadsheetGrid: vi.fn().mockResolvedValue(legacyGrid),
+    };
+    const loadAliasDictionaries = vi.fn().mockResolvedValue({
+      contacts: {
+        INC: ['@inc.nyc', 'INC Architecture'],
+        BW: ['@benjaminwest.com', 'Benjamin West'],
+      },
+      vendors: {
+        BM: ['@bermanfalk.com', 'Berman Falk'],
+        AL: ['@ashleylighting.com', 'Ashley Lighting'],
+      },
+    });
+    const targetPort: DocumentLogTargetPort = {
+      resolveSpaceAndLog: vi.fn().mockResolvedValue(readyTarget),
+      loadAliasDictionaries,
+    };
+
+    const service = new LogMigrationService(legacyReader, targetPort);
+    const result = await service.inspect({
+      documentTypeKey: 'submittal-ffe',
+      legacySpreadsheetId: 'legacy-ffe-1',
+      spaceNameOrId: 'Grundy',
+    });
+
+    expect(loadAliasDictionaries).toHaveBeenCalledWith(['contacts', 'vendors']);
+    expect(result.primarySheetName).toBe('Log');
+    expect(result.rows).toHaveLength(2);
+    expect(result.rows[0]?.fields).toMatchObject({
+      status: 'Open',
+      specTag: 'SE-101',
+      revision: '0',
+      specTitle: 'Lounge Chair',
+      vendor: 'Berman Falk',
+      date: '260301',
+      contact: 'Benjamin West',
+      action: 'REC',
+    });
+
+    // Vendors collected from BOTH Log and Tag List, matched via target option / AliasDictionary or proposed cleanly
+    expect(result.draftPlan.optionMappings.vendors).toEqual({
+      'Berman Falk': { rawValue: 'Berman Falk', proposedKey: 'BM', matchedBy: 'target_option' },
+      BM: { rawValue: 'BM', proposedKey: 'BM', matchedBy: 'target_option' },
+      'Herman Miller': { rawValue: 'Herman Miller', proposedKey: 'HM', matchedBy: 'proposed' },
+      'Ashley Lighting': { rawValue: 'Ashley Lighting', proposedKey: 'AL', matchedBy: 'alias_dictionary' },
+    });
+
+    // Contacts matched via AliasDictionary or proposed cleanly
+    expect(result.draftPlan.optionMappings.contacts).toEqual({
+      'Benjamin West': { rawValue: 'Benjamin West', proposedKey: 'BW', matchedBy: 'alias_dictionary' },
+      'Studio One': { rawValue: 'Studio One', proposedKey: 'SO', matchedBy: 'proposed' },
+    });
+
+    // Conflicts between Log and Tag List on Vendor and Spec Title for TB-202 are flagged
+    const conflicts = result.warnings.filter((w) => w.code === 'secondary_source_conflict');
+    expect(conflicts).toHaveLength(2);
+    expect(conflicts.some((w) => w.rowNumber === 3 && w.details?.fieldKey === 'specTitle')).toBe(true);
+    expect(conflicts.some((w) => w.rowNumber === 3 && w.details?.fieldKey === 'vendor')).toBe(true);
+
+    // No conflict for SE-101 where 'Berman Falk' and 'BM' both resolve to 'BM'
+    expect(conflicts.some((w) => w.rowNumber === 2)).toBe(false);
+
+    // Expected Contacts differences (Benjamin West / Studio One not in target.optionTables.contacts) do NOT produce noise warnings
+    expect(result.warnings.some((w) => w.code === 'status_deviation' || w.code === 'action_deviation')).toBe(false);
+    expect(result.deviations.statuses).toEqual([]);
+    expect(result.deviations.actions).toEqual([]);
+  });
+
+  it('handles missing Tag List tab gracefully and deduplicates colliding proposed option keys', async () => {
+    const legacyReader: LegacyLogReaderPort = {
+      readSpreadsheetGrid: vi.fn().mockResolvedValue({
+        spreadsheetId: 'legacy-ffe-2',
+        sheets: [
+          {
+            sheetId: 1,
+            title: 'Submittal FF&E',
+            rows: [
+              {
+                rowNumber: 1,
+                cells: [
+                  makeCell(0, 'Status'),
+                  makeCell(1, 'Spec Tag'),
+                  makeCell(2, 'Spec Title'),
+                  makeCell(3, 'Vendor'),
+                  makeCell(4, 'Contact'),
+                ],
+              },
+              {
+                rowNumber: 2,
+                cells: [
+                  makeCell(0, 'Open'),
+                  makeCell(1, 'CH-101'),
+                  makeCell(2, 'Task Chair'),
+                  makeCell(3, 'Herman Miller'),
+                  makeCell(4, 'Studio Alpha'),
+                ],
+              },
+              {
+                rowNumber: 3,
+                cells: [
+                  makeCell(0, 'Open'),
+                  makeCell(1, 'CH-102'),
+                  makeCell(2, 'Guest Chair'),
+                  makeCell(3, 'Hallmark Mfg'),
+                  makeCell(4, 'Studio Beta'),
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    };
+    const targetPort: DocumentLogTargetPort = {
+      resolveSpaceAndLog: vi.fn().mockResolvedValue(readyTarget),
+      loadAliasDictionaries: vi.fn().mockResolvedValue({ contacts: {}, vendors: {} }),
+    };
+
+    const service = new LogMigrationService(legacyReader, targetPort);
+    const result = await service.inspect({
+      documentTypeKey: 'submittal-ffe',
+      legacySpreadsheetId: 'legacy-ffe-2',
+      spaceNameOrId: 'Grundy',
+    });
+
+    expect(result.primarySheetName).toBe('Submittal FF&E');
+    expect(result.warnings.some((w) => w.code === 'secondary_source_conflict')).toBe(false);
+    expect(result.draftPlan.optionMappings.vendors).toEqual({
+      'Hallmark Mfg': { rawValue: 'Hallmark Mfg', proposedKey: 'HM', matchedBy: 'proposed' },
+      'Herman Miller': { rawValue: 'Herman Miller', proposedKey: 'HM2', matchedBy: 'proposed' },
+    });
+  });
+});

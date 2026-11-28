@@ -1,16 +1,4 @@
-export interface MigrationProfile {
-  documentTypeKey: string;
-  primaryTabNames: readonly string[];
-  viewTabPrefix: string;
-  ignoredHeaderPrefixes: readonly string[];
-  ignoredHeaderNames: readonly string[];
-  /**
-   * Maps normalized (lowercase trimmed) legacy header names to DocumentField keys (or 'link' for the file link column).
-   */
-  headerMappings: Readonly<Record<string, string>>;
-  linkFieldKey: string;
-  aliasSourceKeys: readonly string[];
-}
+import type { MigrationProfile } from './types';
 
 export const SUBMITTAL_ARCH_PROFILE: MigrationProfile = {
   documentTypeKey: 'submittal-arch',
@@ -42,16 +30,7 @@ export const SUBMITTAL_ARCH_PROFILE: MigrationProfile = {
   },
   linkFieldKey: 'link',
   aliasSourceKeys: ['contacts'],
+  optionSourceFieldMap: {
+    contact: 'contacts',
+  },
 };
-
-const PROFILE_REGISTRY: ReadonlyMap<string, MigrationProfile> = new Map([
-  [SUBMITTAL_ARCH_PROFILE.documentTypeKey, SUBMITTAL_ARCH_PROFILE],
-]);
-
-export function getMigrationProfile(documentTypeKey: string): MigrationProfile {
-  const profile = PROFILE_REGISTRY.get(documentTypeKey);
-  if (!profile) {
-    throw new Error(`Unsupported documentTypeKey for migration: "${documentTypeKey}"`);
-  }
-  return profile;
-}
