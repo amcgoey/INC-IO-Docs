@@ -289,8 +289,8 @@ describe.skipIf(!TEST_FOLDER_ID)(
       expect(fullRead.warnings).toEqual([]);
       expect(fullRead.entries).toHaveLength(2);
       expect(fullRead.entries.map((e) => e.document.id)).toEqual([
-        'AC102-0-260112-7',
-        'CG104-0-260120-5',
+        'AC102-0-260112-7-BW',
+        'CG104-0-260120-5-INC',
       ]);
 
       const [ac102Entry, cg104Entry] = fullRead.entries;
@@ -325,7 +325,7 @@ describe.skipIf(!TEST_FOLDER_ID)(
       expect(filterCounts.sheets.reads).toBe(3);
       expect(byIdGroup.warnings).toEqual([]);
       expect(byIdGroup.entries).toHaveLength(1);
-      expect(byIdGroup.entries[0].document.id).toBe('CG104-0-260120-5');
+      expect(byIdGroup.entries[0].document.id).toBe('CG104-0-260120-5-INC');
       expect(byIdGroup.entries[0].fileUri).toContain(ffeFile1.id);
     }, 60_000);
 

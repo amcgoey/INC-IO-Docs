@@ -2281,10 +2281,10 @@ describe('DocumentLog Tracer Bullet Integration (Issue #339)', () => {
     expect(chronRes.action).toBe('inserted');
     expect(chronRes.requests[0].insertDimension?.inheritFromBefore).toBe(true);
 
-    // 5) insertSameDayDuplicateIdReferral: LMD appends after PST & SME inside 071200-001 before 260212-5
+    // 5) insertSameDayDuplicateIdReferral: LMD sorts before PST & SME by contact.key inside 071200-001
     const dupRes = scenarioResults[4];
     expect(dupRes.scenario).toBe('insertSameDayDuplicateIdReferral');
-    expect(dupRes.rowNumber).toBe(14);
+    expect(dupRes.rowNumber).toBe(12);
     expect(dupRes.action).toBe('inserted');
 
     // Final readTable check: all 16 entries in exact sorted order, preserving leading zeros
@@ -2307,9 +2307,9 @@ describe('DocumentLog Tracer Bullet Integration (Issue #339)', () => {
       '033000-001-0-260115-MB',
       '033000-001-0-260122-ARC',
       '071200-001-0-260204-MB',
+      '071200-001-0-260205-LMD',
       '071200-001-0-260205-PST',
       '071200-001-0-260205-SME',
-      '071200-001-0-260205-LMD',
       '071200-001-0-260212-ARC',
       '071200-001-1-260220-MB',
       '071200-001-1-260224-ARC',
@@ -3640,10 +3640,13 @@ describe('Resilient READ_LOG Hydration & Workflow Integration (Issue #348)', () 
       documentTypeKey: 'submittal-ffe',
       space,
       filterBy: 'id',
-      values: 'LT108-0-260215-2',
+      values: ['LT108-0-260215-2-LMD', 'LT108-0-260215-2-OBR'],
     });
     expect(ffeById.entries).toHaveLength(2);
-    expect(ffeById.entries.every((e) => e.document.id === 'LT108-0-260215-2')).toBe(true);
+    expect(ffeById.entries.map((e) => e.document.id)).toEqual([
+      'LT108-0-260215-2-LMD',
+      'LT108-0-260215-2-OBR',
+    ]);
   });
 
   it('executes wired DocumentService.processDocument() READ_LOG -> downstream activity reading {{Context.logEntries.0...}} and {{Context.documentLogRead.*}} while skipping Drive search when selectedLogId is forwarded', async () => {
@@ -4242,7 +4245,7 @@ describe('Resilient READ_LOG Hydration & Workflow Integration (Issue #348)', () 
       suffix: '_CUST',
       order: '9',
     });
-    expect(validEntry?.document.id).toBe('071200-001-0-261125-9');
+    expect(validEntry?.document.id).toBe('071200-001-0-261125-9-PMG');
     expect(validEntry?.fileUri).toBe('https://drive.google.com/file/d/custom-valid/view');
 
     const invalidStatusEntry = readResult.entries.find(
