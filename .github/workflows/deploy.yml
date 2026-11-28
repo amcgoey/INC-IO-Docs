@@ -108,6 +108,19 @@ jobs:
             docker push "$IMAGE_VERSION_TAG"
           fi
 
+      - name: Validate Required Template Secrets
+        env:
+          SUBMITTAL_COVER_SHEET_TEMPLATE_ID: ${{ secrets.SUBMITTAL_COVER_SHEET_TEMPLATE_ID }}
+        run: |
+          if [ -z "$SUBMITTAL_COVER_SHEET_TEMPLATE_ID" ] || [ "$SUBMITTAL_COVER_SHEET_TEMPLATE_ID" = "null" ] || [ "$SUBMITTAL_COVER_SHEET_TEMPLATE_ID" = "undefined" ]; then
+            echo "Error: SUBMITTAL_COVER_SHEET_TEMPLATE_ID secret is missing or invalid in the $DEPLOY_ENV environment." >&2
+            exit 1
+          fi
+          if ! [[ "$SUBMITTAL_COVER_SHEET_TEMPLATE_ID" =~ ^[A-Za-z0-9_-]{10,}$ ]]; then
+            echo "Error: SUBMITTAL_COVER_SHEET_TEMPLATE_ID does not match a valid Google Drive file ID format." >&2
+            exit 1
+          fi
+
       - name: Deploy App to Cloud Run
         uses: pulumi/actions@v7
         with:
@@ -120,7 +133,7 @@ jobs:
             image:
               value: ${{ env.IMAGE_SHA_TAG }}
             submittalCoverSheetTemplateId:
-              value: ${{ secrets.SUBMITTAL_COVER_SHEET_TEMPLATE_ID }}
+              value: "${{ secrets.SUBMITTAL_COVER_SHEET_TEMPLATE_ID }}"
               secret: true
         env:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE || '' }}

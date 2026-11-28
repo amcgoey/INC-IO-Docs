@@ -6,6 +6,24 @@ import {
 
 export const REDACTED_TEMPLATE_ID_PLACEHOLDER = '[REDACTED_TEMPLATE_ID]';
 
+const DRIVE_FILE_ID_PATTERN = /^[A-Za-z0-9_-]{10,}$/;
+
+/**
+ * Checks whether a value is a plausible Google Drive file ID rather than
+ * a sentinel string (`"null"`, `"undefined"`), URL, or truncated placeholder.
+ */
+export function isValidDriveFileId(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return false;
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower === 'null' || lower === 'undefined') {
+    return false;
+  }
+  return DRIVE_FILE_ID_PATTERN.test(trimmed);
+}
+
 /**
  * Redacts all occurrences of a confidential template Drive file ID from a message.
  */
@@ -63,6 +81,13 @@ export class EnvTemplateRegistryAdapter implements TemplateRegistryPort {
     if (!fileId) {
       throw new DocumentTemplateError(
         `DocumentTemplate "${normalizedKey}" is not configured: environment variable "${envVarName}" is missing or empty.`,
+        { templateKey: normalizedKey }
+      );
+    }
+
+    if (!isValidDriveFileId(fileId)) {
+      throw new DocumentTemplateError(
+        `DocumentTemplate "${normalizedKey}" has an invalid Drive file ID in environment variable "${envVarName}".`,
         { templateKey: normalizedKey }
       );
     }

@@ -1,8 +1,21 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   createCliAndHttpReadinessAdapter,
   verifyDeploymentReadiness,
 } from './deployment-readiness';
+
+function loadRequiredTemplateEnvVars(): string[] {
+  const manifestPath = path.resolve(__dirname, '..', 'assets', 'manifest.json');
+  const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
+    configuration?: { templates?: Record<string, string> };
+  };
+  const templates = raw.configuration?.templates ?? {};
+  return Object.values(templates)
+    .map((v) => v.trim())
+    .filter((v) => v.length > 0);
+}
 
 function printUsageAndExit(errorMessage?: string): never {
   if (errorMessage) {
@@ -61,6 +74,7 @@ async function main(): Promise<void> {
   const oidcBearerCredential = getRequiredOption(values, 'id-token', 'OIDC_ID_TOKEN');
 
   const adapter = createCliAndHttpReadinessAdapter();
+  const requiredTemplateEnvVars = loadRequiredTemplateEnvVars();
 
   try {
     await verifyDeploymentReadiness(
@@ -71,6 +85,7 @@ async function main(): Promise<void> {
         projectId,
         repoName,
         oidcBearerCredential,
+        requiredTemplateEnvVars,
       },
       adapter
     );

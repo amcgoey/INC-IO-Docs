@@ -9,11 +9,38 @@ export const CloudRunConditionSchema = Type.Object({
   message: Type.Optional(Type.String()),
 });
 
+export const CloudRunEnvVarSchema = Type.Object({
+  name: Type.String({ minLength: 1 }),
+  value: Type.Optional(Type.String()),
+});
+
+export const CloudRunContainerSchema = Type.Object({
+  env: Type.Optional(Type.Array(CloudRunEnvVarSchema)),
+});
+
 export const CloudRunServiceDescriptorSchema = Type.Object({
   uri: Type.Optional(Type.String()),
   latestReadyRevisionName: Type.Optional(Type.String()),
   latestCreatedRevisionName: Type.Optional(Type.String()),
   conditions: Type.Optional(Type.Array(CloudRunConditionSchema)),
+  template: Type.Optional(
+    Type.Object({
+      containers: Type.Optional(Type.Array(CloudRunContainerSchema)),
+    })
+  ),
+  spec: Type.Optional(
+    Type.Object({
+      template: Type.Optional(
+        Type.Object({
+          spec: Type.Optional(
+            Type.Object({
+              containers: Type.Optional(Type.Array(CloudRunContainerSchema)),
+            })
+          ),
+        })
+      ),
+    })
+  ),
   status: Type.Optional(
     Type.Object({
       url: Type.Optional(Type.String()),
@@ -98,6 +125,21 @@ export interface VerifyDeploymentReadinessOptions {
   projectId: string;
   repoName: string;
   oidcBearerCredential: string;
+  requiredTemplateEnvVars?: string[] | undefined;
+}
+
+const DRIVE_FILE_ID_PATTERN = /^[A-Za-z0-9_-]{10,}$/;
+
+function isValidDriveFileId(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return false;
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower === 'null' || lower === 'undefined') {
+    return false;
+  }
+  return DRIVE_FILE_ID_PATTERN.test(trimmed);
 }
 
 export interface VerifyDeploymentReadinessResult {
@@ -176,6 +218,31 @@ export async function verifyDeploymentReadiness(
   }
 
   log(`✓ Cloud Run revision readiness verified: ${latestReady} (Ready=True, URI=${uri})`);
+
+  if (options.requiredTemplateEnvVars && options.requiredTemplateEnvVars.length > 0) {
+    const containerEnvs =
+      rawCloudRun.spec?.template?.spec?.containers?.[0]?.env ??
+      rawCloudRun.template?.containers?.[0]?.env ??
+      [];
+    const envMap = new Map(containerEnvs.map((entry) => [entry.name, entry.value]));
+
+    for (const envVarName of options.requiredTemplateEnvVars) {
+      if (!envMap.has(envVarName)) {
+        throw new Error(
+          `Cloud Run service ${options.serviceName} is missing required template env var "${envVarName}"`
+        );
+      }
+      const envValue = envMap.get(envVarName) ?? '';
+      if (!isValidDriveFileId(envValue)) {
+        throw new Error(
+          `Cloud Run service ${options.serviceName} has invalid Drive file ID in template env var "${envVarName}"`
+        );
+      }
+    }
+    log(
+      `✓ Cloud Run template env vars verified (${options.requiredTemplateEnvVars.join(', ')})`
+    );
+  }
 
   // Check 2: Workspace Add-on Deployment Trigger Alignment
   log('==> Check 2: Workspace Add-on Deployment Trigger Alignment');

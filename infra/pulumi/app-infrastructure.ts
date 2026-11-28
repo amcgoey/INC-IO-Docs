@@ -1,6 +1,20 @@
 import * as pulumi from "@pulumi/pulumi";
 import * as gcp from "@pulumi/gcp";
 
+const DRIVE_FILE_ID_PATTERN = /^[A-Za-z0-9_-]{10,}$/;
+
+function isValidDriveFileId(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return false;
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower === "null" || lower === "undefined") {
+    return false;
+  }
+  return DRIVE_FILE_ID_PATTERN.test(trimmed);
+}
+
 export interface AppInfrastructureArgs {
   /**
    * GCP Project ID. Defaults to GCP provider project.
@@ -80,6 +94,14 @@ export class AppInfrastructure extends pulumi.ComponentResource {
     const port = args.port ?? 8080;
     const image = args.image ?? "us-docker.pkg.dev/cloudrun/container/hello";
     const maxInstanceRequestConcurrency = args.maxInstanceRequestConcurrency ?? 4;
+
+    if (typeof args.submittalCoverSheetTemplateId === "string") {
+      if (!isValidDriveFileId(args.submittalCoverSheetTemplateId)) {
+        throw new Error(
+          "Invalid submittalCoverSheetTemplateId: must be a valid Google Drive file ID (non-empty, not null/undefined)."
+        );
+      }
+    }
 
     // 1. Enable required GCP APIs
     const requiredApis = [
@@ -180,8 +202,13 @@ export class AppInfrastructure extends pulumi.ComponentResource {
                     value: "true",
                   },
                 ];
-                const normalizedTemplateId = templateId?.trim();
-                if (normalizedTemplateId) {
+                if (templateId !== undefined) {
+                  const normalizedTemplateId = templateId.trim();
+                  if (!isValidDriveFileId(normalizedTemplateId)) {
+                    throw new Error(
+                      "Invalid submittalCoverSheetTemplateId: must be a valid Google Drive file ID (non-empty, not null/undefined)."
+                    );
+                  }
                   baseEnvs.push({
                     name: "SUBMITTAL_COVER_SHEET_TEMPLATE_ID",
                     value: normalizedTemplateId,

@@ -520,6 +520,7 @@ ${buildStep!.run!}
         unauthHttpStatus?: number;
         authHttpStatus?: number;
         authResponseBody?: Record<string, unknown> | string;
+        requiredTemplateEnvVars?: string[];
       }
 
       async function runSmokeVerification(config: SmokeMockConfig = {}): Promise<{
@@ -618,6 +619,7 @@ ${buildStep!.run!}
               repoName: 'inc-io-docs',
               oidcBearerCredential:
                 config.oidcCredential !== undefined ? config.oidcCredential : 'mock-oidc-jwt',
+              requiredTemplateEnvVars: config.requiredTemplateEnvVars,
             },
             adapter
           );
@@ -698,6 +700,97 @@ ${buildStep!.run!}
         });
         expect(res.status).not.toBe(0);
         expect(res.stderr).toContain('Failed to query Cloud Run service');
+      });
+
+      it('passes Check 1 when requiredTemplateEnvVars are present and valid Drive IDs', async () => {
+        const res = await runSmokeVerification({
+          requiredTemplateEnvVars: ['SUBMITTAL_COVER_SHEET_TEMPLATE_ID'],
+          cloudRunJson: {
+            uri: 'https://inc-io-docs-dev-example.a.run.app',
+            latestReadyRevisionName: 'rev-1',
+            latestCreatedRevisionName: 'rev-1',
+            conditions: [{ type: 'Ready', status: 'True' }],
+            spec: {
+              template: {
+                spec: {
+                  containers: [
+                    {
+                      env: [
+                        {
+                          name: 'SUBMITTAL_COVER_SHEET_TEMPLATE_ID',
+                          value: 'mock-valid-drive-id-12345',
+                        },
+                      ],
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        });
+        expect(res.status).toBe(0);
+        expect(res.stdout).toContain(
+          'Cloud Run template env vars verified (SUBMITTAL_COVER_SHEET_TEMPLATE_ID)'
+        );
+      });
+
+      it('fails Check 1 when a required template env var is missing on Cloud Run', async () => {
+        const res = await runSmokeVerification({
+          requiredTemplateEnvVars: ['SUBMITTAL_COVER_SHEET_TEMPLATE_ID'],
+          cloudRunJson: {
+            uri: 'https://inc-io-docs-dev-example.a.run.app',
+            latestReadyRevisionName: 'rev-1',
+            latestCreatedRevisionName: 'rev-1',
+            conditions: [{ type: 'Ready', status: 'True' }],
+            spec: {
+              template: {
+                spec: {
+                  containers: [{ env: [{ name: 'NODE_ENV', value: 'production' }] }],
+                },
+              },
+            },
+          },
+        });
+        expect(res.status).not.toBe(0);
+        expect(res.stderr).toContain('missing required template env var "SUBMITTAL_COVER_SHEET_TEMPLATE_ID"');
+      });
+
+      it('fails Check 1 when a required template env var is null, undefined, or malformed without leaking its value', async () => {
+        const malformedValues = [
+          'null',
+          'undefined',
+          'https://drive.google.com/file/d/secret-id-12345/view',
+        ];
+        for (const badValue of malformedValues) {
+          const res = await runSmokeVerification({
+            requiredTemplateEnvVars: ['SUBMITTAL_COVER_SHEET_TEMPLATE_ID'],
+            cloudRunJson: {
+              uri: 'https://inc-io-docs-dev-example.a.run.app',
+              latestReadyRevisionName: 'rev-1',
+              latestCreatedRevisionName: 'rev-1',
+              conditions: [{ type: 'Ready', status: 'True' }],
+              spec: {
+                template: {
+                  spec: {
+                    containers: [
+                      {
+                        env: [
+                          {
+                            name: 'SUBMITTAL_COVER_SHEET_TEMPLATE_ID',
+                            value: badValue,
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          });
+          expect(res.status).not.toBe(0);
+          expect(res.stderr).toContain('invalid Drive file ID in template env var "SUBMITTAL_COVER_SHEET_TEMPLATE_ID"');
+          expect(res.stderr).not.toContain(badValue);
+        }
       });
 
       it('fails Check 2 when Workspace Add-on trigger URL does not match ${SERVICE_URL}/workspace/homepage', async () => {

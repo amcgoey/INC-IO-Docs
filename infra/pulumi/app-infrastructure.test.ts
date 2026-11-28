@@ -381,7 +381,7 @@ describe("AppInfrastructure ComponentResource", () => {
     expect(template?.containers?.[0]?.image).toBe("us-docker.pkg.dev/cloudrun/container/hello");
   });
 
-  it("injects SUBMITTAL_COVER_SHEET_TEMPLATE_ID env when provided and omits when unset or blank", async () => {
+  it("injects SUBMITTAL_COVER_SHEET_TEMPLATE_ID env when valid, omits when undefined, and rejects invalid values", async () => {
     const { AppInfrastructure } = await import("./app-infrastructure");
 
     const configuredInfra = new AppInfrastructure("template-configured", {
@@ -394,16 +394,31 @@ describe("AppInfrastructure ComponentResource", () => {
       value: "mock-submittal-cover-sheet-template-id",
     });
 
-    const blankInfra = new AppInfrastructure("template-blank", {
+    const omittedInfra = new AppInfrastructure("template-omitted", {
       projectId: "inc-io-docs-dev",
-      submittalCoverSheetTemplateId: "   ",
     });
-    const blankTemplate = await promiseOf(blankInfra.service.template);
+    const omittedTemplate = await promiseOf(omittedInfra.service.template);
     expect(
-      blankTemplate?.containers?.[0]?.envs?.some(
+      omittedTemplate?.containers?.[0]?.envs?.some(
         (envVar) => envVar.name === "SUBMITTAL_COVER_SHEET_TEMPLATE_ID"
       )
     ).toBe(false);
+
+    const invalidCases = [
+      { label: "blank", value: "   " },
+      { label: "null-string", value: "null" },
+      { label: "undefined-string", value: "undefined" },
+      { label: "drive-url", value: "https://drive.google.com/file/d/1HuC6itM4HozzKwN7xuJVpKJw5YxVv2-F/view" },
+    ];
+
+    for (const invalidCase of invalidCases) {
+      expect(() => {
+        new AppInfrastructure(`template-invalid-${invalidCase.label}`, {
+          projectId: "inc-io-docs-dev",
+          submittalCoverSheetTemplateId: invalidCase.value,
+        });
+      }).toThrow(/Invalid submittalCoverSheetTemplateId/);
+    }
   });
 
   it("maintains structural parity between Pulumi.dev.yaml and Pulumi.prod.yaml", () => {

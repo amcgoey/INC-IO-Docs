@@ -96,6 +96,7 @@ describe('Four-Tier Test Suite Partitioning & Live Suite Consolidation', () => {
       'test/live/document-log-arch.live.test.ts',
       'test/live/document-log-ffe.live.test.ts',
       'test/live/document-space.live.test.ts',
+      'test/live/document-templates.live.test.ts',
       'test/live/sheets.live.test.ts',
       'test/live/submittal-cover-sheet.live.test.ts',
     ]);
@@ -105,6 +106,7 @@ describe('Four-Tier Test Suite Partitioning & Live Suite Consolidation', () => {
       'test/live/document-log-arch.live.test.ts',
       'test/live/document-log-ffe.live.test.ts',
       'test/live/submittal-cover-sheet.live.test.ts',
+      'test/live/document-templates.live.test.ts',
       'test/live/document-space.live.test.ts',
     ];
     for (const target of scopedTargets) {

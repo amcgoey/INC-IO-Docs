@@ -53,6 +53,37 @@ describe('EnvTemplateRegistryAdapter (#379)', () => {
     );
   });
 
+  it('rejects sentinel and malformed Drive file IDs without leaking the raw value', async () => {
+    const adapter = new EnvTemplateRegistryAdapter({
+      getTemplatesConfig: async () => ({
+        submittalCoverSheet: 'SUBMITTAL_COVER_SHEET_TEMPLATE_ID',
+      }),
+    });
+
+    const invalidValues = [
+      'null',
+      'NULL',
+      'undefined',
+      'short-id',
+      'https://drive.google.com/file/d/1HuC6itM4HozzKwN7xuJVpKJw5YxVv2-F/view',
+    ];
+
+    for (const invalidValue of invalidValues) {
+      vi.stubEnv('SUBMITTAL_COVER_SHEET_TEMPLATE_ID', invalidValue);
+      let caughtError: unknown;
+      try {
+        await adapter.resolveTemplate('submittalCoverSheet');
+      } catch (err) {
+        caughtError = err;
+      }
+      expect(caughtError).toBeInstanceOf(DocumentTemplateError);
+      const message = caughtError instanceof Error ? caughtError.message : String(caughtError);
+      expect(message).toContain('SUBMITTAL_COVER_SHEET_TEMPLATE_ID');
+      expect(message).toContain('invalid Drive file ID');
+      expect(message).not.toContain(invalidValue);
+    }
+  });
+
   it('redactTemplateId replaces all occurrences of a secretId and leaves messages unchanged when secretId is absent or empty', () => {
     const confidentialTemplateId = 'synthetic-template-id-abc';
     expect(
