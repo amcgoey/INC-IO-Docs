@@ -4750,4 +4750,176 @@ describe('GoogleSheetsClient', () => {
       expect(valContactsNr.range).toMatchObject({ startRowIndex: 1, endRowIndex: 2 });
     });
   });
+
+  describe('readGrid (Ticket #396)', () => {
+    it('fetches strictly read-only grid data with minimal fields mask and extracts all link types', async () => {
+      mockSheetsApi.spreadsheets.get.mockResolvedValueOnce({
+        data: {
+          spreadsheetId: 'legacy-1',
+          sheets: [
+            {
+              properties: { sheetId: 10, title: 'Log' },
+              data: [
+                {
+                  startRow: 0,
+                  startColumn: 0,
+                  rowData: [
+                    {
+                      values: [
+                        { formattedValue: 'Status', userEnteredValue: { stringValue: 'Status' }, effectiveValue: { stringValue: 'Status' } },
+                        { formattedValue: 'Link', userEnteredValue: { stringValue: 'Link' }, effectiveValue: { stringValue: 'Link' } },
+                        { formattedValue: 'RawRef', userEnteredValue: { stringValue: 'RawRef' }, effectiveValue: { stringValue: 'RawRef' } },
+                      ],
+                    },
+                    {
+                      values: [
+                        { formattedValue: 'Open', userEnteredValue: { stringValue: 'Open' }, effectiveValue: { stringValue: 'Open' } },
+                        { formattedValue: 'https://drive.google.com/file/d/raw1/view', userEnteredValue: { stringValue: 'https://drive.google.com/file/d/raw1/view' }, effectiveValue: { stringValue: 'https://drive.google.com/file/d/raw1/view' } },
+                        { formattedValue: '', userEnteredValue: { stringValue: '' } },
+                      ],
+                    },
+                    {
+                      values: [
+                        { formattedValue: 'Closed', userEnteredValue: { stringValue: 'Closed' }, effectiveValue: { stringValue: 'Closed' } },
+                        { formattedValue: 'PDF', userEnteredValue: { formulaValue: '=HYPERLINK("https://drive.google.com/file/d/lit1/view", "PDF")' }, effectiveValue: { stringValue: 'PDF' } },
+                        { formattedValue: '' },
+                      ],
+                    },
+                    {
+                      values: [
+                        { formattedValue: 'Open', userEnteredValue: { stringValue: 'Open' }, effectiveValue: { stringValue: 'Open' } },
+                        { formattedValue: 'RefPDF', userEnteredValue: { formulaValue: '=HYPERLINK($C$4, "RefPDF")' }, effectiveValue: { stringValue: 'RefPDF' } },
+                        { formattedValue: 'https://drive.google.com/file/d/ref1/view', userEnteredValue: { stringValue: 'https://drive.google.com/file/d/ref1/view' }, effectiveValue: { stringValue: 'https://drive.google.com/file/d/ref1/view' } },
+                      ],
+                    },
+                    {
+                      values: [
+                        { formattedValue: 'Open' },
+                        { formattedValue: 'CellLink', hyperlink: 'https://drive.google.com/file/d/cell1/view' },
+                        {},
+                      ],
+                    },
+                    {
+                      values: [
+                        { formattedValue: 'Open' },
+                        {
+                          formattedValue: 'RichText',
+                          textFormatRuns: [
+                            { startIndex: 0, format: { link: { uri: 'https://drive.google.com/file/d/rich1/view' } } },
+                          ],
+                        },
+                        {},
+                      ],
+                    },
+                    {
+                      values: [
+                        { formattedValue: 'Open' },
+                        {
+                          formattedValue: 'MultiLink',
+                          textFormatRuns: [
+                            { startIndex: 0, format: { link: { uri: 'https://drive.google.com/file/d/m1/view' } } },
+                            { startIndex: 5, format: { link: { uri: 'https://drive.google.com/file/d/m2/view' } } },
+                          ],
+                        },
+                        {},
+                      ],
+                    },
+                    {
+                      values: [
+                        { formattedValue: 'Open' },
+                        { formattedValue: 'BadScheme', hyperlink: 'javascript:alert(1)' },
+                        {},
+                      ],
+                    },
+                    {
+                      values: [
+                        { formattedValue: 'Open' },
+                        { formattedValue: '' },
+                        {},
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      });
+
+      const readClient = new GoogleSheetsClient({
+        sheets: mockSheetsApi as unknown as sheets_v4.Sheets,
+      });
+      const result = await readClient.readGrid({
+        spreadsheetId: 'legacy-1',
+        ranges: ['Log'],
+      });
+
+      expect(mockSheetsApi.spreadsheets.get).toHaveBeenCalledWith(
+        expect.objectContaining({
+          spreadsheetId: 'legacy-1',
+          ranges: ['Log'],
+          includeGridData: true,
+          fields:
+            'sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(formattedValue,userEnteredValue,effectiveValue,hyperlink,textFormatRuns(startIndex,format(link(uri)))))))',
+        })
+      );
+      expect(mockSheetsApi.spreadsheets.batchUpdate).not.toHaveBeenCalled();
+      expect(mockSheetsApi.spreadsheets.values.update).not.toHaveBeenCalled();
+
+      expect(result.sheets).toHaveLength(1);
+      const logSheet = result.sheets[0]!;
+      expect(logSheet.title).toBe('Log');
+      expect(logSheet.rows[1]?.cells[1]?.link).toBe('https://drive.google.com/file/d/raw1/view');
+      expect(logSheet.rows[2]?.cells[1]?.link).toBe('https://drive.google.com/file/d/lit1/view');
+      expect(logSheet.rows[3]?.cells[1]?.link).toBe('https://drive.google.com/file/d/ref1/view');
+      expect(logSheet.rows[4]?.cells[1]?.link).toBe('https://drive.google.com/file/d/cell1/view');
+      expect(logSheet.rows[5]?.cells[1]?.link).toBe('https://drive.google.com/file/d/rich1/view');
+
+      // Multi-link cell flagged as review anomaly
+      expect(logSheet.rows[6]?.cells[1]?.link).toBeNull();
+      expect(logSheet.rows[6]?.cells[1]?.linkAnomaly).toBe('multiple_links');
+      expect(logSheet.rows[6]?.cells[1]?.candidateLinks).toEqual([
+        'https://drive.google.com/file/d/m1/view',
+        'https://drive.google.com/file/d/m2/view',
+      ]);
+
+      // Non-HTTP(S) link rejected
+      expect(logSheet.rows[7]?.cells[1]?.link).toBeNull();
+      expect(logSheet.rows[7]?.cells[1]?.linkAnomaly).toBe('non_http_link');
+
+      // Missing link left blank
+      expect(logSheet.rows[8]?.cells[1]?.link).toBeNull();
+      expect(logSheet.rows[8]?.cells[1]?.linkAnomaly).toBeUndefined();
+    });
+
+    it('retries HTTP 403 quota errors during readGrid', async () => {
+      mockSheetsApi.spreadsheets.get
+        .mockRejectedValueOnce({
+          status: 403,
+          message: 'Quota exceeded for quota metric Read requests',
+        })
+        .mockResolvedValueOnce({
+          data: {
+            spreadsheetId: 'legacy-1',
+            sheets: [{ properties: { sheetId: 10, title: 'Log' }, data: [] }],
+          },
+        });
+
+      const sleepMock = vi.fn().mockResolvedValue(undefined);
+      const retryClient = new GoogleSheetsClient({
+        sheets: mockSheetsApi as unknown as sheets_v4.Sheets,
+        retryOptions: {
+          maxRetries: 2,
+          initialDelayMs: 10,
+          backoffFactor: 2,
+          sleep: sleepMock,
+        },
+      });
+
+      const result = await retryClient.readGrid({ spreadsheetId: 'legacy-1' });
+      expect(mockSheetsApi.spreadsheets.get).toHaveBeenCalledTimes(2);
+      expect(sleepMock).toHaveBeenCalledTimes(1);
+      expect(result.sheets[0]?.title).toBe('Log');
+    });
+  });
 });
