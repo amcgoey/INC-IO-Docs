@@ -19,9 +19,11 @@ rules:
     severity: ERROR
     languages: [typescript, javascript]
     paths:
-      include: 
+      include:
         - "**/src/features/**/domain.ts"
         - "**/src/features/**/ports.ts"
+        - "/infra/admin/*/src/features/**/domain.ts"
+        - "/infra/admin/*/src/features/**/ports.ts"
     patterns:
       - pattern-either: *import_patterns
       - metavariable-regex:
@@ -39,7 +41,7 @@ rules:
         - "**/src/infrastructure/**"
         - "**/test/**"
         - "**/*.test.ts"
-        - "**/infra/**"
+        - "**/infra/pulumi/**"
         - "**/src/features/**/adapters/**"
     patterns:
       - pattern-either: *import_patterns
@@ -107,6 +109,20 @@ rules:
     patterns:
       - pattern: "const $X : RecordType = { ... }"
 
+  # 7.5. Core Source Isolation - Prevent Infra Imports in src/
+  - id: no-infra-imports-in-src
+    message: "Core production code in src/ must not import from infra/ (including infra/admin/)."
+    severity: ERROR
+    languages: [typescript, javascript]
+    paths:
+      include:
+        - "/src/**"
+    patterns:
+      - pattern-either: *import_patterns
+      - metavariable-regex:
+          metavariable: $MODULE
+          regex: '(^|/)infra(/|$)'
+
   # =========================================================================
   # MODERATE RULES (WARNING) - Loosened during prototyping
   # =========================================================================
@@ -173,7 +189,7 @@ rules:
       exclude:
         - "**/src/**"
         - "**/test/**"
-        - "**/infra/**"
+        - "**/infra/pulumi/**"
     patterns:
       - pattern-either:
           - pattern: describe(...)
@@ -217,6 +233,7 @@ rules:
         - "**/src/app/server.ts"
         - "**/src/app/bootstrap.ts"
         - "**/src/app/app.ts"
+        - "**/src/app/cli.ts"
     patterns:
       - pattern-either: *import_patterns
       - metavariable-regex:
