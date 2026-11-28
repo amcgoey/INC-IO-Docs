@@ -1,0 +1,36 @@
+import type { MigrationProfile } from './types';
+
+export const SUBMITTAL_ARCH_PROFILE: MigrationProfile = {
+  documentTypeKey: 'submittal-arch',
+  primaryTabNames: ['Log', 'Submittal Arch'],
+  viewTabPrefix: 'Log - ',
+  ignoredHeaderPrefixes: ['calc '],
+  ignoredHeaderNames: ['contact history'],
+  headerMappings: {
+    status: 'status',
+    section: 'section',
+    'csi section': 'section',
+    number: 'number',
+    'submittal no': 'number',
+    'submittal no.': 'number',
+    'submittal number': 'number',
+    revision: 'revision',
+    rev: 'revision',
+    title: 'title',
+    description: 'title',
+    date: 'date',
+    contact: 'contact',
+    'submitted by': 'contact',
+    'to/from': 'contact',
+    action: 'action',
+    notes: 'notes',
+    comments: 'notes',
+    link: 'link',
+    'calc link': 'link',
+  },
+  linkFieldKey: 'link',
+  aliasSourceKeys: ['contacts'],
+  optionSourceFieldMap: {
+    contact: 'contacts',
+  },
+};

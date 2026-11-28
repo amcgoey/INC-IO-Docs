@@ -671,6 +671,18 @@ describe('DocumentType JSON files schema validation', () => {
       const ffeUiFields = (ffeDocType?.documentUiSchema as UiSchemaType | undefined)?.fields;
       expect(ffeUiFields?.specTag?.onChange).toBe(true);
 
+      // Verify Identity.id appends contact.key on Submittal Arch & FF&E (#393)
+      expect(archDocType?.documentSchema.identity).toEqual({
+        idGroup: '{{section}}-{{number}}',
+        idDocument: '{{section}}-{{number}}-{{revision}}',
+        id: '{{section}}-{{number}}-{{revision}}-{{date}}-{{action.order}}-{{contact.key}}',
+      });
+      expect(ffeDocType?.documentSchema.identity).toEqual({
+        idGroup: '{{specTag.key}}',
+        idDocument: '{{specTag.key}}-{{revision}}',
+        id: '{{specTag.key}}-{{revision}}-{{date}}-{{action.order}}-{{contact.key}}',
+      });
+
       // Verify declarative folder-routing CalculatedFields on Submittal Arch & FF&E (#374)
       expect(
         archDocType?.documentSchema.calculatedFields?.find((f) => f.key === 'csiDivisionFolder')

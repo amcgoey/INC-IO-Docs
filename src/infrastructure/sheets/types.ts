@@ -86,6 +86,12 @@ export const OptionTableWriteItemSchema = Type.Object({
 });
 export type OptionTableWriteItem = Static<typeof OptionTableWriteItemSchema>;
 
+export const OptionTableWriteModeSchema = Type.Union([
+  Type.Literal('additive'),
+  Type.Literal('replace'),
+]);
+export type OptionTableWriteMode = Static<typeof OptionTableWriteModeSchema>;
+
 export const OptionTableWriteTargetSchema = Type.Object({
   sheetName: Type.String(),
   rangeName: Type.String(),
@@ -93,6 +99,7 @@ export const OptionTableWriteTargetSchema = Type.Object({
   endMarker: Type.String(),
   columns: Type.Record(Type.String(), Type.String()),
   keyProperty: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+  mode: Type.Optional(Type.Union([OptionTableWriteModeSchema, Type.Undefined()])),
   items: Type.Array(OptionTableWriteItemSchema),
 });
 export type OptionTableWriteTarget = Static<typeof OptionTableWriteTargetSchema>;
@@ -108,6 +115,32 @@ export interface InsertPositiveGroupedRowRequest {
   readOnlyColumns?: string[] | undefined;
   optionWrites?: readonly OptionTableWriteTarget[] | undefined;
   templateSpreadsheetId?: string | undefined;
+}
+
+export interface WriteGroupedListBatchRow {
+  rowData: Record<string, SheetCellInput>;
+  targetKeys: RowKey;
+}
+
+export interface WriteGroupedListBatchRequest {
+  target: PositiveTableTarget;
+  rows: readonly WriteGroupedListBatchRow[];
+  writeMode?: 'fresh' | 'replace-tab' | 'merge' | undefined;
+  rowKeyExtractor?: ((row: RowRecord) => RowKey | null) | undefined;
+  groupSortOrder?: 'asc' | 'desc' | undefined;
+  rowSortOrder?: 'asc' | 'desc' | undefined;
+  readOnlyColumns?: string[] | undefined;
+  allowNonEmpty?: boolean | undefined;
+  optionWrites?: readonly OptionTableWriteTarget[] | undefined;
+  templateSpreadsheetId?: string | undefined;
+}
+
+export interface WriteGroupedListBatchResult {
+  writtenRows: number;
+  groupCount: number;
+  sheetId?: number | undefined;
+  firstRowNumber?: number | undefined;
+  lastRowNumber?: number | undefined;
 }
 
 export const ReadNamedRangeRequestSchema = NamedRangeTargetSchema;
@@ -169,13 +202,63 @@ export interface SheetsOperationOptions {
   signal?: AbortSignal | undefined;
 }
 
+export const ReadGridRequestSchema = Type.Object({
+  spreadsheetId: Type.String({ minLength: 1 }),
+  ranges: Type.Optional(Type.Union([Type.Array(Type.String({ minLength: 1 })), Type.Undefined()])),
+});
+export type ReadGridRequest = Static<typeof ReadGridRequestSchema>;
+
+export const GridCellLinkAnomalySchema = Type.Union([
+  Type.Literal('multiple_links'),
+  Type.Literal('non_http_link'),
+]);
+export type GridCellLinkAnomaly = Static<typeof GridCellLinkAnomalySchema>;
+
+export const GridCellDataSchema = Type.Object({
+  columnIndex: Type.Number(),
+  formattedValue: Type.Union([Type.String(), Type.Null()]),
+  userEnteredValue: CellValueSchema,
+  userEnteredFormula: Type.Union([Type.String(), Type.Null()]),
+  effectiveValue: CellValueSchema,
+  link: Type.Union([Type.String(), Type.Null()]),
+  linkAnomaly: Type.Optional(Type.Union([GridCellLinkAnomalySchema, Type.Undefined()])),
+  candidateLinks: Type.Optional(Type.Union([Type.Array(Type.String()), Type.Undefined()])),
+});
+export type GridCellData = Static<typeof GridCellDataSchema>;
+
+export const GridRowDataSchema = Type.Object({
+  rowNumber: Type.Number(),
+  cells: Type.Array(GridCellDataSchema),
+});
+export type GridRowData = Static<typeof GridRowDataSchema>;
+
+export const GridSheetDataSchema = Type.Object({
+  sheetId: Type.Number(),
+  title: Type.String(),
+  rows: Type.Array(GridRowDataSchema),
+});
+export type GridSheetData = Static<typeof GridSheetDataSchema>;
+
+export const ReadGridResultSchema = Type.Object({
+  spreadsheetId: Type.String(),
+  sheets: Type.Array(GridSheetDataSchema),
+});
+export type ReadGridResult = Static<typeof ReadGridResultSchema>;
+
 export interface SheetsClient {
   readTable(request: ReadPositiveTableRequest): Promise<PositiveTableReadResult>;
   insertIntoGroupedList(request: InsertPositiveGroupedRowRequest): Promise<InsertGroupedRowResult>;
+  writeGroupedListBatch?(
+    request: WriteGroupedListBatchRequest
+  ): Promise<WriteGroupedListBatchResult>;
   readNamedRange(request: ReadNamedRangeRequest): Promise<CellValue[][]>;
   readNamedRangesBatch?(
     request: ReadNamedRangesBatchRequest,
     options?: SheetsOperationOptions
   ): Promise<Record<string, ReadNamedRangeBatchEntry>>;
+  readGrid?(
+    request: ReadGridRequest,
+    options?: SheetsOperationOptions
+  ): Promise<ReadGridResult>;
   writeNamedRange(request: WriteNamedRangeRequest): Promise<void>;
 }

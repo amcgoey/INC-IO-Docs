@@ -1864,6 +1864,71 @@ describe('DocumentLogService', () => {
         })
       );
     });
+
+    it('computes distinct contact-suffixed targetKeys and preserves chronological + contact tie-break ordering for same-day multi-consultant referrals', async () => {
+      const insertRow = vi.fn().mockResolvedValue({ rowNumber: 7, action: 'inserted' });
+      const archWithContactSchema: LogTargetDocumentSchema = {
+        ...targetSchema,
+        options: {
+          ...targetSchema.options,
+          actions: [
+            { key: 'REC', name: 'Received', order: '1' },
+            { key: 'REF', name: 'Referred', order: '2' },
+          ],
+          contacts: [
+            { key: 'PST', name: 'Structural Engineer' },
+            { key: 'SME', name: 'MEP Engineer' },
+            { key: 'LMD', name: 'Lighting Designer' },
+          ],
+        },
+        identity: {
+          idGroup: '{{section}}-{{number}}',
+          idDocument: '{{section}}-{{number}}-{{revision}}',
+          id: '{{section}}-{{number}}-{{revision}}-{{date}}-{{action.order}}-{{contact.key}}',
+        },
+      };
+
+      const { service } = createService({
+        storage: { insertRow },
+        registry: {
+          getTargetSchema: vi.fn().mockReturnValue(archWithContactSchema),
+        },
+      });
+
+      const referrals = ['PST', 'SME', 'LMD'];
+      for (const contact of referrals) {
+        await service.writeLog({
+          document: {
+            type: 'submittal-arch',
+            data: {
+              status: 'Open',
+              section: '071200',
+              number: '001',
+              revision: '0',
+              title: 'Waterproofing',
+              date: '260205',
+              contact,
+              action: 'REF',
+            },
+          },
+          selectedLogId: 'log-multi-ref',
+        });
+      }
+
+      const sortKeys = insertRow.mock.calls.map(
+        (call) => (call[0] as { targetKeys: { sortKey: string } }).targetKeys.sortKey
+      );
+      expect(sortKeys).toEqual([
+        '071200-001-0-260205-2-PST',
+        '071200-001-0-260205-2-SME',
+        '071200-001-0-260205-2-LMD',
+      ]);
+      expect([...sortKeys].sort()).toEqual([
+        '071200-001-0-260205-2-LMD',
+        '071200-001-0-260205-2-PST',
+        '071200-001-0-260205-2-SME',
+      ]);
+    });
   });
 
   describe('requiresDocumentLog and queryUiContext', () => {
@@ -4989,6 +5054,497 @@ describe('DocumentLogService', () => {
         { signal: controller2.signal }
       );
       expect(searchSpreadsheets2).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('DocumentLogBulkAdminPort.writeLogBatch (Ticket #399)', () => {
+    it('maps documents to grouped rows, calls logStorage.writeRowsBatch, and invalidates optionTablesMemo so subsequent readOptionTables re-fetches live _Config', async () => {
+      const writeRowsBatch = vi.fn().mockResolvedValue({
+        writtenRows: 2,
+        groupCount: 1,
+        sheetId: 77,
+        firstRowNumber: 6,
+        lastRowNumber: 7,
+      });
+
+      const readNamedRanges = vi.fn().mockResolvedValue({
+        statuses: {
+          status: 'found',
+          values: [['Key'], ['Open'], ['Closed'], ['---']],
+        },
+      });
+      const { registry, discovery, storage } = createService({
+        registry: {
+          getDocumentLogSchema: vi.fn().mockReturnValue({
+            ...logSchema,
+            optionBindings: {
+              statuses: {
+                sheetName: '_Config',
+                rangeName: 'ConfigStatuses',
+                endMarker: '---',
+                columns: { key: 'Key' },
+              },
+            },
+          }),
+          getTargetSchema: vi.fn().mockReturnValue({
+            ...targetSchema,
+            optionSources: {
+              statuses: { provider: 'document_log', properties: ['key'] },
+            },
+          }),
+        },
+        storage: { writeRowsBatch, readNamedRanges },
+      });
+      const service = new DocumentLogService(
+        registry,
+        discovery,
+        storage,
+        new HandlebarsAdapter(),
+        undefined,
+        { memoizeResolvePerInstance: true }
+      );
+
+      // Warm up optionTablesMemo
+      await service.readOptionTables({
+        documentTypeKey: 'submittal-arch',
+        space: sampleSpace,
+        selectedLogId: 'log-1',
+      });
+      const initialCalls = readNamedRanges.mock.calls.length;
+      expect(initialCalls).toBeGreaterThanOrEqual(1);
+
+      // Second read hits memo
+      await service.readOptionTables({
+        documentTypeKey: 'submittal-arch',
+        space: sampleSpace,
+        selectedLogId: 'log-1',
+      });
+      expect(readNamedRanges).toHaveBeenCalledTimes(initialCalls);
+
+      // Bulk write should invalidate optionTablesMemo for log-1
+      const batchRes = await service.writeLogBatch({
+        documentTypeKey: 'submittal-arch',
+        space: sampleSpace,
+        selectedLogId: 'log-1',
+        items: [
+          {
+            document: {
+              type: 'submittal-arch',
+              space: sampleSpace,
+              data: {
+                section: '03 30 00',
+                number: '001',
+                revision: '0',
+                date: '260115',
+                action: 'APP',
+                status: 'Closed',
+                contact: 'STR',
+              },
+            },
+            fileUri: 'https://drive.google.com/file/d/file-1',
+          },
+          {
+            document: {
+              type: 'submittal-arch',
+              space: sampleSpace,
+              data: {
+                section: '03 30 00',
+                number: '001',
+                revision: '0',
+                date: '260110',
+                action: 'REC',
+                status: 'Open',
+                contact: 'ARC',
+              },
+            },
+          },
+        ],
+      });
+
+      expect(batchRes).toEqual({
+        spreadsheetId: 'log-1',
+        sheetName: 'Submittal Arch',
+        sheetId: 77,
+        writtenRows: 2,
+        groupCount: 1,
+        firstRowNumber: 6,
+        lastRowNumber: 7,
+      });
+      expect(writeRowsBatch).toHaveBeenCalledTimes(1);
+      expect(writeRowsBatch.mock.calls[0]?.[0]?.rows).toHaveLength(2);
+
+      // Subsequent readOptionTables MUST bypass invalidated memo and re-fetch
+      await service.readOptionTables({
+        documentTypeKey: 'submittal-arch',
+        space: sampleSpace,
+        selectedLogId: 'log-1',
+      });
+      expect(readNamedRanges.mock.calls.length).toBeGreaterThan(initialCalls);
+    });
+
+    it('forwards mode: replace optionWrites to writeRowsBatch and enriches batch items against replaced option tables', async () => {
+      const writeRowsBatch = vi.fn().mockResolvedValue({
+        writtenRows: 1,
+        groupCount: 1,
+        sheetId: 77,
+        firstRowNumber: 6,
+        lastRowNumber: 6,
+      });
+
+      const readNamedRanges = vi.fn().mockResolvedValue({
+        contacts: {
+          status: 'found',
+          values: [
+            ['Contact', 'Name'],
+            ['SAMPLE', 'Sample Contact'],
+            ['---', ''],
+          ],
+        },
+      });
+
+      const { registry, discovery, storage } = createService({
+        registry: {
+          getDocumentLogSchema: vi.fn().mockReturnValue({
+            ...logSchema,
+            columns: {
+              ...logSchema.columns,
+              Contact: { template: '{{contact.key}} - {{contact.name}}' },
+            },
+            optionBindings: {
+              contacts: {
+                sheetName: '_Config',
+                rangeName: 'ConfigContacts',
+                validationRangeName: 'Validation_Contacts',
+                endMarker: '---',
+                columns: { Contact: 'key', Name: 'name' },
+              },
+            },
+          }),
+          getTargetSchema: vi.fn().mockReturnValue({
+            ...targetSchema,
+            optionSources: {
+              contacts: { provider: 'document_log', properties: ['key', 'name'] },
+            },
+            fields: targetSchema.fields.map((f) =>
+              f.key === 'contact'
+                ? { ...f, options: { source: 'contacts', key: 'key', name: 'name', allowUserInput: true } }
+                : f
+            ),
+          }),
+        },
+        storage: { writeRowsBatch, readNamedRanges },
+      });
+
+      const service = new DocumentLogService(
+        registry,
+        discovery,
+        storage,
+        new HandlebarsAdapter(),
+        undefined,
+        { memoizeResolvePerInstance: true }
+      );
+
+      await service.writeLogBatch({
+        documentTypeKey: 'submittal-arch',
+        space: sampleSpace,
+        selectedLogId: 'log-1',
+        optionWrites: [
+          {
+            sheetName: '_Config',
+            rangeName: 'ConfigContacts',
+            validationRangeName: 'Validation_Contacts',
+            endMarker: '---',
+            columns: { Contact: 'key', Name: 'name' },
+            mode: 'replace',
+            items: [{ key: 'ARC', values: { key: 'ARC', name: 'Architect Studio' } }],
+          },
+        ],
+        items: [
+          {
+            document: {
+              type: 'submittal-arch',
+              space: sampleSpace,
+              data: {
+                section: '03 30 00',
+                number: '001',
+                revision: '0',
+                date: '260115',
+                action: 'APP',
+                status: 'Closed',
+                contact: 'ARC',
+              },
+            },
+          },
+        ],
+      });
+
+      expect(writeRowsBatch).toHaveBeenCalledTimes(1);
+      const storageReq = writeRowsBatch.mock.calls[0]?.[0];
+      expect(storageReq?.optionWrites?.[0]?.mode).toBe('replace');
+      expect(storageReq?.rows?.[0]?.rowData?.Contact).toBe('ARC - Architect Studio');
+    });
+  });
+
+  describe('DocumentLogBulkAdminPort.writeLogBatch replace-tab and merge modes (Ticket #401)', () => {
+    it('forwards writeMode replace-tab and allowNonEmpty: true to logStorage.writeRowsBatch', async () => {
+      const writeRowsBatch = vi.fn().mockResolvedValue({
+        writtenRows: 1,
+        groupCount: 1,
+      });
+      const readNamedRanges = vi.fn().mockResolvedValue({});
+      const { registry, discovery, storage } = createService({
+        storage: { writeRowsBatch, readNamedRanges },
+      });
+      const service = new DocumentLogService(
+        registry,
+        discovery,
+        storage,
+        new HandlebarsAdapter(),
+        undefined,
+        { memoizeResolvePerInstance: true }
+      );
+
+      await service.writeLogBatch({
+        documentTypeKey: 'submittal-arch',
+        space: sampleSpace,
+        selectedLogId: 'log-1',
+        writeMode: 'replace-tab',
+        items: [
+          {
+            document: {
+              type: 'submittal-arch',
+              space: sampleSpace,
+              data: {
+                section: '03 30 00',
+                number: '001',
+                revision: '0',
+                date: '260115',
+                action: 'APP',
+                status: 'Closed',
+                contact: 'INC',
+              },
+            },
+          },
+        ],
+      });
+
+      expect(writeRowsBatch).toHaveBeenCalledTimes(1);
+      expect(writeRowsBatch.mock.calls[0]?.[0]).toMatchObject({
+        writeMode: 'replace-tab',
+        allowNonEmpty: true,
+      });
+    });
+
+    it('on writeMode merge, skips Identity.id collisions deterministically, passes rowKeyExtractor, and reports skippedRows/skippedIdentityIds', async () => {
+      const writeRowsBatch = vi.fn().mockResolvedValue({
+        writtenRows: 1,
+        groupCount: 1,
+      });
+      const readRows = vi.fn().mockResolvedValue({
+        headers: ['Section', 'Number', 'Revision', 'Date', 'Action', 'Status', 'Contact'],
+        rows: [
+          {
+            rowNumber: 6,
+            values: {
+              Section: '03 30 00',
+              Number: '001',
+              Revision: '0',
+              Date: '260115',
+              Action: 'APP',
+              Status: 'Closed',
+              Contact: 'INC - INC Architecture',
+            },
+          },
+        ],
+      });
+      const readNamedRanges = vi.fn().mockResolvedValue({
+        contacts: {
+          status: 'found',
+          values: [
+            ['Contact', 'Name'],
+            ['INC', 'INC Architecture'],
+            ['ARC', 'Architect'],
+            ['---', ''],
+          ],
+        },
+      });
+      const { registry, discovery, storage } = createService({
+        registry: {
+          getDocumentLogSchema: vi.fn().mockReturnValue({
+            ...logSchema,
+            optionBindings: {
+              contacts: {
+                sheetName: '_Config',
+                rangeName: 'ConfigContacts',
+                validationRangeName: 'Validation_Contacts',
+                endMarker: '---',
+                columns: { Contact: 'key', Name: 'name' },
+              },
+            },
+          }),
+          getTargetSchema: vi.fn().mockReturnValue({
+            ...targetSchema,
+            optionSources: {
+              contacts: { provider: 'document_log', properties: ['key', 'name'] },
+            },
+            fields: targetSchema.fields.map((f) =>
+              f.key === 'contact'
+                ? { ...f, options: { source: 'contacts', key: 'key', name: 'name', allowUserInput: true } }
+                : f
+            ),
+          }),
+        },
+        storage: { readRows, writeRowsBatch, readNamedRanges },
+      });
+      const service = new DocumentLogService(
+        registry,
+        discovery,
+        storage,
+        new HandlebarsAdapter(),
+        undefined,
+        { memoizeResolvePerInstance: true }
+      );
+
+      const res = await service.writeLogBatch({
+        documentTypeKey: 'submittal-arch',
+        space: sampleSpace,
+        selectedLogId: 'log-1',
+        writeMode: 'merge',
+        items: [
+          // Collides with existing row 6: id = "03 30 00-001-0-260115" (or with contact if template includes it)
+          {
+            document: {
+              type: 'submittal-arch',
+              space: sampleSpace,
+              data: {
+                section: '03 30 00',
+                number: '001',
+                revision: '0',
+                date: '260115',
+                action: 'APP',
+                status: 'Closed',
+                contact: 'INC',
+              },
+            },
+          },
+          // New row: different submittal/date
+          {
+            document: {
+              type: 'submittal-arch',
+              space: sampleSpace,
+              data: {
+                section: '03 30 00',
+                number: '002',
+                revision: '0',
+                date: '260116',
+                action: 'APP',
+                status: 'Closed',
+                contact: 'ARC',
+              },
+            },
+          },
+        ],
+      });
+
+      expect(readRows).toHaveBeenCalledTimes(1);
+      expect(writeRowsBatch).toHaveBeenCalledTimes(1);
+      const storageReq = writeRowsBatch.mock.calls[0]?.[0];
+      expect(storageReq?.writeMode).toBe('merge');
+      expect(typeof storageReq?.rowKeyExtractor).toBe('function');
+      expect(storageReq?.rows).toHaveLength(1);
+      expect(storageReq?.rows?.[0]?.rowData?.Contact).toBe('ARC');
+      expect(res.writtenRows).toBe(1);
+      expect(res.skippedRows).toBe(1);
+      expect(res.skippedIdentityIds).toHaveLength(1);
+    });
+
+    it('on writeMode merge with optionWrites mode replace, rejects before writeRowsBatch if a retained row references a removed option', async () => {
+      const writeRowsBatch = vi.fn();
+      const readRows = vi.fn().mockResolvedValue({
+        headers: ['Section', 'Number', 'Revision', 'Date', 'Action', 'Status', 'Contact'],
+        rows: [
+          {
+            rowNumber: 6,
+            values: {
+              Section: '03 30 00',
+              Number: '001',
+              Revision: '0',
+              Date: '260115',
+              Action: 'APP',
+              Status: 'Closed',
+              Contact: 'OLD - Old Vendor',
+            },
+          },
+        ],
+      });
+      const readNamedRanges = vi.fn().mockResolvedValue({
+        contacts: {
+          status: 'found',
+          values: [
+            ['Contact', 'Name'],
+            ['OLD', 'Old Vendor'],
+            ['---', ''],
+          ],
+        },
+      });
+      const { registry, discovery, storage } = createService({
+        registry: {
+          getDocumentLogSchema: vi.fn().mockReturnValue({
+            ...logSchema,
+            optionBindings: {
+              contacts: {
+                sheetName: '_Config',
+                rangeName: 'ConfigContacts',
+                validationRangeName: 'Validation_Contacts',
+                endMarker: '---',
+                columns: { Contact: 'key', Name: 'name' },
+              },
+            },
+          }),
+          getTargetSchema: vi.fn().mockReturnValue({
+            ...targetSchema,
+            optionSources: {
+              contacts: { provider: 'document_log', properties: ['key', 'name'] },
+            },
+            fields: targetSchema.fields.map((f) =>
+              f.key === 'contact'
+                ? { ...f, options: { source: 'contacts', key: 'key', name: 'name', allowUserInput: true } }
+                : f
+            ),
+          }),
+        },
+        storage: { readRows, writeRowsBatch, readNamedRanges },
+      });
+      const service = new DocumentLogService(
+        registry,
+        discovery,
+        storage,
+        new HandlebarsAdapter(),
+        undefined,
+        { memoizeResolvePerInstance: true }
+      );
+
+      await expect(
+        service.writeLogBatch({
+          documentTypeKey: 'submittal-arch',
+          space: sampleSpace,
+          selectedLogId: 'log-1',
+          writeMode: 'merge',
+          optionWrites: [
+            {
+              sheetName: '_Config',
+              rangeName: 'ConfigContacts',
+              validationRangeName: 'Validation_Contacts',
+              endMarker: '---',
+              columns: { Contact: 'key', Name: 'name' },
+              mode: 'replace',
+              items: [{ key: 'NEW', values: { key: 'NEW', name: 'New Vendor' } }],
+            },
+          ],
+          items: [],
+        })
+      ).rejects.toThrow(/orphaned/i);
+      expect(writeRowsBatch).not.toHaveBeenCalled();
     });
   });
 });

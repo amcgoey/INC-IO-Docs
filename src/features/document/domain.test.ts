@@ -7590,7 +7590,7 @@ describe('Document domain', () => {
       // Identity properties
       expect(result.data.idGroup).toBe('071200-001');
       expect(result.data.idDocument).toBe('071200-001-1');
-      expect(result.data.id).toBe('071200-001-1-261102-1');
+      expect(result.data.id).toBe('071200-001-1-261102-1-PMG');
 
       // Dispatched activities: SubmittalReceived (MOVE_FILE -> DUPLICATE_FILE -> INSERT_PAGES -> WRITE_LOG)
       expect(mockDispatcher.dispatch).toHaveBeenCalledTimes(4);
@@ -7687,7 +7687,7 @@ describe('Document domain', () => {
         name: 'FX Collaborative',
       });
       expect(result.data.calculated?.fileName).toBe('071200-002-0 Dampproofing - 261103 FXC_REF');
-      expect(result.data.id).toBe('071200-002-0-261103-2');
+      expect(result.data.id).toBe('071200-002-0-261103-2-FXC');
     });
 
     it('accepts custom contact input for Submittal Arch when allowUserInput is true', async () => {
@@ -8046,7 +8046,7 @@ describe('Document domain', () => {
       // Identity properties
       expect(result.data.idGroup).toBe('AC102');
       expect(result.data.idDocument).toBe('AC102-A');
-      expect(result.data.id).toBe('AC102-A-261102-2');
+      expect(result.data.id).toBe('AC102-A-261102-2-BW');
 
       // Dispatched activities: MOVE_FILE (moveOriginal) followed by WRITE_LOG (writeLog)
       expect(mockDispatcher.dispatch).toHaveBeenCalledTimes(2);
@@ -8111,7 +8111,7 @@ describe('Document domain', () => {
       expect(result.data.data.relatedTag).toEqual({ key: 'CG104', name: 'BED - KING' });
       expect(result.data.calculated?.fileName).toBe('AC102-0 Berman Falk - 261102 INC');
       expect(result.data.calculated?.name).toBe('AC102-0 Berman Falk');
-      expect(result.data.id).toBe('AC102-0-261102-1');
+      expect(result.data.id).toBe('AC102-0-261102-1-INC');
     });
 
     it('accepts custom user input for specTag, relatedTag, vendor, and contact when allowUserInput is true', async () => {
@@ -8173,7 +8173,7 @@ describe('Document domain', () => {
       );
       expect(result.data.idGroup).toBe('CUSTOM-99');
       expect(result.data.idDocument).toBe('CUSTOM-99-1');
-      expect(result.data.id).toBe('CUSTOM-99-1-261102-1');
+      expect(result.data.id).toBe('CUSTOM-99-1-261102-1-External Consultant');
     });
 
     it('rejects missing or whitespace-only required fields', async () => {

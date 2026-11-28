@@ -886,7 +886,7 @@ describe('App integration tests', () => {
         expect(response.statusCode).toBe(200);
         const body = JSON.parse(response.payload);
         expect(body.success).toBe(true);
-        expect(body.data.id).toBe('071200-001-A-261020-1');
+        expect(body.data.id).toBe('071200-001-A-261020-1-PMG');
         expect(body.data.idDocument).toBe('071200-001-A');
         expect(body.data.idGroup).toBe('071200-001');
         expect(body.data.calculated.fileName).toBe('071200-001-A Waterproofing Specs - 261020 PMG');
@@ -1234,7 +1234,7 @@ describe('App integration tests', () => {
         expect(response.statusCode).toBe(200);
         const body = JSON.parse(response.payload);
         expect(body.success).toBe(true);
-        expect(body.data.id).toBe('CG104-A-261021-1');
+        expect(body.data.id).toBe('CG104-A-261021-1-INC');
         expect(body.data.idDocument).toBe('CG104-A');
         expect(body.data.idGroup).toBe('CG104');
         expect(body.data.calculated.fileName).toBe('CG104-A Berman Falk - 261021 INC');
@@ -2453,7 +2453,7 @@ describe('App integration tests', () => {
           suffix: '_NOC',
           order: '6',
         });
-        expect(validBody.data.id).toBe('071200-002-A-261020-6');
+        expect(validBody.data.id).toBe('071200-002-A-261020-6-PMG');
         expect(validBody.data.calculated.fileName).toBe(
           '071200-002-A Sheet / Membrane: Waterproofing - 261020 PMG_NOC'
         );

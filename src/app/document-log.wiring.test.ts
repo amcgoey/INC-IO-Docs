@@ -1800,4 +1800,62 @@ describe('document-log.wiring', () => {
       },
     });
   });
+
+  it('exposes segregated documentLogBulkAdmin separately from runtime documentLogService and delegates writeLogBatch to SheetsClient.writeGroupedListBatch', async () => {
+    const writeGroupedListBatch = vi.fn().mockResolvedValue({
+      writtenRows: 1,
+      groupCount: 1,
+      sheetId: 12,
+      firstRowNumber: 6,
+      lastRowNumber: 6,
+    });
+    const readNamedRangesBatch = vi.fn().mockResolvedValue({});
+
+    const wiring = createDocumentLogWiring({
+      manifestProvider: createManifestProvider(),
+      sheetsClient: {
+        readTable: vi.fn(),
+        insertIntoGroupedList: vi.fn(),
+        readNamedRange: vi.fn(),
+        writeNamedRange: vi.fn(),
+        readNamedRangesBatch,
+        writeGroupedListBatch,
+      } as unknown as import('../infrastructure/sheets').SheetsClient,
+    });
+    await wiring.logSchemaRegistry.initialize();
+
+    expect(wiring.documentLogBulkAdmin).toBeDefined();
+    expect(typeof wiring.documentLogBulkAdmin.writeLogBatch).toBe('function');
+
+    const res = await wiring.documentLogBulkAdmin.writeLogBatch({
+      documentTypeKey: 'submittal-arch',
+      space: {
+        id: 'space-1',
+        typeId: 'projects',
+        name: 'Harborview Hotel',
+        abstractStorageId: 'drive-1',
+      },
+      selectedLogId: 'log-1',
+      items: [
+        {
+          document: {
+            type: 'submittal-arch',
+            data: {
+              status: 'Closed',
+              section: '033000',
+              number: '001',
+              revision: '0',
+              title: 'Concrete',
+              date: '260115',
+              contact: 'STR',
+              action: 'APP',
+            },
+          },
+        },
+      ],
+    });
+
+    expect(res.writtenRows).toBe(1);
+    expect(writeGroupedListBatch).toHaveBeenCalledTimes(1);
+  });
 });

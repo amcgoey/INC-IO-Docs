@@ -3,6 +3,10 @@ import { OAuth2Client } from 'google-auth-library';
 import type {
   CellValue,
   GoogleSheetsClientOptions,
+  GridCellData,
+  GridCellLinkAnomaly,
+  GridRowData,
+  GridSheetData,
   InsertGroupedRowResult,
   InsertPositiveGroupedRowRequest,
   NamedRangeTarget,
@@ -10,6 +14,8 @@ import type {
   PositiveTableReadResult,
   PositiveTableRow,
   PositiveTableTarget,
+  ReadGridRequest,
+  ReadGridResult,
   ReadNamedRangeBatchEntry,
   ReadNamedRangeRequest,
   ReadNamedRangesBatchRequest,
@@ -22,6 +28,9 @@ import type {
   SheetsConfigProvider,
   SheetsOperationOptions,
   SheetsRetryOptions,
+  WriteGroupedListBatchRequest,
+  WriteGroupedListBatchResult,
+  WriteGroupedListBatchRow,
   WriteNamedRangeRequest,
 } from './types';
 import {
@@ -214,6 +223,26 @@ function matchesMarkerInAnchorOrStatus(
   return false;
 }
 
+function isDividerMarkerRow(
+  row: CellValue[],
+  marker: string,
+  statusColIndex: number | undefined
+): boolean {
+  if (matchesMarkerInAnchorOrStatus(row, marker, statusColIndex)) {
+    return true;
+  }
+  let hasMarker = false;
+  for (const cell of row) {
+    if (isCellEmpty(cell)) continue;
+    if (cell === marker || (typeof cell === 'string' && cell.trim() === marker)) {
+      hasMarker = true;
+    } else {
+      return false;
+    }
+  }
+  return hasMarker;
+}
+
 function isBlankRow(row: CellValue[]): boolean {
   return row.length === 0 || row.every((cell) => isCellEmpty(cell));
 }
@@ -380,6 +409,195 @@ function extractLinkTarget(cellValue: CellValue | undefined): string | null {
   return validateHttpUrl(cellValue);
 }
 
+const READ_GRID_FIELDS_MASK =
+  'sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(formattedValue,userEnteredValue,effectiveValue,hyperlink,textFormatRuns(startIndex,format(link(uri)))))))';
+
+function columnLettersToIndex(letters: string): number {
+  let index = 0;
+  const upper = letters.toUpperCase();
+  for (let i = 0; i < upper.length; i++) {
+    index = index * 26 + (upper.charCodeAt(i) - 64);
+  }
+  return index - 1;
+}
+
+function extractExtendedValue(val: sheets_v4.Schema$ExtendedValue | undefined): CellValue {
+  if (!val) {
+    return null;
+  }
+  if (val.stringValue !== undefined && val.stringValue !== null) {
+    return val.stringValue;
+  }
+  if (val.numberValue !== undefined && val.numberValue !== null) {
+    return val.numberValue;
+  }
+  if (val.boolValue !== undefined && val.boolValue !== null) {
+    return val.boolValue;
+  }
+  if (val.formulaValue !== undefined && val.formulaValue !== null) {
+    return val.formulaValue;
+  }
+  if (val.errorValue?.message) {
+    return val.errorValue.message;
+  }
+  return null;
+}
+
+function extractHyperlinkCellRefTarget(
+  formula: string,
+  currentSheetTitle: string
+): { sheetTitle: string; row0: number; col0: number } | null {
+  const match =
+    /^=\s*HYPERLINK\s*\(\s*(?:(?:'((?:[^']|'')+)'|([A-Za-z0-9_]+))!)?\$?([A-Za-z]{1,3})\$?(\d+)\s*(?:,|;|\))/i.exec(
+      formula.trim()
+    );
+  if (!match) {
+    return null;
+  }
+  const quotedSheet = match[1]?.replace(/''/g, "'");
+  const unquotedSheet = match[2];
+  const colLetters = match[3]!;
+  const row1 = Number(match[4]!);
+  if (!Number.isInteger(row1) || row1 < 1) {
+    return null;
+  }
+  return {
+    sheetTitle: quotedSheet ?? unquotedSheet ?? currentSheetTitle,
+    row0: row1 - 1,
+    col0: columnLettersToIndex(colLetters),
+  };
+}
+
+function looksLikeUriWithScheme(value: string): boolean {
+  return /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value.trim());
+}
+
+function buildSheetCellLookup(
+  sheetsList: readonly sheets_v4.Schema$Sheet[]
+): Map<string, Map<string, sheets_v4.Schema$CellData>> {
+  const lookup = new Map<string, Map<string, sheets_v4.Schema$CellData>>();
+  for (const sheet of sheetsList) {
+    const title = (sheet.properties?.title ?? '').toLowerCase();
+    const cellMap = new Map<string, sheets_v4.Schema$CellData>();
+    for (const gridData of sheet.data ?? []) {
+      const startRow = gridData.startRow ?? 0;
+      const startCol = gridData.startColumn ?? 0;
+      (gridData.rowData ?? []).forEach((rowData, rOffset) => {
+        (rowData.values ?? []).forEach((cell, cOffset) => {
+          cellMap.set(`${startRow + rOffset}:${startCol + cOffset}`, cell);
+        });
+      });
+    }
+    lookup.set(title, cellMap);
+  }
+  return lookup;
+}
+
+function resolveGridCellLinks(
+  cell: sheets_v4.Schema$CellData,
+  currentSheetTitle: string,
+  cellLookup: ReadonlyMap<string, ReadonlyMap<string, sheets_v4.Schema$CellData>>
+): {
+  link: string | null;
+  linkAnomaly?: GridCellLinkAnomaly | undefined;
+  candidateLinks?: string[] | undefined;
+} {
+  const rawCandidates: string[] = [];
+
+  if (typeof cell.hyperlink === 'string' && cell.hyperlink.trim().length > 0) {
+    rawCandidates.push(cell.hyperlink.trim());
+  }
+
+  for (const run of cell.textFormatRuns ?? []) {
+    const uri = run.format?.link?.uri;
+    if (typeof uri === 'string' && uri.trim().length > 0) {
+      rawCandidates.push(uri.trim());
+    }
+  }
+
+  const formula = cell.userEnteredValue?.formulaValue;
+  if (typeof formula === 'string' && formula.trim().startsWith('=')) {
+    const literalUri = extractHyperlinkFirstArg(formula.trim());
+    if (literalUri !== null && literalUri.trim().length > 0) {
+      rawCandidates.push(literalUri.trim());
+    } else {
+      const refTarget = extractHyperlinkCellRefTarget(formula, currentSheetTitle);
+      if (refTarget) {
+        const refCell = cellLookup
+          .get(refTarget.sheetTitle.toLowerCase())
+          ?.get(`${refTarget.row0}:${refTarget.col0}`);
+        if (refCell) {
+          const refText =
+            refCell.effectiveValue?.stringValue ??
+            refCell.formattedValue ??
+            refCell.userEnteredValue?.stringValue;
+          if (typeof refText === 'string' && refText.trim().length > 0) {
+            rawCandidates.push(refText.trim());
+          }
+        }
+      }
+    }
+  }
+
+  for (const textCandidate of [
+    cell.effectiveValue?.stringValue,
+    cell.formattedValue,
+    cell.userEnteredValue?.stringValue,
+  ]) {
+    if (typeof textCandidate === 'string' && textCandidate.trim().length > 0) {
+      const trimmed = textCandidate.trim();
+      const singleHttp = validateHttpUrl(trimmed);
+      if (singleHttp) {
+        rawCandidates.push(singleHttp);
+      } else {
+        const inlineMatches = trimmed.match(/https?:\/\/\S+/gi);
+        if (inlineMatches && inlineMatches.length > 0) {
+          for (const match of inlineMatches) {
+            rawCandidates.push(match);
+          }
+        }
+      }
+    }
+  }
+
+  const validUrls: string[] = [];
+  const validSeen = new Set<string>();
+  const rejectedUrls: string[] = [];
+  const rejectedSeen = new Set<string>();
+
+  for (const candidate of rawCandidates) {
+    const valid = validateHttpUrl(candidate);
+    if (valid) {
+      if (!validSeen.has(valid)) {
+        validSeen.add(valid);
+        validUrls.push(valid);
+      }
+    } else if (looksLikeUriWithScheme(candidate) && !rejectedSeen.has(candidate)) {
+      rejectedSeen.add(candidate);
+      rejectedUrls.push(candidate);
+    }
+  }
+
+  if (validUrls.length > 1) {
+    return {
+      link: null,
+      linkAnomaly: 'multiple_links',
+      candidateLinks: validUrls,
+    };
+  }
+  if (validUrls.length === 1) {
+    return { link: validUrls[0]! };
+  }
+  if (rejectedUrls.length > 0) {
+    return {
+      link: null,
+      linkAnomaly: 'non_http_link',
+      candidateLinks: rejectedUrls,
+    };
+  }
+  return { link: null };
+}
+
 function resolveRequestedLinkColumns(
   linkColumns: readonly string[] | undefined,
   columnIndexMap: ReadonlyMap<string, number>
@@ -467,7 +685,7 @@ function parsePositiveTable(
     let kind: PositiveRowKind;
     let rowValues: RowRecord = {};
 
-    if (matchesMarkerInAnchorOrStatus(rawRow, target.groupDividerMarker, statusColIndex)) {
+    if (isDividerMarkerRow(rawRow, target.groupDividerMarker, statusColIndex)) {
       kind = 'divider';
     } else if (isBlankRow(rawRow)) {
       kind = 'blank';
@@ -626,6 +844,68 @@ function makeUpdateCellsForRuns(
   }));
 }
 
+/**
+ * Emits contiguous multi-row `updateCells` blocks by merging consecutive rows
+ * that share the exact same `(startColumnIndex, endColumnIndex)` column runs.
+ */
+function makeContiguousMultiRowUpdateCells(
+  sheetId: number,
+  rowEntries: ReadonlyArray<{ absRowIndex: number; runs: WritableColumnRun[] }>
+): sheets_v4.Schema$Request[] {
+  const requests: sheets_v4.Schema$Request[] = [];
+  let i = 0;
+  while (i < rowEntries.length) {
+    const first = rowEntries[i]!;
+    if (first.runs.length === 0) {
+      i++;
+      continue;
+    }
+    const signature = first.runs
+      .map((r) => `${r.startColumnIndex}:${r.endColumnIndex}`)
+      .join(',');
+
+    let endIdx = i + 1;
+    while (endIdx < rowEntries.length) {
+      const next = rowEntries[endIdx]!;
+      const prev = rowEntries[endIdx - 1]!;
+      if (next.absRowIndex !== prev.absRowIndex + 1) {
+        break;
+      }
+      const nextSig = next.runs
+        .map((r) => `${r.startColumnIndex}:${r.endColumnIndex}`)
+        .join(',');
+      if (nextSig !== signature) {
+        break;
+      }
+      endIdx++;
+    }
+
+    const startAbsRow = first.absRowIndex;
+    const endAbsRow = rowEntries[endIdx - 1]!.absRowIndex + 1;
+    for (let runIdx = 0; runIdx < first.runs.length; runIdx++) {
+      const runTemplate = first.runs[runIdx]!;
+      requests.push({
+        updateCells: {
+          range: {
+            sheetId,
+            startRowIndex: startAbsRow,
+            endRowIndex: endAbsRow,
+            startColumnIndex: runTemplate.startColumnIndex,
+            endColumnIndex: runTemplate.endColumnIndex,
+          },
+          rows: rowEntries.slice(i, endIdx).map((entry) => ({
+            values: entry.runs[runIdx]!.cells,
+          })),
+          fields: 'userEnteredValue',
+        },
+      });
+    }
+
+    i = endIdx;
+  }
+  return requests;
+}
+
 function planEmptyLogMutation(params: {
   sheetId: number;
   parsed: ParsedPositiveTable;
@@ -636,7 +916,7 @@ function planEmptyLogMutation(params: {
   targetAbsRowIndex: number;
   extraClearRelCols: number[];
 } {
-  const { sheetId, parsed, rangeStartRowIndex, target } = params;
+  const { sheetId, parsed, rangeStartRowIndex } = params;
   const absTopAnchor = rangeStartRowIndex + parsed.topAnchorIndex;
   const absBottomAnchor = rangeStartRowIndex + parsed.bottomAnchorIndex;
   const structuralRequests: sheets_v4.Schema$Request[] = [];
@@ -664,16 +944,12 @@ function planEmptyLogMutation(params: {
     structuralRequests.push(makeDeleteRowsRequest(sheetId, absDeleteStart, deleteCount));
   }
 
-  if (keepRow.kind === 'divider') {
-    if (keepRow.rawRow[0] === target.groupDividerMarker) {
-      extraClearRelCols.push(0);
-    }
-    const statusColIndex = parsed.columnIndexMap.get('Status');
-    if (
-      statusColIndex !== undefined &&
-      keepRow.rawRow[statusColIndex] === target.groupDividerMarker
-    ) {
-      extraClearRelCols.push(statusColIndex);
+  if (keepRow.kind !== 'blank') {
+    for (let colIdx = 0; colIdx < keepRow.rawRow.length; colIdx++) {
+      const cell = keepRow.rawRow[colIdx];
+      if (cell !== undefined && cell !== null && String(cell).trim().length > 0) {
+        extraClearRelCols.push(colIdx);
+      }
     }
   }
 
@@ -688,6 +964,157 @@ function compareSortKeys(a: string, b: string, order: 'asc' | 'desc'): number {
   if (a === b) return 0;
   const cmp = a < b ? -1 : 1;
   return order === 'desc' ? -cmp : cmp;
+}
+
+interface MergeBatchInsertion {
+  insertAbsIndex: number;
+  orderRank: number;
+  inheritFromBefore: boolean;
+  items: Array<{ kind: 'divider' } | { kind: 'data'; runs: WritableColumnRun[] }>;
+}
+
+function planMergeBatchRequests(params: {
+  sheetId: number;
+  parsed: ParsedPositiveTable;
+  rangeStartRowIndex: number;
+  rangeStartColumnIndex: number;
+  target: PositiveTableTarget;
+  protectedColumns: ReadonlySet<string>;
+  groups: ReadonlyArray<{ groupKey: string; rows: readonly WriteGroupedListBatchRow[] }>;
+  existingGroups: readonly PartitionedGroup[];
+  groupSortOrder: 'asc' | 'desc';
+  rowSortOrder: 'asc' | 'desc';
+}): sheets_v4.Schema$Request[] {
+  const {
+    sheetId,
+    parsed,
+    rangeStartRowIndex,
+    rangeStartColumnIndex,
+    target,
+    protectedColumns,
+    groups,
+    existingGroups,
+    groupSortOrder,
+    rowSortOrder,
+  } = params;
+
+  const absTopAnchor = rangeStartRowIndex + parsed.topAnchorIndex;
+  const existingGroupMap = new Map(existingGroups.map((eg) => [eg.groupKey, eg]));
+  const insertions: MergeBatchInsertion[] = [];
+  let orderCounter = 0;
+
+  const buildDataItem = (row: WriteGroupedListBatchRow) => ({
+    kind: 'data' as const,
+    runs: buildWritableRuns({
+      rowData: row.rowData,
+      columnIndexMap: parsed.columnIndexMap,
+      protectedColumns,
+      rangeStartColumnIndex,
+      target,
+    }),
+  });
+
+  for (const group of groups) {
+    const existingGroup = existingGroupMap.get(group.groupKey);
+    if (existingGroup) {
+      for (const row of group.rows) {
+        const nextExisting = existingGroup.rows.find(
+          (er) => compareSortKeys(er.keys.sortKey, row.targetKeys.sortKey, rowSortOrder) > 0
+        );
+        const insertAbsIndex = nextExisting
+          ? nextExisting.absRowIndex
+          : existingGroup.lastDataAbsIndex + 1;
+        const inheritFromBefore = nextExisting
+          ? nextExisting.absRowIndex !== absTopAnchor + 1
+          : true;
+        insertions.push({
+          insertAbsIndex,
+          orderRank: orderCounter++,
+          inheritFromBefore,
+          items: [buildDataItem(row)],
+        });
+      }
+      continue;
+    }
+
+    const nextGroupIdx = existingGroups.findIndex(
+      (eg) => compareSortKeys(eg.groupKey, group.groupKey, groupSortOrder) > 0
+    );
+    if (nextGroupIdx === 0) {
+      insertions.push({
+        insertAbsIndex: existingGroups[0]!.firstDataAbsIndex,
+        orderRank: orderCounter++,
+        inheritFromBefore: false,
+        items: [...group.rows.map(buildDataItem), { kind: 'divider' }],
+      });
+    } else if (nextGroupIdx > 0) {
+      const prevGroup = existingGroups[nextGroupIdx - 1]!;
+      insertions.push({
+        insertAbsIndex: prevGroup.lastDataAbsIndex + 1,
+        orderRank: orderCounter++,
+        inheritFromBefore: true,
+        items: [{ kind: 'divider' }, ...group.rows.map(buildDataItem)],
+      });
+    } else {
+      const prevGroup = existingGroups[existingGroups.length - 1]!;
+      insertions.push({
+        insertAbsIndex: prevGroup.lastDataAbsIndex + 1,
+        orderRank: orderCounter++,
+        inheritFromBefore: true,
+        items: [{ kind: 'divider' }, ...group.rows.map(buildDataItem)],
+      });
+    }
+  }
+
+  insertions.sort(
+    (a, b) => a.insertAbsIndex - b.insertAbsIndex || a.orderRank - b.orderRank
+  );
+
+  const coalesced: MergeBatchInsertion[] = [];
+  for (const ins of insertions) {
+    const prev = coalesced[coalesced.length - 1];
+    if (prev && prev.insertAbsIndex === ins.insertAbsIndex) {
+      prev.items.push(...ins.items);
+      prev.inheritFromBefore = prev.inheritFromBefore && ins.inheritFromBefore;
+    } else {
+      coalesced.push({
+        insertAbsIndex: ins.insertAbsIndex,
+        orderRank: ins.orderRank,
+        inheritFromBefore: ins.inheritFromBefore,
+        items: [...ins.items],
+      });
+    }
+  }
+
+  const requests: sheets_v4.Schema$Request[] = [];
+  let insertedOffset = 0;
+
+  for (const ins of coalesced) {
+    const insertAt = ins.insertAbsIndex + insertedOffset;
+    requests.push(makeInsertRowRequest(sheetId, insertAt, ins.items.length, ins.inheritFromBefore));
+
+    const dataEntries: Array<{ absRowIndex: number; runs: WritableColumnRun[] }> = [];
+    for (let offset = 0; offset < ins.items.length; offset++) {
+      const item = ins.items[offset]!;
+      const absRowIndex = insertAt + offset;
+      if (item.kind === 'divider') {
+        requests.push(
+          makeDividerUpdateRequest(
+            sheetId,
+            absRowIndex,
+            rangeStartColumnIndex,
+            target.groupDividerMarker
+          )
+        );
+      } else {
+        dataEntries.push({ absRowIndex, runs: item.runs });
+      }
+    }
+    requests.push(...makeContiguousMultiRowUpdateCells(sheetId, dataEntries));
+    insertedOffset += ins.items.length;
+  }
+
+  return requests;
 }
 
 function makeDividerUpdateRequest(
@@ -1614,6 +2041,77 @@ export class GoogleSheetsClient implements SheetsClient {
   }
 
   /**
+   * Strictly read-only masked grid/link fetch for inspecting legacy spreadsheets without Named Ranges.
+   */
+  async readGrid(
+    request: ReadGridRequest,
+    options?: SheetsOperationOptions
+  ): Promise<ReadGridResult> {
+    const signal = options?.signal;
+    throwIfAborted(signal);
+
+    const spreadsheet = await this.executeWithRetry(async () => {
+      const response = await this.sheetsApi.spreadsheets.get(
+        {
+          spreadsheetId: request.spreadsheetId,
+          ...(request.ranges && request.ranges.length > 0 ? { ranges: request.ranges } : {}),
+          includeGridData: true,
+          fields: READ_GRID_FIELDS_MASK,
+        },
+        ...(signal ? [{ signal }] : [])
+      );
+      return response.data;
+    }, signal);
+
+    const rawSheets = spreadsheet.sheets ?? [];
+    const cellLookup = buildSheetCellLookup(rawSheets);
+
+    const parsedSheets: GridSheetData[] = rawSheets.map((sheet) => {
+      const sheetId = sheet.properties?.sheetId ?? 0;
+      const title = sheet.properties?.title ?? '';
+      const rowMap = new Map<number, GridCellData[]>();
+
+      for (const gridData of sheet.data ?? []) {
+        const startRow = gridData.startRow ?? 0;
+        const startCol = gridData.startColumn ?? 0;
+        (gridData.rowData ?? []).forEach((rowData, rOffset) => {
+          const rowNumber = startRow + rOffset + 1;
+          const rowCells = rowMap.get(rowNumber) ?? [];
+          (rowData.values ?? []).forEach((cell, cOffset) => {
+            const colIndex = startCol + cOffset;
+            const linkInfo = resolveGridCellLinks(cell, title, cellLookup);
+            rowCells.push({
+              columnIndex: colIndex,
+              formattedValue: cell.formattedValue ?? null,
+              userEnteredValue: extractExtendedValue(cell.userEnteredValue),
+              userEnteredFormula: cell.userEnteredValue?.formulaValue ?? null,
+              effectiveValue: extractExtendedValue(cell.effectiveValue),
+              link: linkInfo.link,
+              ...(linkInfo.linkAnomaly !== undefined ? { linkAnomaly: linkInfo.linkAnomaly } : {}),
+              ...(linkInfo.candidateLinks !== undefined ? { candidateLinks: linkInfo.candidateLinks } : {}),
+            });
+          });
+          rowMap.set(rowNumber, rowCells);
+        });
+      }
+
+      const rows: GridRowData[] = [...rowMap.entries()]
+        .sort(([a], [b]) => a - b)
+        .map(([rowNumber, cells]) => ({
+          rowNumber,
+          cells: cells.sort((a, b) => a.columnIndex - b.columnIndex),
+        }));
+
+      return { sheetId, title, rows };
+    });
+
+    return {
+      spreadsheetId: spreadsheet.spreadsheetId ?? request.spreadsheetId,
+      sheets: parsedSheets,
+    };
+  }
+
+  /**
    * Resolves and reads multiple Named Ranges in 1 `spreadsheets.get` + 1 `values.batchGet` (`FORMATTED_VALUE`),
    * surfacing missing sheet or Named Range errors per target key without failing valid sibling targets.
    */
@@ -1973,9 +2471,12 @@ export class GoogleSheetsClient implements SheetsClient {
 
     interface PlannedTableWrite {
       target: OptionTableWriteTarget;
+      mode: 'additive' | 'replace';
       sheetId: number;
       gridRange: sheets_v4.Schema$GridRange;
       headers: string[];
+      rangeStartRowIndex: number;
+      existingRowCount: number;
       absTerminatorRowIndex: number;
       hasExistingDataRow: boolean;
       mappedColumns: Array<{ colRelIdx: number; propName: string }>;
@@ -2076,66 +2577,90 @@ export class GoogleSheetsClient implements SheetsClient {
         }
       }
 
+      const mode: 'additive' | 'replace' = target.mode ?? 'additive';
       const newRows: Array<Record<number, string>> = [];
-      for (const item of target.items) {
-        const trimmedKey = item.key.trim();
-        if (trimmedKey.length === 0) {
-          continue;
-        }
-        const normKey = trimmedKey.toLowerCase();
-        const existing = existingByNormKey.get(normKey);
-
-        if (existing) {
+      if (mode === 'replace') {
+        const seenNormKeys = new Set<string>();
+        for (const item of target.items) {
+          const trimmedKey = item.key.trim();
+          if (trimmedKey.length === 0) {
+            continue;
+          }
+          const normKey = trimmedKey.toLowerCase();
+          if (seenNormKeys.has(normKey)) {
+            continue;
+          }
+          seenNormKeys.add(normKey);
+          const newRowCells: Record<number, string> = {};
           for (const { colRelIdx, propName } of mappedColumns) {
-            const existingCell =
-              colRelIdx < existing.rowValues.length ? existing.rowValues[colRelIdx] : '';
-            const suppliedVal = (
-              item.values[propName] ?? (propName === keyProp ? trimmedKey : '')
-            ).trim();
-            if (existingCell === '' && suppliedVal.length > 0) {
-              while (existing.rowValues.length <= colRelIdx) {
-                existing.rowValues.push('');
-              }
-              existing.rowValues[colRelIdx] = suppliedVal;
-              backfillRequests.push({
-                updateCells: {
-                  range: {
-                    sheetId,
-                    startRowIndex: existing.absRowIndex,
-                    endRowIndex: existing.absRowIndex + 1,
-                    startColumnIndex: rangeStartColIndex + colRelIdx,
-                    endColumnIndex: rangeStartColIndex + colRelIdx + 1,
-                  },
-                  rows: [{ values: [{ userEnteredValue: { stringValue: suppliedVal } }] }],
-                  fields: 'userEnteredValue',
-                },
-              });
+            const val = (item.values[propName] ?? (propName === keyProp ? trimmedKey : '')).trim();
+            if (val.length > 0) {
+              newRowCells[colRelIdx] = val;
             }
           }
+          newRows.push(newRowCells);
+        }
+      } else {
+        for (const item of target.items) {
+          const trimmedKey = item.key.trim();
+          if (trimmedKey.length === 0) {
+            continue;
+          }
+          const normKey = trimmedKey.toLowerCase();
+          const existing = existingByNormKey.get(normKey);
+
+          if (existing) {
+            for (const { colRelIdx, propName } of mappedColumns) {
+              const existingCell =
+                colRelIdx < existing.rowValues.length ? existing.rowValues[colRelIdx] : '';
+              const suppliedVal = (
+                item.values[propName] ?? (propName === keyProp ? trimmedKey : '')
+              ).trim();
+              if (existingCell === '' && suppliedVal.length > 0) {
+                while (existing.rowValues.length <= colRelIdx) {
+                  existing.rowValues.push('');
+                }
+                existing.rowValues[colRelIdx] = suppliedVal;
+                backfillRequests.push({
+                  updateCells: {
+                    range: {
+                      sheetId,
+                      startRowIndex: existing.absRowIndex,
+                      endRowIndex: existing.absRowIndex + 1,
+                      startColumnIndex: rangeStartColIndex + colRelIdx,
+                      endColumnIndex: rangeStartColIndex + colRelIdx + 1,
+                    },
+                    rows: [{ values: [{ userEnteredValue: { stringValue: suppliedVal } }] }],
+                    fields: 'userEnteredValue',
+                  },
+                });
+              }
+            }
+            continue;
+          }
+
+          const newRowCells: Record<number, string> = {};
+          const newRowStrings: string[] = [];
+          for (const { colRelIdx, propName } of mappedColumns) {
+            const val = (item.values[propName] ?? (propName === keyProp ? trimmedKey : '')).trim();
+            if (val.length > 0) {
+              newRowCells[colRelIdx] = val;
+              while (newRowStrings.length <= colRelIdx) {
+                newRowStrings.push('');
+              }
+              newRowStrings[colRelIdx] = val;
+            }
+          }
+          newRows.push(newRowCells);
+          existingByNormKey.set(normKey, {
+            absRowIndex: rangeStartRowIndex + terminatorRelIndex + newRows.length - 1,
+            rowValues: newRowStrings,
+          });
+        }
+
+        if (newRows.length === 0) {
           continue;
         }
-
-        const newRowCells: Record<number, string> = {};
-        const newRowStrings: string[] = [];
-        for (const { colRelIdx, propName } of mappedColumns) {
-          const val = (item.values[propName] ?? (propName === keyProp ? trimmedKey : '')).trim();
-          if (val.length > 0) {
-            newRowCells[colRelIdx] = val;
-            while (newRowStrings.length <= colRelIdx) {
-              newRowStrings.push('');
-            }
-            newRowStrings[colRelIdx] = val;
-          }
-        }
-        newRows.push(newRowCells);
-        existingByNormKey.set(normKey, {
-          absRowIndex: rangeStartRowIndex + terminatorRelIndex + newRows.length - 1,
-          rowValues: newRowStrings,
-        });
-      }
-
-      if (newRows.length === 0) {
-        continue;
       }
 
       if (!hasExistingDataRow) {
@@ -2152,9 +2677,12 @@ export class GoogleSheetsClient implements SheetsClient {
 
       plannedTableWrites.push({
         target,
+        mode,
         sheetId,
         gridRange,
         headers,
+        rangeStartRowIndex,
+        existingRowCount: terminatorRelIndex - 1,
         absTerminatorRowIndex: rangeStartRowIndex + terminatorRelIndex,
         hasExistingDataRow,
         mappedColumns,
@@ -2176,19 +2704,6 @@ export class GoogleSheetsClient implements SheetsClient {
       const endCol = plan.gridRange.endColumnIndex ?? startCol + maxMappedCol + 1;
       const tableWidth = Math.max(endCol - startCol, 1);
 
-      requests.push({
-        insertRange: {
-          range: {
-            sheetId: plan.sheetId,
-            startRowIndex: plan.absTerminatorRowIndex,
-            endRowIndex: plan.absTerminatorRowIndex + plan.newRows.length,
-            startColumnIndex: startCol,
-            endColumnIndex: endCol,
-          },
-          shiftDimension: 'ROWS',
-        },
-      });
-
       const templateFormats =
         !plan.hasExistingDataRow && templateSpreadsheet && templateSpreadsheetId
           ? this.extractTemplateOptionRowFormats(
@@ -2200,9 +2715,82 @@ export class GoogleSheetsClient implements SheetsClient {
             )
           : undefined;
 
-      if (templateFormats) {
+      let postWriteEndRowIndex: number;
+
+      if (plan.mode === 'replace') {
+        const firstDataAbsRow = plan.rangeStartRowIndex + 1;
+        const desiredRowCount = Math.max(plan.newRows.length, 1);
+        const existingRowCount = plan.existingRowCount;
+
+        if (existingRowCount === 0) {
+          requests.push({
+            insertRange: {
+              range: {
+                sheetId: plan.sheetId,
+                startRowIndex: firstDataAbsRow,
+                endRowIndex: firstDataAbsRow + desiredRowCount,
+                startColumnIndex: startCol,
+                endColumnIndex: endCol,
+              },
+              shiftDimension: 'ROWS',
+            },
+          });
+        } else if (existingRowCount > desiredRowCount) {
+          requests.push({
+            deleteRange: {
+              range: {
+                sheetId: plan.sheetId,
+                startRowIndex: firstDataAbsRow + desiredRowCount,
+                endRowIndex: plan.absTerminatorRowIndex,
+                startColumnIndex: startCol,
+                endColumnIndex: endCol,
+              },
+              shiftDimension: 'ROWS',
+            },
+          });
+        } else if (existingRowCount < desiredRowCount) {
+          requests.push({
+            insertRange: {
+              range: {
+                sheetId: plan.sheetId,
+                startRowIndex: plan.absTerminatorRowIndex,
+                endRowIndex: plan.absTerminatorRowIndex + (desiredRowCount - existingRowCount),
+                startColumnIndex: startCol,
+                endColumnIndex: endCol,
+              },
+              shiftDimension: 'ROWS',
+            },
+          });
+        }
+
+        const rowsToWrite = plan.newRows.length > 0 ? plan.newRows : [{}];
         requests.push({
           updateCells: {
+            range: {
+              sheetId: plan.sheetId,
+              startRowIndex: firstDataAbsRow,
+              endRowIndex: firstDataAbsRow + desiredRowCount,
+              startColumnIndex: startCol,
+              endColumnIndex: endCol,
+            },
+            rows: rowsToWrite.map((rowCells) => ({
+              values: Array.from({ length: tableWidth }, (_, relCol) => {
+                const strVal = rowCells[relCol];
+                const fmt = templateFormats?.[relCol];
+                return {
+                  ...(strVal !== undefined ? { userEnteredValue: { stringValue: strVal } } : {}),
+                  ...(templateFormats && fmt !== undefined ? { userEnteredFormat: fmt } : {}),
+                };
+              }),
+            })),
+            fields: templateFormats ? 'userEnteredValue,userEnteredFormat' : 'userEnteredValue',
+          },
+        });
+
+        postWriteEndRowIndex = firstDataAbsRow + desiredRowCount;
+      } else {
+        requests.push({
+          insertRange: {
             range: {
               sheetId: plan.sheetId,
               startRowIndex: plan.absTerminatorRowIndex,
@@ -2210,63 +2798,85 @@ export class GoogleSheetsClient implements SheetsClient {
               startColumnIndex: startCol,
               endColumnIndex: endCol,
             },
-            rows: plan.newRows.map((rowCells) => ({
-              values: Array.from({ length: tableWidth }, (_, relCol) => {
-                const strVal = rowCells[relCol];
-                const fmt = templateFormats[relCol];
-                return {
-                  ...(strVal !== undefined ? { userEnteredValue: { stringValue: strVal } } : {}),
-                  ...(fmt !== undefined ? { userEnteredFormat: fmt } : {}),
-                };
-              }),
-            })),
-            fields: 'userEnteredValue,userEnteredFormat',
+            shiftDimension: 'ROWS',
           },
         });
-      } else {
-        const activeRelCols = Array.from(
-          new Set(
-            plan.newRows.flatMap((rowCells) =>
-              Object.keys(rowCells).map((k) => Number(k))
-            )
-          )
-        ).sort((a, b) => a - b);
 
-        let i = 0;
-        while (i < activeRelCols.length) {
-          const runStart = activeRelCols[i];
-          let runEnd = runStart + 1;
-          while (i + 1 < activeRelCols.length && activeRelCols[i + 1] === runEnd) {
-            i++;
-            runEnd = activeRelCols[i] + 1;
-          }
+        if (templateFormats) {
           requests.push({
             updateCells: {
               range: {
                 sheetId: plan.sheetId,
                 startRowIndex: plan.absTerminatorRowIndex,
                 endRowIndex: plan.absTerminatorRowIndex + plan.newRows.length,
-                startColumnIndex: startCol + runStart,
-                endColumnIndex: startCol + runEnd,
+                startColumnIndex: startCol,
+                endColumnIndex: endCol,
               },
               rows: plan.newRows.map((rowCells) => ({
-                values: Array.from({ length: runEnd - runStart }, (_, offset) => {
-                  const strVal = rowCells[runStart + offset];
-                  return strVal !== undefined
-                    ? { userEnteredValue: { stringValue: strVal } }
-                    : {};
+                values: Array.from({ length: tableWidth }, (_, relCol) => {
+                  const strVal = rowCells[relCol];
+                  const fmt = templateFormats[relCol];
+                  return {
+                    ...(strVal !== undefined ? { userEnteredValue: { stringValue: strVal } } : {}),
+                    ...(fmt !== undefined ? { userEnteredFormat: fmt } : {}),
+                  };
                 }),
               })),
-              fields: 'userEnteredValue',
+              fields: 'userEnteredValue,userEnteredFormat',
             },
           });
-          i++;
+        } else {
+          const activeRelCols = Array.from(
+            new Set(
+              plan.newRows.flatMap((rowCells) =>
+                Object.keys(rowCells).map((k) => Number(k))
+              )
+            )
+          ).sort((a, b) => a - b);
+
+          let i = 0;
+          while (i < activeRelCols.length) {
+            const runStart = activeRelCols[i];
+            let runEnd = runStart + 1;
+            while (i + 1 < activeRelCols.length && activeRelCols[i + 1] === runEnd) {
+              i++;
+              runEnd = activeRelCols[i] + 1;
+            }
+            requests.push({
+              updateCells: {
+                range: {
+                  sheetId: plan.sheetId,
+                  startRowIndex: plan.absTerminatorRowIndex,
+                  endRowIndex: plan.absTerminatorRowIndex + plan.newRows.length,
+                  startColumnIndex: startCol + runStart,
+                  endColumnIndex: startCol + runEnd,
+                },
+                rows: plan.newRows.map((rowCells) => ({
+                  values: Array.from({ length: runEnd - runStart }, (_, offset) => {
+                    const strVal = rowCells[runStart + offset];
+                    return strVal !== undefined
+                      ? { userEnteredValue: { stringValue: strVal } }
+                      : {};
+                  }),
+                })),
+                fields: 'userEnteredValue',
+              },
+            });
+            i++;
+          }
         }
+
+        postWriteEndRowIndex = plan.absTerminatorRowIndex + plan.newRows.length;
       }
 
       if (plan.validationRange) {
         const valNr = plan.validationRange.namedRange;
         const oldStart = plan.validationRange.gridRange.startRowIndex ?? plan.absTerminatorRowIndex;
+        const oldEnd = plan.validationRange.gridRange.endRowIndex;
+        const terminatorOffset =
+          plan.hasExistingDataRow && oldEnd !== undefined
+            ? Math.max(0, oldEnd - plan.absTerminatorRowIndex)
+            : 0;
         requests.push({
           updateNamedRange: {
             namedRange: {
@@ -2276,7 +2886,7 @@ export class GoogleSheetsClient implements SheetsClient {
                 ...plan.validationRange.gridRange,
                 sheetId: plan.validationRange.sheetId,
                 startRowIndex: oldStart,
-                endRowIndex: plan.absTerminatorRowIndex + plan.newRows.length,
+                endRowIndex: postWriteEndRowIndex + terminatorOffset,
               },
             },
             fields: 'range',
@@ -2288,6 +2898,85 @@ export class GoogleSheetsClient implements SheetsClient {
     return requests;
   }
 
+  private async prepareOptionWritesAndPreloadLog(params: {
+    target: PositiveTableTarget;
+    optionWrites?: readonly OptionTableWriteTarget[] | undefined;
+    templateSpreadsheetId?: string | undefined;
+  }): Promise<{
+    optionRequests: sheets_v4.Schema$Request[];
+    preloadedLog?: {
+      resolvedRange: {
+        sheetId: number;
+        sheetTitle: string;
+        gridRange: sheets_v4.Schema$GridRange;
+      };
+      values: CellValue[][];
+    };
+  }> {
+    const activeOptionWrites = (params.optionWrites ?? []).filter(
+      (w) => w.items.length > 0 || w.mode === 'replace'
+    );
+    if (activeOptionWrites.length === 0) {
+      return { optionRequests: [] };
+    }
+
+    const spreadsheet = await this.getSpreadsheetMetadata(params.target.spreadsheetId);
+    const logResolved = this.findNamedRange(spreadsheet, params.target);
+    const logA1 = gridRangeToA1(logResolved.sheetTitle, logResolved.gridRange);
+
+    const resolvedOptionMeta = activeOptionWrites.map((optTarget) => {
+      try {
+        const found = this.findNamedRange(spreadsheet, {
+          spreadsheetId: params.target.spreadsheetId,
+          sheetName: optTarget.sheetName,
+          rangeName: optTarget.rangeName,
+        });
+        return {
+          target: optTarget,
+          sheetId: found.sheetId,
+          sheetTitle: found.sheetTitle,
+          gridRange: found.gridRange,
+          a1Range: gridRangeToA1(found.sheetTitle, found.gridRange),
+        };
+      } catch (error) {
+        if (error instanceof GoogleSheetsApiError) {
+          throw new GoogleSheetsOptionTableConfigError(error.message, {
+            cause: error,
+            statusCode: error.statusCode,
+          });
+        }
+        throw error;
+      }
+    });
+
+    const batchValueRanges = await this.readBatchValues(
+      params.target.spreadsheetId,
+      [logA1, ...resolvedOptionMeta.map((m) => m.a1Range)],
+      'FORMATTED_VALUE'
+    );
+
+    const preloadedLog = {
+      resolvedRange: logResolved,
+      values: (batchValueRanges[0]?.values as CellValue[][] | undefined) ?? [],
+    };
+
+    const optionRequests = await this.planOptionWriteRequests({
+      spreadsheet,
+      spreadsheetId: params.target.spreadsheetId,
+      optionWrites: activeOptionWrites,
+      resolvedTargets: resolvedOptionMeta.map((meta, idx) => ({
+        target: meta.target,
+        sheetId: meta.sheetId,
+        sheetTitle: meta.sheetTitle,
+        gridRange: meta.gridRange,
+        values: (batchValueRanges[1 + idx]?.values as CellValue[][] | undefined) ?? [],
+      })),
+      templateSpreadsheetId: params.templateSpreadsheetId,
+    });
+
+    return { optionRequests, preloadedLog };
+  }
+
   /**
    * Inserts a row atomically inside a positive-terminated table under per-spreadsheet lock.
    */
@@ -2295,74 +2984,11 @@ export class GoogleSheetsClient implements SheetsClient {
     request: InsertPositiveGroupedRowRequest
   ): Promise<InsertGroupedRowResult> {
     return await this.lock.acquire(request.target.spreadsheetId, async () => {
-      const activeOptionWrites = (request.optionWrites ?? []).filter((w) => w.items.length > 0);
-      let optionRequests: sheets_v4.Schema$Request[] = [];
-      let preloadedLog:
-        | {
-            resolvedRange: {
-              sheetId: number;
-              sheetTitle: string;
-              gridRange: sheets_v4.Schema$GridRange;
-            };
-            values: CellValue[][];
-          }
-        | undefined;
-
-      if (activeOptionWrites.length > 0) {
-        const spreadsheet = await this.getSpreadsheetMetadata(request.target.spreadsheetId);
-        const logResolved = this.findNamedRange(spreadsheet, request.target);
-        const logA1 = gridRangeToA1(logResolved.sheetTitle, logResolved.gridRange);
-
-        const resolvedOptionMeta = activeOptionWrites.map((optTarget) => {
-          try {
-            const found = this.findNamedRange(spreadsheet, {
-              spreadsheetId: request.target.spreadsheetId,
-              sheetName: optTarget.sheetName,
-              rangeName: optTarget.rangeName,
-            });
-            return {
-              target: optTarget,
-              sheetId: found.sheetId,
-              sheetTitle: found.sheetTitle,
-              gridRange: found.gridRange,
-              a1Range: gridRangeToA1(found.sheetTitle, found.gridRange),
-            };
-          } catch (error) {
-            if (error instanceof GoogleSheetsApiError) {
-              throw new GoogleSheetsOptionTableConfigError(error.message, {
-                cause: error,
-                statusCode: error.statusCode,
-              });
-            }
-            throw error;
-          }
-        });
-
-        const batchValueRanges = await this.readBatchValues(
-          request.target.spreadsheetId,
-          [logA1, ...resolvedOptionMeta.map((m) => m.a1Range)],
-          'FORMATTED_VALUE'
-        );
-
-        preloadedLog = {
-          resolvedRange: logResolved,
-          values: (batchValueRanges[0]?.values as CellValue[][] | undefined) ?? [],
-        };
-
-        optionRequests = await this.planOptionWriteRequests({
-          spreadsheet,
-          spreadsheetId: request.target.spreadsheetId,
-          optionWrites: activeOptionWrites,
-          resolvedTargets: resolvedOptionMeta.map((meta, idx) => ({
-            target: meta.target,
-            sheetId: meta.sheetId,
-            sheetTitle: meta.sheetTitle,
-            gridRange: meta.gridRange,
-            values: (batchValueRanges[1 + idx]?.values as CellValue[][] | undefined) ?? [],
-          })),
-          templateSpreadsheetId: request.templateSpreadsheetId,
-        });
-      }
+      const { optionRequests, preloadedLog } = await this.prepareOptionWritesAndPreloadLog({
+        target: request.target,
+        optionWrites: request.optionWrites,
+        templateSpreadsheetId: request.templateSpreadsheetId,
+      });
 
       const { sheetId, rangeStartRowIndex, rangeStartColumnIndex, parsed, formulaColumns } =
         await this.loadParsedPositiveTable(request.target, undefined, preloadedLog);
@@ -2447,6 +3073,218 @@ export class GoogleSheetsClient implements SheetsClient {
         rowNumber,
         action,
         ...(sheetId !== undefined ? { sheetId } : {}),
+      };
+    });
+  }
+
+  /**
+   * Atomically writes a sorted, grouped batch of rows into a fresh (or empty) positive-terminated table
+   * under `SHARED_SPREADSHEET_LOCK`, emitting contiguous multi-row `updateCells` blocks and `"---"` dividers.
+   */
+  async writeGroupedListBatch(
+    request: WriteGroupedListBatchRequest
+  ): Promise<WriteGroupedListBatchResult> {
+    return await this.lock.acquire(request.target.spreadsheetId, async () => {
+      const { optionRequests, preloadedLog } = await this.prepareOptionWritesAndPreloadLog({
+        target: request.target,
+        optionWrites: request.optionWrites,
+        templateSpreadsheetId: request.templateSpreadsheetId,
+      });
+
+      const { sheetId, rangeStartRowIndex, rangeStartColumnIndex, parsed, formulaColumns } =
+        await this.loadParsedPositiveTable(request.target, undefined, preloadedLog);
+
+      const protectedColumns = new Set([
+        ...formulaColumns,
+        ...(request.readOnlyColumns ?? []),
+      ]);
+      const effectiveWriteMode = request.writeMode ?? (request.allowNonEmpty ? 'replace-tab' : 'fresh');
+      const dataRows = parsed.betweenRows.filter((row) => row.kind === 'data');
+      if (dataRows.length > 0 && effectiveWriteMode === 'fresh') {
+        throw new GoogleSheetsApiError(
+          `Target table "${request.target.rangeName}" on sheet "${request.target.sheetName}" already contains ${dataRows.length} data row(s).`
+        );
+      }
+
+      if (request.rows.length === 0) {
+        const zeroRowRequests: sheets_v4.Schema$Request[] = [...optionRequests];
+        if (effectiveWriteMode === 'replace-tab') {
+          const emptyPlan = planEmptyLogMutation({
+            sheetId,
+            parsed,
+            rangeStartRowIndex,
+            target: request.target,
+          });
+          zeroRowRequests.push(...emptyPlan.structuralRequests);
+          if (emptyPlan.extraClearRelCols.length > 0) {
+            const clearRuns = buildWritableRuns({
+              rowData: {},
+              columnIndexMap: parsed.columnIndexMap,
+              protectedColumns,
+              rangeStartColumnIndex,
+              target: request.target,
+              extraClearRelCols: emptyPlan.extraClearRelCols,
+            });
+            zeroRowRequests.push(
+              ...makeContiguousMultiRowUpdateCells(sheetId, [
+                { absRowIndex: emptyPlan.targetAbsRowIndex, runs: clearRuns },
+              ])
+            );
+          }
+        }
+        if (zeroRowRequests.length > 0) {
+          await this.executeWithRetry(() =>
+            this.sheetsApi.spreadsheets.batchUpdate({
+              spreadsheetId: request.target.spreadsheetId,
+              requestBody: { requests: zeroRowRequests },
+            })
+          );
+        }
+        return {
+          writtenRows: 0,
+          groupCount: 0,
+          ...(sheetId !== undefined ? { sheetId } : {}),
+        };
+      }
+
+      const groupSortOrder = request.groupSortOrder ?? 'asc';
+      const rowSortOrder = request.rowSortOrder ?? 'asc';
+      const groupedMap = new Map<string, WriteGroupedListBatchRow[]>();
+      for (const row of request.rows) {
+        const list = groupedMap.get(row.targetKeys.groupKey);
+        if (list) {
+          list.push(row);
+        } else {
+          groupedMap.set(row.targetKeys.groupKey, [row]);
+        }
+      }
+
+      const sortedGroupKeys = Array.from(groupedMap.keys()).sort((a, b) =>
+        compareSortKeys(a, b, groupSortOrder)
+      );
+      const groups = sortedGroupKeys.map((groupKey) => ({
+        groupKey,
+        rows: groupedMap
+          .get(groupKey)!
+          .slice()
+          .sort((a, b) => compareSortKeys(a.targetKeys.sortKey, b.targetKeys.sortKey, rowSortOrder)),
+      }));
+
+      const totalDataRows = request.rows.length;
+      const totalDividerRows = Math.max(0, groups.length - 1);
+      const totalTargetRows = totalDataRows + totalDividerRows;
+
+      if (effectiveWriteMode === 'merge' && dataRows.length > 0) {
+        if (!request.rowKeyExtractor) {
+          throw new GoogleSheetsApiError(
+            'writeGroupedListBatch with writeMode "merge" requires rowKeyExtractor when target table contains data rows.'
+          );
+        }
+        const { groups: existingGroups } = partitionKeyedGroups(
+          parsed.betweenRows,
+          rangeStartRowIndex,
+          request.rowKeyExtractor
+        );
+        if (existingGroups.length > 0) {
+          const mergeRequests = planMergeBatchRequests({
+            sheetId,
+            parsed,
+            rangeStartRowIndex,
+            rangeStartColumnIndex,
+            target: request.target,
+            protectedColumns,
+            groups,
+            existingGroups,
+            groupSortOrder,
+            rowSortOrder,
+          });
+          const requests = [...optionRequests, ...mergeRequests];
+          if (requests.length > 0) {
+            await this.executeWithRetry(() =>
+              this.sheetsApi.spreadsheets.batchUpdate({
+                spreadsheetId: request.target.spreadsheetId,
+                requestBody: { requests },
+              })
+            );
+          }
+          return {
+            writtenRows: totalDataRows,
+            groupCount: groups.length,
+            ...(sheetId !== undefined ? { sheetId } : {}),
+          };
+        }
+      }
+
+      const emptyPlan = planEmptyLogMutation({
+        sheetId,
+        parsed,
+        rangeStartRowIndex,
+        target: request.target,
+      });
+
+      const structuralRequests: sheets_v4.Schema$Request[] = [...emptyPlan.structuralRequests];
+      if (totalTargetRows > 1) {
+        structuralRequests.push(
+          makeInsertRowRequest(sheetId, emptyPlan.targetAbsRowIndex + 1, totalTargetRows - 1, true)
+        );
+      }
+
+      const rowUpdateEntries: Array<{ absRowIndex: number; runs: WritableColumnRun[] }> = [];
+      const dividerRequests: sheets_v4.Schema$Request[] = [];
+      let currentAbsRow = emptyPlan.targetAbsRowIndex;
+
+      for (let groupIdx = 0; groupIdx < groups.length; groupIdx++) {
+        if (groupIdx > 0) {
+          dividerRequests.push(
+            makeDividerUpdateRequest(
+              sheetId,
+              currentAbsRow,
+              rangeStartColumnIndex,
+              request.target.groupDividerMarker
+            )
+          );
+          currentAbsRow++;
+        }
+
+        const group = groups[groupIdx]!;
+        for (const row of group.rows) {
+          const isFirstTargetRow = currentAbsRow === emptyPlan.targetAbsRowIndex;
+          const runs = buildWritableRuns({
+            rowData: row.rowData,
+            columnIndexMap: parsed.columnIndexMap,
+            protectedColumns,
+            rangeStartColumnIndex,
+            target: request.target,
+            ...(isFirstTargetRow && emptyPlan.extraClearRelCols.length > 0
+              ? { extraClearRelCols: emptyPlan.extraClearRelCols }
+              : {}),
+          });
+          rowUpdateEntries.push({ absRowIndex: currentAbsRow, runs });
+          currentAbsRow++;
+        }
+      }
+
+      const cellRequests = [
+        ...makeContiguousMultiRowUpdateCells(sheetId, rowUpdateEntries),
+        ...dividerRequests,
+      ];
+
+      const requests = [...optionRequests, ...structuralRequests, ...cellRequests];
+      if (requests.length > 0) {
+        await this.executeWithRetry(() =>
+          this.sheetsApi.spreadsheets.batchUpdate({
+            spreadsheetId: request.target.spreadsheetId,
+            requestBody: { requests },
+          })
+        );
+      }
+
+      return {
+        writtenRows: totalDataRows,
+        groupCount: groups.length,
+        ...(sheetId !== undefined ? { sheetId } : {}),
+        firstRowNumber: emptyPlan.targetAbsRowIndex + 1,
+        lastRowNumber: emptyPlan.targetAbsRowIndex + totalTargetRows,
       };
     });
   }

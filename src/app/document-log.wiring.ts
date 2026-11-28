@@ -5,6 +5,7 @@ import {
   DocumentLogService,
   LogSchemaRegistryAdapter,
   LogStorageInaccessibleError,
+  type DocumentLogBulkAdminPort,
   type DocumentLogPort,
   type LogDiscoveryPort,
   type LogSchemaRegistryPort,
@@ -67,11 +68,13 @@ export interface DocumentLogWiringOptions {
   templateParser?: LogTemplateParserPort | undefined;
   templateEvaluator?: unknown;
   documentLogService?: DocumentLogPort | undefined;
+  documentLogBulkAdmin?: DocumentLogBulkAdminPort | undefined;
 }
 
 export interface DocumentLogWiring {
   logSchemaRegistry: LogSchemaRegistryPort;
   documentLogService: DocumentLogPort;
+  documentLogBulkAdmin: DocumentLogBulkAdminPort;
   createDocumentLogService: DocumentLogServiceFactory;
   getPerRequestService: (
     context: WorkspaceExecutionContext,
@@ -340,6 +343,59 @@ function createSheetsStorageAdapter(sheetsClient: SheetsClient): LogStoragePort 
         throw error;
       }
     },
+    ...(sheetsClient.writeGroupedListBatch
+      ? {
+          writeRowsBatch: async (request) => {
+            try {
+              const res = await sheetsClient.writeGroupedListBatch!({
+                target: request.target,
+                rows: request.rows.map((r) => ({
+                  rowData: r.rowData,
+                  targetKeys: r.targetKeys,
+                })),
+                ...(request.writeMode !== undefined ? { writeMode: request.writeMode } : {}),
+                ...(request.rowKeyExtractor !== undefined
+                  ? { rowKeyExtractor: request.rowKeyExtractor }
+                  : {}),
+                ...(request.groupSortOrder !== undefined
+                  ? { groupSortOrder: request.groupSortOrder }
+                  : {}),
+                ...(request.rowSortOrder !== undefined
+                  ? { rowSortOrder: request.rowSortOrder }
+                  : {}),
+                ...(request.readOnlyColumns !== undefined
+                  ? { readOnlyColumns: request.readOnlyColumns }
+                  : {}),
+                ...(request.allowNonEmpty !== undefined
+                  ? { allowNonEmpty: request.allowNonEmpty }
+                  : {}),
+                ...(request.optionWrites !== undefined
+                  ? { optionWrites: request.optionWrites }
+                  : {}),
+                ...(request.templateSpreadsheetId !== undefined
+                  ? { templateSpreadsheetId: request.templateSpreadsheetId }
+                  : {}),
+              });
+              return {
+                writtenRows: res.writtenRows,
+                groupCount: res.groupCount,
+                ...(res.sheetId !== undefined ? { sheetId: res.sheetId } : {}),
+                ...(res.firstRowNumber !== undefined
+                  ? { firstRowNumber: res.firstRowNumber }
+                  : {}),
+                ...(res.lastRowNumber !== undefined ? { lastRowNumber: res.lastRowNumber } : {}),
+              };
+            } catch (error) {
+              if (error instanceof GoogleSheetsOptionTableConfigError) {
+                throw new DocumentLogConfigurationError(sanitizeSheetsErrorMessage(error), {
+                  cause: error,
+                });
+              }
+              mapSheetsStorageError(error, request.target.spreadsheetId);
+            }
+          },
+        }
+      : {}),
     readRows: async (request) => {
       try {
         return await sheetsClient.readTable({
@@ -400,15 +456,18 @@ export function createDocumentLogWiring(
   const defaultSheetsClient =
     options.sheetsClient ?? new GoogleSheetsClient({ configProvider: sheetsConfigProvider });
 
+  const defaultDocumentLogService = new DocumentLogService(
+    logSchemaRegistry,
+    createDriveDiscoveryAdapter(defaultDriveClient),
+    createSheetsStorageAdapter(defaultSheetsClient),
+    templateEvaluator,
+    templateParser
+  );
+
   const documentLogService: DocumentLogPort =
-    options.documentLogService ??
-    new DocumentLogService(
-      logSchemaRegistry,
-      createDriveDiscoveryAdapter(defaultDriveClient),
-      createSheetsStorageAdapter(defaultSheetsClient),
-      templateEvaluator,
-      templateParser
-    );
+    options.documentLogService ?? defaultDocumentLogService;
+  const documentLogBulkAdmin: DocumentLogBulkAdminPort =
+    options.documentLogBulkAdmin ?? defaultDocumentLogService;
 
   const buildDocumentLogService = (
     context: WorkspaceExecutionContext,
@@ -532,6 +591,7 @@ export function createDocumentLogWiring(
   return {
     logSchemaRegistry,
     documentLogService,
+    documentLogBulkAdmin,
     createDocumentLogService,
     getPerRequestService,
     createActivityHandler,

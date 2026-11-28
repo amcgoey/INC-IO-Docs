@@ -1,0 +1,12 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "document-log-migrator",
+  "displayName": "DocumentLog Migrator",
+  "version": "0.1.0",
+  "description": "Inspect legacy project submittal spreadsheets, plan deterministic DocumentLog migrations, run two-tier dry-run validation, and apply + verify live writes.",
+  "suggestedPrompts": [
+    "Inspect submittal-arch legacy sheet 1AbC... for DocumentSpace 'Project Alpha' using /migrate-inspect",
+    "Refine the migration plan with legacy-status-normalization and run dry-run for Project Alpha using /migrate-plan",
+    "Confirm the dry-run diff, apply the migration, and verify live hydration for Project Alpha using /migrate-apply"
+  ]
+}

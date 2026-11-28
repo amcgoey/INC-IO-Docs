@@ -6,6 +6,7 @@ How the engineering skills should consume this repo's domain documentation when 
 
 - **`CONTEXT.md`** at the repo root, or
 - **`CONTEXT-MAP.md`** at the repo root if it exists — it points at one `CONTEXT.md` per context. Read each one relevant to the topic.
+- **`infra/admin/<tool>/CONTEXT.md`** when working on a domain-coupled admin CLI tool under `infra/admin/<tool>/` — read its co-located glossary alongside the root `CONTEXT.md`.
 - **`docs/adr/`** — read ADRs that touch the area you're about to work in. In multi-context repos, also check `src/<context>/docs/adr/` for context-scoped decisions.
 
 If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
@@ -36,6 +37,19 @@ Multi-context repo (presence of `CONTEXT-MAP.md` at the root):
     └── billing/
         ├── CONTEXT.md
         └── docs/adr/
+```
+
+Domain-coupled admin CLI tools (`infra/admin/<tool>/`):
+
+```
+/
+├── CONTEXT.md                         ← core system glossary
+├── docs/adr/
+└── infra/
+    └── admin/
+        └── <tool>/
+            ├── CONTEXT.md             ← tool-specific domain glossary
+            └── src/
 ```
 
 ## Use the glossary's vocabulary
