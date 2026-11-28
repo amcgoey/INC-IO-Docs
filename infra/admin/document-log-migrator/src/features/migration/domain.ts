@@ -1,6 +1,10 @@
 import type {
+  ConfigWriteMode,
   DocumentLogTargetPort,
   DraftMigrationPlan,
+  DryRunMigrationRequest,
+  DryRunMigrationResult,
+  ExpectedWarningManifest,
   InspectedLegacyRow,
   InspectMigrationRequest,
   InspectMigrationResult,
@@ -9,10 +13,25 @@ import type {
   LegacyGridSheet,
   LegacyLogReaderPort,
   LogMigrationPort,
+  MigrationPlan,
   MigrationWarning,
+  PlanMigrationRequest,
+  PlanMigrationResult,
+  TargetLogEntrySummary,
   TargetLogResolution,
+  TargetOptionTuple,
+  TargetWriteMode,
+  Tier1ValidationError,
 } from './ports';
 import { getMigrationProfile, type MigrationProfile } from './profiles/submittal-arch';
+import { computeCanonicalDigest } from './canonical-digest';
+import { getPresetDefinition, transformInspectedRows } from './plan-transforms';
+import {
+  buildEffectiveOptionTables,
+  computeTargetDiff,
+  formatDryRunReportMarkdown,
+  validateRowsTwoTier,
+} from './dry-run-validator';
 
 const SHEET_ERROR_VALUES = new Set([
   '#REF!',
@@ -423,6 +442,321 @@ export class LogMigrationService implements LogMigrationPort {
       target,
       warnings,
       draftPlan,
+    };
+  }
+
+  async plan(request: PlanMigrationRequest): Promise<PlanMigrationResult> {
+    const { inspection, basePlan, refinements } = request;
+    const isFullPlan = 'targetMode' in basePlan;
+
+    const targetMode: TargetWriteMode =
+      refinements?.targetMode ?? (isFullPlan ? basePlan.targetMode : 'fresh');
+
+    const defaultConfigMode: ConfigWriteMode = targetMode === 'merge' ? 'additive' : 'replace';
+    const configWriteMode: ConfigWriteMode =
+      refinements?.configWriteMode ??
+      (refinements?.targetMode !== undefined
+        ? defaultConfigMode
+        : isFullPlan
+          ? basePlan.configWriteMode
+          : defaultConfigMode);
+
+    const presets = Array.from(
+      new Set([
+        ...(isFullPlan ? basePlan.presets : []),
+        ...(refinements?.presets ?? []),
+      ])
+    );
+
+    const statusMappings: Record<string, string> = { ...basePlan.statusMappings };
+    const actionMappings: Record<string, string> = { ...basePlan.actionMappings };
+    for (const presetName of presets) {
+      const preset = getPresetDefinition(presetName);
+      if (preset.statusMappings) {
+        for (const [k, v] of Object.entries(preset.statusMappings)) {
+          if (statusMappings[k] === undefined || statusMappings[k]?.startsWith('TODO:')) {
+            statusMappings[k] = v;
+          }
+        }
+      }
+      if (preset.actionMappings) {
+        for (const [k, v] of Object.entries(preset.actionMappings)) {
+          if (actionMappings[k] === undefined || actionMappings[k]?.startsWith('TODO:')) {
+            actionMappings[k] = v;
+          }
+        }
+      }
+    }
+    if (refinements?.statusMappings) {
+      Object.assign(statusMappings, refinements.statusMappings);
+    }
+    if (refinements?.actionMappings) {
+      Object.assign(actionMappings, refinements.actionMappings);
+    }
+
+    const retainBaselineContacts =
+      refinements?.retainBaselineContacts ??
+      (isFullPlan ? basePlan.retainBaselineContacts : true);
+
+    const removedBaselineContactKeys = Array.from(
+      new Set([
+        ...(isFullPlan ? basePlan.removedBaselineContactKeys : []),
+        ...(refinements?.removedBaselineContactKeys ?? []),
+      ])
+    );
+
+    const configOptions: Record<string, TargetOptionTuple[]> = isFullPlan
+      ? structuredClone(basePlan.configOptions)
+      : inspection.target.status === 'ready'
+        ? structuredClone(inspection.target.optionTables)
+        : {};
+    if (refinements?.configOptions) {
+      for (const [sourceKey, tuples] of Object.entries(refinements.configOptions)) {
+        configOptions[sourceKey] = structuredClone(tuples);
+      }
+    }
+
+    // Retain baseline INC in contacts on replace unless explicitly removed
+    if (
+      configWriteMode === 'replace' &&
+      retainBaselineContacts &&
+      !removedBaselineContactKeys.some((k) => k.trim().toUpperCase() === 'INC')
+    ) {
+      const existingContacts = configOptions.contacts ?? [];
+      const hasInc = existingContacts.some((c) => c.key.trim().toUpperCase() === 'INC');
+      if (!hasInc) {
+        const targetInc =
+          inspection.target.status === 'ready'
+            ? inspection.target.optionTables.contacts?.find(
+                (c) => c.key.trim().toUpperCase() === 'INC'
+              )
+            : undefined;
+        const baselineInc: TargetOptionTuple = targetInc
+          ? structuredClone(targetInc)
+          : {
+              key: 'INC',
+              name: 'INC Architecture',
+              properties: { key: 'INC', name: 'INC Architecture' },
+            };
+        configOptions.contacts = [baselineInc, ...existingContacts];
+      }
+    }
+
+    const rowOverrides = {
+      ...(isFullPlan ? structuredClone(basePlan.rowOverrides) : {}),
+      ...(refinements?.rowOverrides ? structuredClone(refinements.rowOverrides) : {}),
+    };
+
+    const plan: MigrationPlan = {
+      version: 1,
+      documentTypeKey: basePlan.documentTypeKey,
+      legacySpreadsheetId: basePlan.legacySpreadsheetId,
+      legacyTabName: basePlan.legacyTabName,
+      ...(refinements?.targetSpaceId !== undefined
+        ? { targetSpaceId: refinements.targetSpaceId }
+        : basePlan.targetSpaceId !== undefined
+          ? { targetSpaceId: basePlan.targetSpaceId }
+          : {}),
+      ...(refinements?.targetSpreadsheetId !== undefined
+        ? { targetSpreadsheetId: refinements.targetSpreadsheetId }
+        : basePlan.targetSpreadsheetId !== undefined
+          ? { targetSpreadsheetId: basePlan.targetSpreadsheetId }
+          : {}),
+      targetMode,
+      configWriteMode,
+      presets,
+      columnMappings: { ...basePlan.columnMappings },
+      statusMappings,
+      actionMappings,
+      valueRules: [
+        ...(isFullPlan ? basePlan.valueRules : []),
+        ...(refinements?.valueRules ?? []),
+      ],
+      excludedRowNumbers: Array.from(
+        new Set([
+          ...(isFullPlan ? basePlan.excludedRowNumbers : []),
+          ...(refinements?.excludedRowNumbers ?? []),
+        ])
+      ).sort((a, b) => a - b),
+      exclusionRules: [
+        ...(isFullPlan ? basePlan.exclusionRules : []),
+        ...(refinements?.exclusionRules ?? []),
+      ],
+      rowOverrides,
+      approvedPartialRows: [
+        ...(isFullPlan ? basePlan.approvedPartialRows : []),
+        ...(refinements?.approvedPartialRows ?? []),
+      ],
+      contactCandidates: [...basePlan.contactCandidates],
+      configOptions,
+      retainBaselineContacts,
+      removedBaselineContactKeys,
+      rowCount: inspection.rows.length,
+    };
+
+    const transformed = transformInspectedRows(inspection.rows, plan);
+    const planDigest = computeCanonicalDigest(plan);
+
+    return {
+      plan,
+      planDigest,
+      appliedPresets: presets,
+      excludedRowCount: transformed.excludedRowNumbers.length,
+      includedRowCount: transformed.includedRows.length,
+    };
+  }
+
+  async dryRun(request: DryRunMigrationRequest): Promise<DryRunMigrationResult> {
+    const { plan, inspection } = request;
+    const planDigest = computeCanonicalDigest(plan);
+    const tier1Errors: Tier1ValidationError[] = [];
+
+    const schema = this.targetPort.loadDocumentTypeSchema
+      ? await this.targetPort.loadDocumentTypeSchema(plan.documentTypeKey)
+      : undefined;
+
+    if (!schema) {
+      tier1Errors.push({
+        code: 'missing_document_type_schema',
+        message: `DocumentTypeDefinition schema for "${plan.documentTypeKey}" could not be loaded.`,
+      });
+      const manifest: ExpectedWarningManifest = {
+        version: 1,
+        documentTypeKey: plan.documentTypeKey,
+        planDigest,
+        targetSpreadsheetId: plan.targetSpreadsheetId ?? null,
+        targetMode: plan.targetMode,
+        configWriteMode: plan.configWriteMode,
+        expectedReadStatus: 'ready',
+        expectedWarnings: [],
+      };
+      const diff = computeTargetDiff({
+        plan,
+        evaluatedRows: [],
+        existingEntries: [],
+        target: inspection.target,
+      });
+      return {
+        status: 'blocked',
+        planDigest,
+        tier1Errors,
+        tier2BlockingErrors: [],
+        manifest,
+        diff,
+        reportMarkdown: formatDryRunReportMarkdown({
+          status: 'blocked',
+          plan,
+          manifest,
+          tier1Errors,
+          tier2BlockingErrors: [],
+          diff,
+          excludedRowCount: 0,
+        }),
+      };
+    }
+
+    const spaceQuery =
+      request.spaceNameOrId ??
+      plan.targetSpaceId ??
+      (inspection.target.status !== 'missing_space' && inspection.target.status !== 'error'
+        ? inspection.target.space.id
+        : undefined);
+    const selectedLogId = request.selectedLogId ?? plan.targetSpreadsheetId;
+
+    const target: TargetLogResolution = spaceQuery
+      ? await this.targetPort.resolveSpaceAndLog({
+          spaceNameOrId: spaceQuery,
+          documentTypeKey: plan.documentTypeKey,
+          ...(selectedLogId !== undefined ? { selectedLogId } : {}),
+        })
+      : inspection.target;
+
+    if (plan.targetMode !== 'create') {
+      if (target.status === 'ambiguous') {
+        tier1Errors.push({
+          code: 'ambiguous_target_log',
+          message: target.message,
+        });
+      } else if (target.status !== 'ready') {
+        tier1Errors.push({
+          code: 'target_log_unavailable',
+          message: target.message,
+        });
+      }
+    }
+
+    let existingEntries: TargetLogEntrySummary[] = [];
+    if (
+      target.status === 'ready' &&
+      (plan.targetMode === 'merge' || plan.targetMode === 'replace-tab') &&
+      this.targetPort.readTargetLogEntries
+    ) {
+      existingEntries = await this.targetPort.readTargetLogEntries({
+        documentTypeKey: plan.documentTypeKey,
+        space: target.space,
+        selectedLogId: target.spreadsheetId,
+      });
+    }
+
+    const transformed = transformInspectedRows(inspection.rows, plan);
+    const effectiveOptions = buildEffectiveOptionTables(plan, target);
+    const validation = validateRowsTwoTier({
+      includedRows: transformed.includedRows,
+      plan,
+      schema,
+      effectiveOptions,
+    });
+
+    tier1Errors.push(...validation.tier1Errors);
+
+    const targetSpreadsheetId =
+      plan.targetMode === 'create'
+        ? null
+        : target.status === 'ready'
+          ? target.spreadsheetId
+          : (plan.targetSpreadsheetId ?? null);
+
+    const manifest: ExpectedWarningManifest = {
+      version: 1,
+      documentTypeKey: plan.documentTypeKey,
+      planDigest,
+      targetSpreadsheetId,
+      targetMode: plan.targetMode,
+      configWriteMode: plan.configWriteMode,
+      expectedReadStatus: validation.expectedWarnings.length > 0 ? 'partial_hydration' : 'ready',
+      expectedWarnings: validation.expectedWarnings,
+    };
+
+    const diff = computeTargetDiff({
+      plan,
+      evaluatedRows: validation.evaluatedRows,
+      existingEntries,
+      target,
+    });
+
+    const status =
+      tier1Errors.length === 0 && validation.tier2BlockingErrors.length === 0
+        ? 'passed'
+        : 'blocked';
+
+    const reportMarkdown = formatDryRunReportMarkdown({
+      status,
+      plan,
+      manifest,
+      tier1Errors,
+      tier2BlockingErrors: validation.tier2BlockingErrors,
+      diff,
+      excludedRowCount: transformed.excludedRowNumbers.length,
+    });
+
+    return {
+      status,
+      planDigest,
+      tier1Errors,
+      tier2BlockingErrors: validation.tier2BlockingErrors,
+      manifest,
+      diff,
+      reportMarkdown,
     };
   }
 }

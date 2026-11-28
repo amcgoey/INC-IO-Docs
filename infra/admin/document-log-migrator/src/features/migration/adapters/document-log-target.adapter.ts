@@ -2,10 +2,13 @@ import type {
   DocumentLogPort,
   DocumentLogSpace,
   LogResolutionResult,
+  LogSchemaRegistryPort,
   ReadOptionTablesResult,
 } from '../../../../../../../src/features/document-log/ports';
 import type {
   DocumentLogTargetPort,
+  DocumentTypeSchemaSnapshot,
+  TargetLogEntrySummary,
   TargetLogResolution,
   TargetOptionTuple,
   TargetSpaceSummary,
@@ -15,21 +18,28 @@ export interface TargetSpaceLookupPort {
   findSpace(spaceNameOrId: string): Promise<TargetSpaceSummary | undefined>;
 }
 
-export type TargetDocumentLogPort = Pick<DocumentLogPort, 'resolveLog' | 'readOptionTables'>;
+export type TargetDocumentLogPort = Pick<DocumentLogPort, 'resolveLog' | 'readOptionTables'> &
+  Partial<Pick<DocumentLogPort, 'readLog'>>;
+
+export type TargetLogSchemaRegistryPort = Pick<
+  LogSchemaRegistryPort,
+  'initialize' | 'getDocumentLogSchema' | 'getTargetSchema'
+>;
 
 export type AliasDictionaryLoader = (
   sourceKeys: readonly string[]
 ) => Promise<Record<string, Record<string, string[]>>>;
 
 /**
- * Adapter bridging `DocumentSpaceService`, `DocumentLogPort`, and standalone `AliasDictionary` loading
- * into `DocumentLogTargetPort`.
+ * Adapter bridging `DocumentSpaceService`, `DocumentLogPort`, `LogSchemaRegistryPort`,
+ * and standalone `AliasDictionary` loading into `DocumentLogTargetPort`.
  */
 export class DocumentLogTargetAdapter implements DocumentLogTargetPort {
   constructor(
     private readonly spaceLookup: TargetSpaceLookupPort,
     private readonly documentLogPort: TargetDocumentLogPort,
-    private readonly aliasLoader: AliasDictionaryLoader
+    private readonly aliasLoader: AliasDictionaryLoader,
+    private readonly schemaRegistry?: TargetLogSchemaRegistryPort | undefined
   ) {}
 
   async resolveSpaceAndLog(request: {
@@ -136,5 +146,92 @@ export class DocumentLogTargetAdapter implements DocumentLogTargetPort {
     sourceKeys: readonly string[]
   ): Promise<Record<string, Record<string, string[]>>> {
     return this.aliasLoader(sourceKeys);
+  }
+
+  async loadDocumentTypeSchema(
+    documentTypeKey: string
+  ): Promise<DocumentTypeSchemaSnapshot | undefined> {
+    if (!this.schemaRegistry) {
+      return undefined;
+    }
+    await this.schemaRegistry.initialize();
+    const logSchema = this.schemaRegistry.getDocumentLogSchema(documentTypeKey);
+    const targetSchema = this.schemaRegistry.getTargetSchema(documentTypeKey);
+    if (!logSchema || !targetSchema) {
+      return undefined;
+    }
+
+    const optionBindings: DocumentTypeSchemaSnapshot['optionBindings'] = logSchema.optionBindings
+      ? Object.fromEntries(
+          Object.entries(logSchema.optionBindings).map(([k, binding]) => [
+            k,
+            {
+              sheetName: binding.sheetName,
+              rangeName: binding.rangeName,
+              columns: { ...binding.columns },
+            },
+          ])
+        )
+      : undefined;
+
+    return {
+      documentTypeKey,
+      fields: targetSchema.fields.map((f) => ({
+        key: f.key,
+        ...(f.name !== undefined ? { name: f.name } : {}),
+        ...(f.required !== undefined ? { required: f.required } : {}),
+        ...(f.minLength !== undefined ? { minLength: f.minLength } : {}),
+        ...(f.pattern !== undefined ? { pattern: f.pattern } : {}),
+        ...(f.options !== undefined
+          ? {
+              options: {
+                source: f.options.source,
+                ...(f.options.key !== undefined ? { key: f.options.key } : {}),
+                ...(f.options.name !== undefined ? { name: f.options.name } : {}),
+                ...(f.options.allowUserInput !== undefined
+                  ? { allowUserInput: f.options.allowUserInput }
+                  : {}),
+              },
+            }
+          : {}),
+      })),
+      ...(targetSchema.optionSources !== undefined
+        ? { optionSources: structuredClone(targetSchema.optionSources) }
+        : {}),
+      identity: { ...(targetSchema.identity ?? {}) },
+      grouping: {
+        groupBy: logSchema.grouping.groupBy,
+        sortBy: logSchema.grouping.sortBy,
+        groupSortOrder: logSchema.grouping.groupSortOrder,
+        rowSortOrder: logSchema.grouping.rowSortOrder,
+        duplicatePolicy: logSchema.grouping.duplicatePolicy,
+      },
+      ...(optionBindings !== undefined ? { optionBindings } : {}),
+    };
+  }
+
+  async readTargetLogEntries(request: {
+    documentTypeKey: string;
+    space: TargetSpaceSummary;
+    selectedLogId: string;
+  }): Promise<TargetLogEntrySummary[]> {
+    if (!this.documentLogPort.readLog) {
+      throw new Error('DocumentLogPort.readLog is not available.');
+    }
+    const result = await this.documentLogPort.readLog({
+      documentTypeKey: request.documentTypeKey,
+      space: {
+        id: request.space.id,
+        typeId: request.space.typeId,
+        name: request.space.name,
+        abstractStorageId: request.space.abstractStorageId,
+      },
+      selectedLogId: request.selectedLogId,
+    });
+    return result.entries.map((entry) => ({
+      rowNumber: entry.rowNumber,
+      identityId: entry.document.id ?? null,
+      idGroup: entry.document.idGroup ?? null,
+    }));
   }
 }

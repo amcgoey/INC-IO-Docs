@@ -92,7 +92,8 @@ export function createMigrationCliWiring(
         aliases?: Record<string, string>;
       };
       return loadAliasDictionariesFromManifest(manifestPath, manifest.aliases, sourceKeys);
-    }
+    },
+    logWiring.logSchemaRegistry
   );
 
   const logMigrationPort = new LogMigrationService(legacyReader, targetAdapter);

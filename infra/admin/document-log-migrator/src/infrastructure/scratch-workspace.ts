@@ -42,3 +42,56 @@ export async function writeInspectScratchArtifacts(params: {
     draftPlanPath,
   };
 }
+
+export function resolveProjectWorkspaceDir(params: {
+  workspaceDir?: string | undefined;
+  scratchRootDir: string;
+  projectSlug?: string | undefined;
+}): string {
+  if (params.workspaceDir) {
+    return path.resolve(params.workspaceDir);
+  }
+  if (!params.projectSlug) {
+    throw new Error('Either --workspace or --project is required.');
+  }
+  return path.resolve(params.scratchRootDir, sanitizeProjectSlug(params.projectSlug));
+}
+
+export async function readJsonFile<T>(filePath: string): Promise<T> {
+  const raw = await fs.readFile(filePath, 'utf-8');
+  return JSON.parse(raw) as T;
+}
+
+export async function fileExists(filePath: string): Promise<boolean> {
+  try {
+    await fs.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function writePlanScratchArtifact(params: {
+  workspaceDir: string;
+  plan: unknown;
+}): Promise<{ planPath: string }> {
+  await fs.mkdir(params.workspaceDir, { recursive: true });
+  const planPath = path.join(params.workspaceDir, 'plan.json');
+  await fs.writeFile(planPath, JSON.stringify(params.plan, null, 2) + '\n', 'utf-8');
+  return { planPath };
+}
+
+export async function writeDryRunScratchArtifacts(params: {
+  workspaceDir: string;
+  reportMarkdown: string;
+  manifest: unknown;
+}): Promise<{ reportPath: string; manifestPath: string }> {
+  await fs.mkdir(params.workspaceDir, { recursive: true });
+  const reportPath = path.join(params.workspaceDir, 'dry-run-report.md');
+  const manifestPath = path.join(params.workspaceDir, 'expected-warnings.manifest.json');
+  await Promise.all([
+    fs.writeFile(reportPath, params.reportMarkdown, 'utf-8'),
+    fs.writeFile(manifestPath, JSON.stringify(params.manifest, null, 2) + '\n', 'utf-8'),
+  ]);
+  return { reportPath, manifestPath };
+}
