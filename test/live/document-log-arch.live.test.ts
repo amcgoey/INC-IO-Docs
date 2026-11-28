@@ -311,8 +311,8 @@ describe.skipIf(!TEST_FOLDER_ID)(
       expect(fullRead.warnings).toEqual([]);
       expect(fullRead.entries).toHaveLength(2);
       expect(fullRead.entries.map((e) => e.document.id)).toEqual([
-        '033000-001-0-260115-7',
-        '071200-001-0-260204-5',
+        '033000-001-0-260115-7-INC',
+        '071200-001-0-260204-5-INC',
       ]);
       expect(fullRead.entries[0].document.data).toMatchObject({
         section: '033000',
@@ -337,7 +337,7 @@ describe.skipIf(!TEST_FOLDER_ID)(
       expect(filterCounts.sheets.reads).toBe(3);
       expect(byIdGroup.warnings).toEqual([]);
       expect(byIdGroup.entries).toHaveLength(1);
-      expect(byIdGroup.entries[0].document.id).toBe('071200-001-0-260204-5');
+      expect(byIdGroup.entries[0].document.id).toBe('071200-001-0-260204-5-INC');
       expect(byIdGroup.entries[0].fileUri).toContain(archFile2.id);
     }, 60_000);
 

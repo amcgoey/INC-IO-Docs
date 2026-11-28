@@ -149,7 +149,7 @@
     "identity": {
       "idGroup": "{{section}}-{{number}}",
       "idDocument": "{{section}}-{{number}}-{{revision}}",
-      "id": "{{section}}-{{number}}-{{revision}}-{{date}}-{{action.order}}"
+      "id": "{{section}}-{{number}}-{{revision}}-{{date}}-{{action.order}}-{{contact.key}}"
     }
   },
   "storageContextConfig": {

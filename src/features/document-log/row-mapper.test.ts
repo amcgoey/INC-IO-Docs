@@ -1292,5 +1292,84 @@ describe('document-log row-mapper', () => {
         order: '1',
       });
     });
+
+    it('produces distinct contact-suffixed Identity.id values and chronological + contact tie-break ordering for same-day multi-consultant referrals', () => {
+      const archWithContactId: LogTargetDocumentSchema = {
+        ...targetSchema,
+        options: {
+          ...targetSchema.options,
+          contacts: [
+            { key: 'PST', name: 'Structural Engineer' },
+            { key: 'SME', name: 'MEP Engineer' },
+            { key: 'LMD', name: 'Lighting Designer' },
+          ],
+        },
+        identity: {
+          idGroup: '{{section}}-{{number}}',
+          idDocument: '{{section}}-{{number}}-{{revision}}',
+          id: '{{section}}-{{number}}-{{revision}}-{{date}}-{{action.order}}-{{contact.key}}',
+        },
+      };
+
+      const extractKeys = buildRowKeyExtractor({
+        logSchema,
+        targetSchema: archWithContactId,
+        templateEvaluator: evaluator,
+      });
+      const hydrate = buildLogRowHydrator({
+        documentTypeKey: 'submittal-arch',
+        logSchema,
+        targetSchema: archWithContactId,
+        templateEvaluator: evaluator,
+      });
+
+      const referralContacts = ['PST', 'SME', 'LMD'];
+      const sortKeys = referralContacts.map(
+        (contact) =>
+          extractKeys({
+            Status: 'Open',
+            Section: '071200',
+            Number: '001',
+            Revision: '0',
+            Title: 'Waterproofing',
+            Date: '260205',
+            Contact: contact,
+            Action: 'Referred',
+          })?.sortKey
+      );
+      expect(sortKeys).toEqual([
+        '071200-001-0-260205-2-PST',
+        '071200-001-0-260205-2-SME',
+        '071200-001-0-260205-2-LMD',
+      ]);
+      expect([...sortKeys].sort()).toEqual([
+        '071200-001-0-260205-2-LMD',
+        '071200-001-0-260205-2-PST',
+        '071200-001-0-260205-2-SME',
+      ]);
+
+      const hydratedIds = referralContacts.map(
+        (contact, idx) =>
+          hydrate({
+            rowNumber: 6 + idx,
+            values: {
+              Status: 'Open',
+              Section: '071200',
+              Number: '001',
+              Revision: '0',
+              Title: 'Waterproofing',
+              Date: '260205',
+              Contact: contact,
+              Action: 'Referred',
+            },
+          }).entry.document.id
+      );
+      expect(new Set(hydratedIds).size).toBe(3);
+      expect(hydratedIds).toEqual([
+        '071200-001-0-260205-2-PST',
+        '071200-001-0-260205-2-SME',
+        '071200-001-0-260205-2-LMD',
+      ]);
+    });
   });
 });

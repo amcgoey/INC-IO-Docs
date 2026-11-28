@@ -175,7 +175,7 @@
     "identity": {
       "idGroup": "{{specTag.key}}",
       "idDocument": "{{specTag.key}}-{{revision}}",
-      "id": "{{specTag.key}}-{{revision}}-{{date}}-{{action.order}}"
+      "id": "{{specTag.key}}-{{revision}}-{{date}}-{{action.order}}-{{contact.key}}"
     }
   },
   "storageContextConfig": {
