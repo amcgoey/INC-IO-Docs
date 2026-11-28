@@ -6,10 +6,12 @@ Enforce the following rules when creating or modifying code:
 ## Directory Structure
 The structure balances **Locality** (feature-first) with **Leverage** (shared, domain-agnostic infrastructure deep modules):
 
-- `.agents/`: Agent configuration files, local custom skills, and behavior overrides.
+- `.agents/`: Agent configuration, behavior overrides, and workspace plugin bundles — auto-discovered skills (`SKILL.md`) paired with progressive-disclosure `references/` for human-in-the-loop AI workflows over `infra/admin/` CLIs.
 - `assets/`: Static assets like images and branding materials.
 - `docs/`: Project documentation, architectural decision records (ADRs), and agent-specific guidelines (`docs/agents/`).
-- `infra/`: Infrastructure deployment scripts and configuration (e.g., `bootstrap.ps1`).
+- `infra/`: Partitioned between standalone infrastructure and domain-coupled admin CLIs ([ADR 0026](docs/adr/0026-admin-cli-zone-and-workspace-plugin-precedent.md)):
+  - `infra/*.ts`, `infra/*.ps1`, `infra/pulumi/`: Pure GCP/CI/branding scripts and IaC with no core domain coupling.
+  - `infra/admin/<tool>/`: Domain-coupled Hexagonal TypeScript admin CLIs (`src/features/**/domain.ts`, `ports.ts`, `adapters/`, `src/infrastructure/`, `src/app/cli.ts` + per-feature `*.wiring.ts`) with a co-located `CONTEXT.md` glossary (`infra/admin/<tool>/CONTEXT.md`).
 - `lessons/`: Learning materials, tutorials, or guides.
 - `scratch/`: Temporary workspace. Agents should write all temporary files (ticket drafts, subagent exchanges, etc.) here.
 - `src/features/`: Contains self-contained feature slices (e.g. `document/`).
@@ -45,18 +47,22 @@ The structure balances **Locality** (feature-first) with **Leverage** (shared, d
    - **Application Layer Coordination**: A higher-level coordinator/request wrapper in the application wiring layer (`src/app/`) intercepts the intent payload. If the intent is a render request, the coordinator dispatches a Query to the Read module and handles infrastructure translation.
    - **Infrastructure Context Isolation**: Request-scoped infrastructure context (such as HTTP routing URL bases) must never leak into feature/domain ports. The application wiring layer binds request-scoped infrastructure context into the infrastructure views during translation.
 7. **Dependency Injection Lifecycles:** Keep domain method signatures pure of execution context and authentication tokens. The Composition Root (`src/app/`) must inject these into adapters via constructors. Choose the DI lifecycle (Per-Request vs Singleton) based on the delivery mechanism's statefulness (see [ADR 0005: Per-Request Dependency Injection](docs/adr/0005-per-request-dependency-injection-for-context.md) for lifecycle criteria).
+8. **Admin CLI & Workspace Plugin Isolation:** Keep `infra/admin/<tool>/` CLIs and `.agents/` plugin bundles strictly outside the Cloud Run `Workspace Addon` production build and container image, while holding `infra/admin/` to the same Hexagonal rules as `src/` ([ADR 0026](docs/adr/0026-admin-cli-zone-and-workspace-plugin-precedent.md)):
+   - **Production boundary**: `tsconfig.build.json` compiles only `src/**/*.ts`, and `.dockerignore` excludes `infra` and `.agents`. Keep core `src/` free of `infra/` imports (enforced by `no-infra-imports-in-src` in `semgrep.yml`).
+   - **Semgrep enforcement**: `semgrep.yml` narrows `hex-infrastructure-injection` and `unit-test-colocation` exclusions to `**/infra/pulumi/**` and enforces `hex-domain-purity`, `hex-infrastructure-injection`, `hex-infrastructure-purity`, and `no-monolithic-wiring` (including `**/src/app/cli.ts`) across `infra/admin/`.
+   - **Test & dead-code coverage**: `vitest.config.mts` includes `infra/admin/**/*.test.ts` in `offlineAppProjectConfig` (`npm test` and `npm run test:all`), and `knip.ts` tracks `infra/admin/*/src/app/cli.ts` (`entry`), `infra/admin/*/src/**/*.ts` (`project`), and `infra/admin/**/*.test.ts` (`vitest.entry`).
 
 ## Testing
 
 Use `Vitest` across four isolated test tiers (see `package.json` for script definitions and [ADR 0025](docs/adr/0025-test-tier-isolation-live-tracer-bullets-and-retry-seams.md) for rationale):
 
 - **Tiers & Runner Isolation**:
-  - **Offline App & Integration (`test`)**: Fast, deterministic unit, integration, contract validation, and offline E2E suites configured in `vitest.config.mts` (isolating `test/live/`, `test/infra/`, and `test/infra-workflow.test.ts` so local `.env` credentials remain inert and workers make zero live network calls).
+  - **Offline App & Integration (`test`)**: Fast, deterministic unit (including `infra/admin/**/*.test.ts`), integration, contract validation, and offline E2E suites configured in `vitest.config.mts` (isolating `test/live/`, `test/infra/`, and `test/infra-workflow.test.ts` so local `.env` credentials remain inert and workers make zero live network calls).
   - **Infrastructure (`test:infra`)**: Bootstrap script (`test/infra/`) and infrastructure workflow (`test/infra-workflow.test.ts`) suites configured in `vitest.infra.config.mts`, plus Pulumi (`infra/pulumi/`) suites.
   - **Full Offline CI Gate (`test:all`)**: Unified Vitest projects configuration (`vitest.all.config.mts`) running the `infra` and `app` projects in one Vitest process pool (scheduling `infra` first to overlap with `app`), followed by Pulumi (`infra/pulumi/`) suites.
   - **Sequential Live Google API (`test:live`, `test:live:<scope>`)**: Opt-in sequential suites targeting real Google Workspace APIs through `LiveTestHarness`.
 - **Directory Placement**:
-  - `src/**/*.test.ts`: Co-located unit tests mocking driven ports.
+  - `src/**/*.test.ts` and `infra/admin/**/*.test.ts`: Co-located unit tests mocking driven ports.
   - `test/*.test.ts` (other than `test/infra-workflow.test.ts`), `test/e2e/`, `test/validation/`: Cross-feature integration, offline E2E, and contract validation suites testing real adapters against `nock` or `MultiSpreadsheetSim`.
   - `test/infra/` and `test/infra-workflow.test.ts`: Infrastructure bootstrap and workflow suites (alongside `infra/pulumi/` for Pulumi unit tests).
   - `test/live/*.live.test.ts`: Live Google tracer-bullet suites.
