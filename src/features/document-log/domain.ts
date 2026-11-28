@@ -1899,6 +1899,55 @@ export class DocumentLogService implements DocumentLogPort, DocumentLogBulkAdmin
       logSchema
     );
 
+    let effectiveDynamicOptions = dynamicOptions;
+    const optionWrites = request.optionWrites ?? [];
+    if (optionWrites.length > 0 && logSchema.optionBindings) {
+      const nextOptions: Record<string, LogTargetDocumentOptionTuple[]> = {};
+      for (const [key, tuples] of Object.entries(dynamicOptions)) {
+        nextOptions[key] = [...tuples];
+      }
+      for (const ow of optionWrites) {
+        const matchedSourceKey = Object.entries(logSchema.optionBindings).find(
+          ([, binding]) => binding.sheetName === ow.sheetName && binding.rangeName === ow.rangeName
+        )?.[0];
+        if (!matchedSourceKey) {
+          continue;
+        }
+        const keyProp = ow.keyProperty ?? 'key';
+        const incomingTuples: LogTargetDocumentOptionTuple[] = ow.items.map(
+          ({ key: itemKey, values: itemValues }) => {
+            const props: Record<string, string | undefined> = { ...itemValues };
+            if (props[keyProp] === undefined) {
+              props[keyProp] = itemKey;
+            }
+            const { name: nameVal } = itemValues;
+            return {
+              key: itemKey,
+              ...(nameVal !== undefined && nameVal.trim().length > 0 ? { name: nameVal } : {}),
+              properties: props,
+            };
+          }
+        );
+        if (ow.mode === 'replace') {
+          nextOptions[matchedSourceKey] = incomingTuples;
+        } else {
+          const existing = [...(nextOptions[matchedSourceKey] ?? [])];
+          const existingKeys = new Set(
+            existing.map((t) => (t.key ?? '').trim().toLowerCase())
+          );
+          for (const tuple of incomingTuples) {
+            const norm = (tuple.key ?? '').trim().toLowerCase();
+            if (!existingKeys.has(norm)) {
+              existing.push(tuple);
+              existingKeys.add(norm);
+            }
+          }
+          nextOptions[matchedSourceKey] = existing;
+        }
+      }
+      effectiveDynamicOptions = nextOptions;
+    }
+
     const readOnlyColumnsSet = new Set<string>();
     const rows: WriteLogRowsBatchItem[] = [];
 
@@ -1907,7 +1956,7 @@ export class DocumentLogService implements DocumentLogPort, DocumentLogBulkAdmin
       const enrichedData = enrichDocumentData(
         item.document.data,
         targetSchema,
-        dynamicOptions
+        effectiveDynamicOptions
       );
       const { rowData, readOnlyColumns } = mapDocumentToLogRow({
         document: item.document,
@@ -1937,7 +1986,6 @@ export class DocumentLogService implements DocumentLogPort, DocumentLogBulkAdmin
     }
 
     const readOnlyColumns = Array.from(readOnlyColumnsSet);
-    const optionWrites = request.optionWrites ?? [];
     const templateSpreadsheetId =
       optionWrites.length > 0
         ? this.schemaRegistry.getDiscoveryConfig(request.space.typeId)?.templateSpreadsheetId

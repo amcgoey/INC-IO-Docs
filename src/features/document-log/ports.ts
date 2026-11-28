@@ -550,6 +550,12 @@ export const LogOptionWriteItemSchema = Type.Object({
 });
 export type LogOptionWriteItem = Static<typeof LogOptionWriteItemSchema>;
 
+export const LogOptionWriteModeSchema = Type.Union([
+  Type.Literal('additive'),
+  Type.Literal('replace'),
+]);
+export type LogOptionWriteMode = Static<typeof LogOptionWriteModeSchema>;
+
 export const LogOptionWriteTargetSchema = Type.Object({
   sheetName: Type.String(),
   rangeName: Type.String(),
@@ -557,6 +563,7 @@ export const LogOptionWriteTargetSchema = Type.Object({
   endMarker: Type.String(),
   columns: Type.Record(Type.String(), Type.String()),
   keyProperty: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+  mode: Type.Optional(Type.Union([LogOptionWriteModeSchema, Type.Undefined()])),
   items: Type.Array(LogOptionWriteItemSchema),
 });
 export type LogOptionWriteTarget = Static<typeof LogOptionWriteTargetSchema>;

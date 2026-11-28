@@ -2323,9 +2323,12 @@ export class GoogleSheetsClient implements SheetsClient {
 
     interface PlannedTableWrite {
       target: OptionTableWriteTarget;
+      mode: 'additive' | 'replace';
       sheetId: number;
       gridRange: sheets_v4.Schema$GridRange;
       headers: string[];
+      rangeStartRowIndex: number;
+      existingRowCount: number;
       absTerminatorRowIndex: number;
       hasExistingDataRow: boolean;
       mappedColumns: Array<{ colRelIdx: number; propName: string }>;
@@ -2426,66 +2429,90 @@ export class GoogleSheetsClient implements SheetsClient {
         }
       }
 
+      const mode: 'additive' | 'replace' = target.mode ?? 'additive';
       const newRows: Array<Record<number, string>> = [];
-      for (const item of target.items) {
-        const trimmedKey = item.key.trim();
-        if (trimmedKey.length === 0) {
-          continue;
-        }
-        const normKey = trimmedKey.toLowerCase();
-        const existing = existingByNormKey.get(normKey);
-
-        if (existing) {
+      if (mode === 'replace') {
+        const seenNormKeys = new Set<string>();
+        for (const item of target.items) {
+          const trimmedKey = item.key.trim();
+          if (trimmedKey.length === 0) {
+            continue;
+          }
+          const normKey = trimmedKey.toLowerCase();
+          if (seenNormKeys.has(normKey)) {
+            continue;
+          }
+          seenNormKeys.add(normKey);
+          const newRowCells: Record<number, string> = {};
           for (const { colRelIdx, propName } of mappedColumns) {
-            const existingCell =
-              colRelIdx < existing.rowValues.length ? existing.rowValues[colRelIdx] : '';
-            const suppliedVal = (
-              item.values[propName] ?? (propName === keyProp ? trimmedKey : '')
-            ).trim();
-            if (existingCell === '' && suppliedVal.length > 0) {
-              while (existing.rowValues.length <= colRelIdx) {
-                existing.rowValues.push('');
-              }
-              existing.rowValues[colRelIdx] = suppliedVal;
-              backfillRequests.push({
-                updateCells: {
-                  range: {
-                    sheetId,
-                    startRowIndex: existing.absRowIndex,
-                    endRowIndex: existing.absRowIndex + 1,
-                    startColumnIndex: rangeStartColIndex + colRelIdx,
-                    endColumnIndex: rangeStartColIndex + colRelIdx + 1,
-                  },
-                  rows: [{ values: [{ userEnteredValue: { stringValue: suppliedVal } }] }],
-                  fields: 'userEnteredValue',
-                },
-              });
+            const val = (item.values[propName] ?? (propName === keyProp ? trimmedKey : '')).trim();
+            if (val.length > 0) {
+              newRowCells[colRelIdx] = val;
             }
           }
+          newRows.push(newRowCells);
+        }
+      } else {
+        for (const item of target.items) {
+          const trimmedKey = item.key.trim();
+          if (trimmedKey.length === 0) {
+            continue;
+          }
+          const normKey = trimmedKey.toLowerCase();
+          const existing = existingByNormKey.get(normKey);
+
+          if (existing) {
+            for (const { colRelIdx, propName } of mappedColumns) {
+              const existingCell =
+                colRelIdx < existing.rowValues.length ? existing.rowValues[colRelIdx] : '';
+              const suppliedVal = (
+                item.values[propName] ?? (propName === keyProp ? trimmedKey : '')
+              ).trim();
+              if (existingCell === '' && suppliedVal.length > 0) {
+                while (existing.rowValues.length <= colRelIdx) {
+                  existing.rowValues.push('');
+                }
+                existing.rowValues[colRelIdx] = suppliedVal;
+                backfillRequests.push({
+                  updateCells: {
+                    range: {
+                      sheetId,
+                      startRowIndex: existing.absRowIndex,
+                      endRowIndex: existing.absRowIndex + 1,
+                      startColumnIndex: rangeStartColIndex + colRelIdx,
+                      endColumnIndex: rangeStartColIndex + colRelIdx + 1,
+                    },
+                    rows: [{ values: [{ userEnteredValue: { stringValue: suppliedVal } }] }],
+                    fields: 'userEnteredValue',
+                  },
+                });
+              }
+            }
+            continue;
+          }
+
+          const newRowCells: Record<number, string> = {};
+          const newRowStrings: string[] = [];
+          for (const { colRelIdx, propName } of mappedColumns) {
+            const val = (item.values[propName] ?? (propName === keyProp ? trimmedKey : '')).trim();
+            if (val.length > 0) {
+              newRowCells[colRelIdx] = val;
+              while (newRowStrings.length <= colRelIdx) {
+                newRowStrings.push('');
+              }
+              newRowStrings[colRelIdx] = val;
+            }
+          }
+          newRows.push(newRowCells);
+          existingByNormKey.set(normKey, {
+            absRowIndex: rangeStartRowIndex + terminatorRelIndex + newRows.length - 1,
+            rowValues: newRowStrings,
+          });
+        }
+
+        if (newRows.length === 0) {
           continue;
         }
-
-        const newRowCells: Record<number, string> = {};
-        const newRowStrings: string[] = [];
-        for (const { colRelIdx, propName } of mappedColumns) {
-          const val = (item.values[propName] ?? (propName === keyProp ? trimmedKey : '')).trim();
-          if (val.length > 0) {
-            newRowCells[colRelIdx] = val;
-            while (newRowStrings.length <= colRelIdx) {
-              newRowStrings.push('');
-            }
-            newRowStrings[colRelIdx] = val;
-          }
-        }
-        newRows.push(newRowCells);
-        existingByNormKey.set(normKey, {
-          absRowIndex: rangeStartRowIndex + terminatorRelIndex + newRows.length - 1,
-          rowValues: newRowStrings,
-        });
-      }
-
-      if (newRows.length === 0) {
-        continue;
       }
 
       if (!hasExistingDataRow) {
@@ -2502,9 +2529,12 @@ export class GoogleSheetsClient implements SheetsClient {
 
       plannedTableWrites.push({
         target,
+        mode,
         sheetId,
         gridRange,
         headers,
+        rangeStartRowIndex,
+        existingRowCount: terminatorRelIndex - 1,
         absTerminatorRowIndex: rangeStartRowIndex + terminatorRelIndex,
         hasExistingDataRow,
         mappedColumns,
@@ -2526,19 +2556,6 @@ export class GoogleSheetsClient implements SheetsClient {
       const endCol = plan.gridRange.endColumnIndex ?? startCol + maxMappedCol + 1;
       const tableWidth = Math.max(endCol - startCol, 1);
 
-      requests.push({
-        insertRange: {
-          range: {
-            sheetId: plan.sheetId,
-            startRowIndex: plan.absTerminatorRowIndex,
-            endRowIndex: plan.absTerminatorRowIndex + plan.newRows.length,
-            startColumnIndex: startCol,
-            endColumnIndex: endCol,
-          },
-          shiftDimension: 'ROWS',
-        },
-      });
-
       const templateFormats =
         !plan.hasExistingDataRow && templateSpreadsheet && templateSpreadsheetId
           ? this.extractTemplateOptionRowFormats(
@@ -2550,9 +2567,82 @@ export class GoogleSheetsClient implements SheetsClient {
             )
           : undefined;
 
-      if (templateFormats) {
+      let postWriteEndRowIndex: number;
+
+      if (plan.mode === 'replace') {
+        const firstDataAbsRow = plan.rangeStartRowIndex + 1;
+        const desiredRowCount = Math.max(plan.newRows.length, 1);
+        const existingRowCount = plan.existingRowCount;
+
+        if (existingRowCount === 0) {
+          requests.push({
+            insertRange: {
+              range: {
+                sheetId: plan.sheetId,
+                startRowIndex: firstDataAbsRow,
+                endRowIndex: firstDataAbsRow + desiredRowCount,
+                startColumnIndex: startCol,
+                endColumnIndex: endCol,
+              },
+              shiftDimension: 'ROWS',
+            },
+          });
+        } else if (existingRowCount > desiredRowCount) {
+          requests.push({
+            deleteRange: {
+              range: {
+                sheetId: plan.sheetId,
+                startRowIndex: firstDataAbsRow + desiredRowCount,
+                endRowIndex: plan.absTerminatorRowIndex,
+                startColumnIndex: startCol,
+                endColumnIndex: endCol,
+              },
+              shiftDimension: 'ROWS',
+            },
+          });
+        } else if (existingRowCount < desiredRowCount) {
+          requests.push({
+            insertRange: {
+              range: {
+                sheetId: plan.sheetId,
+                startRowIndex: plan.absTerminatorRowIndex,
+                endRowIndex: plan.absTerminatorRowIndex + (desiredRowCount - existingRowCount),
+                startColumnIndex: startCol,
+                endColumnIndex: endCol,
+              },
+              shiftDimension: 'ROWS',
+            },
+          });
+        }
+
+        const rowsToWrite = plan.newRows.length > 0 ? plan.newRows : [{}];
         requests.push({
           updateCells: {
+            range: {
+              sheetId: plan.sheetId,
+              startRowIndex: firstDataAbsRow,
+              endRowIndex: firstDataAbsRow + desiredRowCount,
+              startColumnIndex: startCol,
+              endColumnIndex: endCol,
+            },
+            rows: rowsToWrite.map((rowCells) => ({
+              values: Array.from({ length: tableWidth }, (_, relCol) => {
+                const strVal = rowCells[relCol];
+                const fmt = templateFormats?.[relCol];
+                return {
+                  ...(strVal !== undefined ? { userEnteredValue: { stringValue: strVal } } : {}),
+                  ...(templateFormats && fmt !== undefined ? { userEnteredFormat: fmt } : {}),
+                };
+              }),
+            })),
+            fields: templateFormats ? 'userEnteredValue,userEnteredFormat' : 'userEnteredValue',
+          },
+        });
+
+        postWriteEndRowIndex = firstDataAbsRow + desiredRowCount;
+      } else {
+        requests.push({
+          insertRange: {
             range: {
               sheetId: plan.sheetId,
               startRowIndex: plan.absTerminatorRowIndex,
@@ -2560,58 +2650,75 @@ export class GoogleSheetsClient implements SheetsClient {
               startColumnIndex: startCol,
               endColumnIndex: endCol,
             },
-            rows: plan.newRows.map((rowCells) => ({
-              values: Array.from({ length: tableWidth }, (_, relCol) => {
-                const strVal = rowCells[relCol];
-                const fmt = templateFormats[relCol];
-                return {
-                  ...(strVal !== undefined ? { userEnteredValue: { stringValue: strVal } } : {}),
-                  ...(fmt !== undefined ? { userEnteredFormat: fmt } : {}),
-                };
-              }),
-            })),
-            fields: 'userEnteredValue,userEnteredFormat',
+            shiftDimension: 'ROWS',
           },
         });
-      } else {
-        const activeRelCols = Array.from(
-          new Set(
-            plan.newRows.flatMap((rowCells) =>
-              Object.keys(rowCells).map((k) => Number(k))
-            )
-          )
-        ).sort((a, b) => a - b);
 
-        let i = 0;
-        while (i < activeRelCols.length) {
-          const runStart = activeRelCols[i];
-          let runEnd = runStart + 1;
-          while (i + 1 < activeRelCols.length && activeRelCols[i + 1] === runEnd) {
-            i++;
-            runEnd = activeRelCols[i] + 1;
-          }
+        if (templateFormats) {
           requests.push({
             updateCells: {
               range: {
                 sheetId: plan.sheetId,
                 startRowIndex: plan.absTerminatorRowIndex,
                 endRowIndex: plan.absTerminatorRowIndex + plan.newRows.length,
-                startColumnIndex: startCol + runStart,
-                endColumnIndex: startCol + runEnd,
+                startColumnIndex: startCol,
+                endColumnIndex: endCol,
               },
               rows: plan.newRows.map((rowCells) => ({
-                values: Array.from({ length: runEnd - runStart }, (_, offset) => {
-                  const strVal = rowCells[runStart + offset];
-                  return strVal !== undefined
-                    ? { userEnteredValue: { stringValue: strVal } }
-                    : {};
+                values: Array.from({ length: tableWidth }, (_, relCol) => {
+                  const strVal = rowCells[relCol];
+                  const fmt = templateFormats[relCol];
+                  return {
+                    ...(strVal !== undefined ? { userEnteredValue: { stringValue: strVal } } : {}),
+                    ...(fmt !== undefined ? { userEnteredFormat: fmt } : {}),
+                  };
                 }),
               })),
-              fields: 'userEnteredValue',
+              fields: 'userEnteredValue,userEnteredFormat',
             },
           });
-          i++;
+        } else {
+          const activeRelCols = Array.from(
+            new Set(
+              plan.newRows.flatMap((rowCells) =>
+                Object.keys(rowCells).map((k) => Number(k))
+              )
+            )
+          ).sort((a, b) => a - b);
+
+          let i = 0;
+          while (i < activeRelCols.length) {
+            const runStart = activeRelCols[i];
+            let runEnd = runStart + 1;
+            while (i + 1 < activeRelCols.length && activeRelCols[i + 1] === runEnd) {
+              i++;
+              runEnd = activeRelCols[i] + 1;
+            }
+            requests.push({
+              updateCells: {
+                range: {
+                  sheetId: plan.sheetId,
+                  startRowIndex: plan.absTerminatorRowIndex,
+                  endRowIndex: plan.absTerminatorRowIndex + plan.newRows.length,
+                  startColumnIndex: startCol + runStart,
+                  endColumnIndex: startCol + runEnd,
+                },
+                rows: plan.newRows.map((rowCells) => ({
+                  values: Array.from({ length: runEnd - runStart }, (_, offset) => {
+                    const strVal = rowCells[runStart + offset];
+                    return strVal !== undefined
+                      ? { userEnteredValue: { stringValue: strVal } }
+                      : {};
+                  }),
+                })),
+                fields: 'userEnteredValue',
+              },
+            });
+            i++;
+          }
         }
+
+        postWriteEndRowIndex = plan.absTerminatorRowIndex + plan.newRows.length;
       }
 
       if (plan.validationRange) {
@@ -2626,7 +2733,7 @@ export class GoogleSheetsClient implements SheetsClient {
                 ...plan.validationRange.gridRange,
                 sheetId: plan.validationRange.sheetId,
                 startRowIndex: oldStart,
-                endRowIndex: plan.absTerminatorRowIndex + plan.newRows.length,
+                endRowIndex: postWriteEndRowIndex,
               },
             },
             fields: 'range',
@@ -2653,7 +2760,9 @@ export class GoogleSheetsClient implements SheetsClient {
       values: CellValue[][];
     };
   }> {
-    const activeOptionWrites = (params.optionWrites ?? []).filter((w) => w.items.length > 0);
+    const activeOptionWrites = (params.optionWrites ?? []).filter(
+      (w) => w.items.length > 0 || w.mode === 'replace'
+    );
     if (activeOptionWrites.length === 0) {
       return { optionRequests: [] };
     }

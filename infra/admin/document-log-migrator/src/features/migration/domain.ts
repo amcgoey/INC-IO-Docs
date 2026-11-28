@@ -41,6 +41,7 @@ import { getPresetDefinition, transformInspectedRows } from './plan-transforms';
 import {
   buildEffectiveOptionTables,
   computeTargetDiff,
+  findOrphanedOptionReferences,
   formatDryRunReportMarkdown,
   validateRowsTwoTier,
 } from './dry-run-validator';
@@ -1019,6 +1020,14 @@ export class LogMigrationService implements LogMigrationPort {
 
     const transformed = transformInspectedRows(inspection.rows, plan);
     const effectiveOptions = buildEffectiveOptionTables(plan, target);
+    const orphanedOptionErrors = findOrphanedOptionReferences({
+      plan,
+      schema,
+      existingEntries,
+      effectiveOptions,
+    });
+    tier1Errors.push(...orphanedOptionErrors);
+
     const validation = validateRowsTwoTier({
       includedRows: transformed.includedRows,
       plan,
@@ -1181,6 +1190,39 @@ export class LogMigrationService implements LogMigrationPort {
       throw new Error('DocumentLogTargetPort.writeLogBatch is not available.');
     }
 
+    if (
+      plan.targetMode === 'merge' &&
+      plan.configWriteMode === 'replace' &&
+      target.status === 'ready' &&
+      this.targetPort.readTargetLogEntries &&
+      this.targetPort.loadDocumentTypeSchema
+    ) {
+      const schema = await this.targetPort.loadDocumentTypeSchema(plan.documentTypeKey);
+      if (schema) {
+        const existingEntries = await this.targetPort.readTargetLogEntries({
+          documentTypeKey: plan.documentTypeKey,
+          space: targetSpace,
+          selectedLogId: targetSpreadsheetId,
+        });
+        const effectiveOptions = buildEffectiveOptionTables(plan, target);
+        const orphanedErrors = findOrphanedOptionReferences({
+          plan,
+          schema,
+          existingEntries,
+          effectiveOptions,
+        });
+        if (orphanedErrors.length > 0) {
+          throw new Error(orphanedErrors[0]!.message);
+        }
+      }
+    }
+
+    const optionWrites = Object.entries(plan.configOptions).map(([sourceKey, items]) => ({
+      sourceKey,
+      mode: plan.configWriteMode,
+      items: structuredClone(items),
+    }));
+
     const transformed = transformInspectedRows(inspection.rows, plan);
     const items = transformed.includedRows.map((row) => {
       const data: Record<string, unknown> = {};
@@ -1205,6 +1247,7 @@ export class LogMigrationService implements LogMigrationPort {
       selectedLogId: targetSpreadsheetId,
       items,
       allowNonEmpty: false,
+      ...(optionWrites.length > 0 ? { optionWrites } : {}),
     });
 
     const verification = await this.verifyWithResolvedTarget({
