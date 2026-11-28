@@ -1,12 +1,14 @@
 import * as path from 'node:path';
-import type {
-  ConfigWriteMode,
-  DraftMigrationPlan,
-  ExpectedWarningManifest,
-  InspectMigrationResult,
-  MigrationPlan,
-  MigrationPlanRefinements,
-  TargetWriteMode,
+import { Type } from '@sinclair/typebox';
+import {
+  DraftMigrationPlanSchema,
+  ExpectedWarningManifestSchema,
+  InspectMigrationResultSchema,
+  MigrationPlanRefinementsSchema,
+  MigrationPlanSchema,
+  type ConfigWriteMode,
+  type MigrationPlanRefinements,
+  type TargetWriteMode,
 } from '../features/migration/ports';
 import { createMigrationCliWiring } from './migration.wiring';
 import {
@@ -53,51 +55,97 @@ type ParsedCliArgs =
     };
 
 const VALID_TARGET_MODES: readonly TargetWriteMode[] = ['create', 'fresh', 'replace-tab', 'merge'];
+const VALID_CONFIG_MODES: readonly ConfigWriteMode[] = ['additive', 'replace'];
+
+function parseEnumFlag<T extends string>(flag: string, value: string, valid: readonly T[]): T {
+  if (!valid.includes(value as T)) {
+    throw new Error(`Invalid ${flag} "${value}". Expected one of: ${valid.join(', ')}.`);
+  }
+  return value as T;
+}
+
+interface SharedCliFlags {
+  manifestPath?: string | undefined;
+  scratchRootDir: string;
+  workspaceDir?: string | undefined;
+  projectSlug?: string | undefined;
+  spaceNameOrId?: string | undefined;
+  selectedLogId?: string | undefined;
+}
+
+function parseFlagPairs(
+  args: readonly string[],
+  allowedSharedFlags: ReadonlySet<string>,
+  onCommandFlag: (flag: string, value: string) => boolean
+): SharedCliFlags {
+  const shared: SharedCliFlags = {
+    scratchRootDir: path.resolve(process.cwd(), 'scratch/document-log-migrator'),
+  };
+
+  for (let i = 0; i < args.length; i++) {
+    const flag = args[i];
+    const value = args[i + 1];
+    if (!flag?.startsWith('--') || value === undefined) {
+      throw new Error(`Invalid CLI argument near "${flag ?? ''}".`);
+    }
+    i++;
+
+    if (allowedSharedFlags.has(flag)) {
+      switch (flag) {
+        case '--manifest':
+          shared.manifestPath = path.resolve(value);
+          continue;
+        case '--scratch-dir':
+          shared.scratchRootDir = path.resolve(value);
+          continue;
+        case '--workspace':
+          shared.workspaceDir = path.resolve(value);
+          continue;
+        case '--project':
+          shared.projectSlug = value;
+          continue;
+        case '--space':
+          shared.spaceNameOrId = value;
+          continue;
+        case '--log-id':
+          shared.selectedLogId = value;
+          continue;
+      }
+    }
+
+    if (!onCommandFlag(flag, value)) {
+      throw new Error(`Unknown CLI flag "${flag}".`);
+    }
+  }
+
+  return shared;
+}
 
 export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   const [command, ...rest] = argv;
-  const defaultScratchRootDir = path.resolve(process.cwd(), 'scratch/document-log-migrator');
 
   if (command === 'inspect') {
     let documentTypeKey = '';
     let legacySpreadsheetId = '';
-    let spaceNameOrId = '';
-    let selectedLogId: string | undefined;
-    let manifestPath: string | undefined;
-    let scratchRootDir = defaultScratchRootDir;
 
-    for (let i = 0; i < rest.length; i++) {
-      const flag = rest[i];
-      const value = rest[i + 1];
-      if (!flag?.startsWith('--') || value === undefined) {
-        throw new Error(`Invalid CLI argument near "${flag ?? ''}".`);
+    const shared = parseFlagPairs(
+      rest,
+      new Set(['--manifest', '--scratch-dir', '--space', '--log-id']),
+      (flag, value) => {
+        switch (flag) {
+          case '--type':
+            documentTypeKey = value;
+            return true;
+          case '--legacy-id':
+            legacySpreadsheetId = value;
+            return true;
+          default:
+            return false;
+        }
       }
-      i++;
-      switch (flag) {
-        case '--type':
-          documentTypeKey = value;
-          break;
-        case '--legacy-id':
-          legacySpreadsheetId = value;
-          break;
-        case '--space':
-          spaceNameOrId = value;
-          break;
-        case '--log-id':
-          selectedLogId = value;
-          break;
-        case '--manifest':
-          manifestPath = path.resolve(value);
-          break;
-        case '--scratch-dir':
-          scratchRootDir = path.resolve(value);
-          break;
-        default:
-          throw new Error(`Unknown CLI flag "${flag}".`);
-      }
-    }
+    );
 
-    if (!documentTypeKey || !legacySpreadsheetId || !spaceNameOrId) {
+    if (!documentTypeKey || !legacySpreadsheetId || !shared.spaceNameOrId) {
       throw new Error('Missing required flags: --type, --legacy-id, and --space are all required.');
     }
 
@@ -105,130 +153,79 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       command,
       documentTypeKey,
       legacySpreadsheetId,
-      spaceNameOrId,
-      ...(selectedLogId !== undefined ? { selectedLogId } : {}),
-      ...(manifestPath !== undefined ? { manifestPath } : {}),
-      scratchRootDir,
+      spaceNameOrId: shared.spaceNameOrId,
+      ...(shared.selectedLogId !== undefined ? { selectedLogId: shared.selectedLogId } : {}),
+      ...(shared.manifestPath !== undefined ? { manifestPath: shared.manifestPath } : {}),
+      scratchRootDir: shared.scratchRootDir,
     };
   }
 
   if (command === 'plan') {
-    let workspaceDir: string | undefined;
-    let projectSlug: string | undefined;
     let refinementsPath: string | undefined;
     let targetMode: TargetWriteMode | undefined;
     let configWriteMode: ConfigWriteMode | undefined;
     const presets: string[] = [];
-    let manifestPath: string | undefined;
-    let scratchRootDir = defaultScratchRootDir;
 
-    for (let i = 0; i < rest.length; i++) {
-      const flag = rest[i];
-      const value = rest[i + 1];
-      if (!flag?.startsWith('--') || value === undefined) {
-        throw new Error(`Invalid CLI argument near "${flag ?? ''}".`);
+    const shared = parseFlagPairs(
+      rest,
+      new Set(['--manifest', '--scratch-dir', '--workspace', '--project']),
+      (flag, value) => {
+        switch (flag) {
+          case '--refinements':
+            refinementsPath = path.resolve(value);
+            return true;
+          case '--target-mode':
+            targetMode = parseEnumFlag(flag, value, VALID_TARGET_MODES);
+            return true;
+          case '--config-mode':
+            configWriteMode = parseEnumFlag(flag, value, VALID_CONFIG_MODES);
+            return true;
+          case '--preset':
+            presets.push(value);
+            return true;
+          default:
+            return false;
+        }
       }
-      i++;
-      switch (flag) {
-        case '--workspace':
-          workspaceDir = path.resolve(value);
-          break;
-        case '--project':
-          projectSlug = value;
-          break;
-        case '--refinements':
-          refinementsPath = path.resolve(value);
-          break;
-        case '--target-mode':
-          targetMode = value as TargetWriteMode;
-          break;
-        case '--config-mode':
-          configWriteMode = value as ConfigWriteMode;
-          break;
-        case '--preset':
-          presets.push(value);
-          break;
-        case '--manifest':
-          manifestPath = path.resolve(value);
-          break;
-        case '--scratch-dir':
-          scratchRootDir = path.resolve(value);
-          break;
-        default:
-          throw new Error(`Unknown CLI flag "${flag}".`);
-      }
-    }
+    );
 
     return {
       command,
-      ...(workspaceDir !== undefined ? { workspaceDir } : {}),
-      ...(projectSlug !== undefined ? { projectSlug } : {}),
+      ...(shared.workspaceDir !== undefined ? { workspaceDir: shared.workspaceDir } : {}),
+      ...(shared.projectSlug !== undefined ? { projectSlug: shared.projectSlug } : {}),
       ...(refinementsPath !== undefined ? { refinementsPath } : {}),
       ...(targetMode !== undefined ? { targetMode } : {}),
       ...(configWriteMode !== undefined ? { configWriteMode } : {}),
       presets,
-      ...(manifestPath !== undefined ? { manifestPath } : {}),
-      scratchRootDir,
+      ...(shared.manifestPath !== undefined ? { manifestPath: shared.manifestPath } : {}),
+      scratchRootDir: shared.scratchRootDir,
     };
   }
 
   if (command === 'dry-run' || command === 'apply' || command === 'verify') {
-    let workspaceDir: string | undefined;
-    let projectSlug: string | undefined;
-    let spaceNameOrId: string | undefined;
-    let selectedLogId: string | undefined;
     let targetMode: TargetWriteMode | undefined;
-    let manifestPath: string | undefined;
-    let scratchRootDir = defaultScratchRootDir;
 
-    for (let i = 0; i < rest.length; i++) {
-      const flag = rest[i];
-      const value = rest[i + 1];
-      if (!flag?.startsWith('--') || value === undefined) {
-        throw new Error(`Invalid CLI argument near "${flag ?? ''}".`);
+    const shared = parseFlagPairs(
+      rest,
+      new Set(['--manifest', '--scratch-dir', '--workspace', '--project', '--space', '--log-id']),
+      (flag, value) => {
+        if (flag === '--mode') {
+          targetMode = parseEnumFlag(flag, value, VALID_TARGET_MODES);
+          return true;
+        }
+        return false;
       }
-      i++;
-      switch (flag) {
-        case '--workspace':
-          workspaceDir = path.resolve(value);
-          break;
-        case '--project':
-          projectSlug = value;
-          break;
-        case '--space':
-          spaceNameOrId = value;
-          break;
-        case '--log-id':
-          selectedLogId = value;
-          break;
-        case '--mode':
-          if (!VALID_TARGET_MODES.includes(value as TargetWriteMode)) {
-            throw new Error(
-              `Invalid --mode "${value}". Expected one of: ${VALID_TARGET_MODES.join(', ')}.`
-            );
-          }
-          targetMode = value as TargetWriteMode;
-          break;
-        case '--manifest':
-          manifestPath = path.resolve(value);
-          break;
-        case '--scratch-dir':
-          scratchRootDir = path.resolve(value);
-          break;
-        default:
-          throw new Error(`Unknown CLI flag "${flag}".`);
-      }
-    }
+    );
 
     return {
       command,
-      ...(workspaceDir !== undefined ? { workspaceDir } : {}),
-      ...(projectSlug !== undefined ? { projectSlug } : {}),
-      ...(spaceNameOrId !== undefined ? { spaceNameOrId } : {}),
-      ...(selectedLogId !== undefined ? { selectedLogId } : {}),
+      ...(shared.workspaceDir !== undefined ? { workspaceDir: shared.workspaceDir } : {}),
+      ...(shared.projectSlug !== undefined ? { projectSlug: shared.projectSlug } : {}),
+      ...(shared.spaceNameOrId !== undefined ? { spaceNameOrId: shared.spaceNameOrId } : {}),
+      ...(shared.selectedLogId !== undefined ? { selectedLogId: shared.selectedLogId } : {}),
       ...(targetMode !== undefined ? { targetMode } : {}),
-      ...(manifestPath !== undefined ? { manifestPath } : {}),
-      scratchRootDir,
+      ...(shared.manifestPath !== undefined ? { manifestPath: shared.manifestPath } : {}),
+      scratchRootDir: shared.scratchRootDir,
     };
   }
 
@@ -289,18 +286,22 @@ export async function runMigratorCli(argv: readonly string[]): Promise<void> {
     scratchRootDir: args.scratchRootDir,
     projectSlug: args.projectSlug,
   });
-  const inspection = await readJsonFile<InspectMigrationResult>(
-    path.join(workspaceDir, 'inspection.json')
+  const inspection = await readJsonFile(
+    path.join(workspaceDir, 'inspection.json'),
+    InspectMigrationResultSchema
   );
 
   if (args.command === 'plan') {
     const planJsonPath = path.join(workspaceDir, 'plan.json');
     const draftPlanPath = path.join(workspaceDir, 'migration-plan.draft.json');
     const basePlanPath = (await fileExists(planJsonPath)) ? planJsonPath : draftPlanPath;
-    const basePlan = await readJsonFile<MigrationPlan | DraftMigrationPlan>(basePlanPath);
+    const basePlan = await readJsonFile(
+      basePlanPath,
+      Type.Union([MigrationPlanSchema, DraftMigrationPlanSchema])
+    );
 
     const fileRefinements = args.refinementsPath
-      ? await readJsonFile<MigrationPlanRefinements>(args.refinementsPath)
+      ? await readJsonFile(args.refinementsPath, MigrationPlanRefinementsSchema)
       : {};
 
     const refinements: MigrationPlanRefinements = {
@@ -341,11 +342,12 @@ export async function runMigratorCli(argv: readonly string[]): Promise<void> {
     return;
   }
 
-  const plan = await readJsonFile<MigrationPlan>(path.join(workspaceDir, 'plan.json'));
+  const plan = await readJsonFile(path.join(workspaceDir, 'plan.json'), MigrationPlanSchema);
 
   if (args.command === 'apply') {
-    const expectedWarningManifest = await readJsonFile<ExpectedWarningManifest>(
-      path.join(workspaceDir, 'expected-warnings.manifest.json')
+    const expectedWarningManifest = await readJsonFile(
+      path.join(workspaceDir, 'expected-warnings.manifest.json'),
+      ExpectedWarningManifestSchema
     );
     const applyResult = await logMigrationPort.apply({
       plan,
@@ -379,8 +381,9 @@ export async function runMigratorCli(argv: readonly string[]): Promise<void> {
   }
 
   if (args.command === 'verify') {
-    const expectedWarningManifest = await readJsonFile<ExpectedWarningManifest>(
-      path.join(workspaceDir, 'expected-warnings.manifest.json')
+    const expectedWarningManifest = await readJsonFile(
+      path.join(workspaceDir, 'expected-warnings.manifest.json'),
+      ExpectedWarningManifestSchema
     );
     const verifyResult = await logMigrationPort.verify({
       documentTypeKey: plan.documentTypeKey,

@@ -1,5 +1,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import type { Static, TSchema } from '@sinclair/typebox';
+import { Value } from '@sinclair/typebox/value';
 
 export function sanitizeProjectSlug(raw: string): string {
   return raw
@@ -57,9 +59,27 @@ export function resolveProjectWorkspaceDir(params: {
   return path.resolve(params.scratchRootDir, sanitizeProjectSlug(params.projectSlug));
 }
 
-export async function readJsonFile<T>(filePath: string): Promise<T> {
+export async function readJsonFile<T extends TSchema>(
+  filePath: string,
+  schema: T
+): Promise<Static<T>> {
   const raw = await fs.readFile(filePath, 'utf-8');
-  return JSON.parse(raw) as T;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`Invalid JSON in "${filePath}": ${message}`, { cause: error });
+  }
+
+  if (!Value.Check(schema, parsed)) {
+    const errors = [...Value.Errors(schema, parsed)]
+      .map((e) => `${e.path}: ${e.message}`)
+      .join(', ');
+    throw new Error(`Invalid JSON schema in "${filePath}": ${errors}`);
+  }
+
+  return parsed;
 }
 
 export async function fileExists(filePath: string): Promise<boolean> {

@@ -1052,7 +1052,7 @@ describe('LogMigrationService.apply & verify (Ticket #399)', () => {
   };
 
   function makeApplyFixture(overrides?: {
-    target?: typeof readyTarget | { status: 'missing_log'; space: typeof readyTarget.space; expectedFolderPath: string; message: string } | { status: 'ambiguous'; space: typeof readyTarget.space; candidates: Array<{ id: string; name: string; url: string }>; message: string };
+    target?: TargetLogResolution;
   }) {
     const target = overrides?.target ?? readyTarget;
     const inspection = {
@@ -1621,6 +1621,71 @@ describe('LogMigrationService.apply & verify (Ticket #399)', () => {
           expect.objectContaining({ mode: 'additive' }),
         ]),
       })
+    );
+  });
+
+  it('dryRun with targetMode create passes when target.status is missing_log and blocks on missing_space, error, or ambiguous', async () => {
+    const space = readyTarget.space;
+
+    const createServiceForTarget = (target: TargetLogResolution) => {
+      const targetPort: DocumentLogTargetPort = {
+        resolveSpaceAndLog: vi.fn().mockResolvedValue(target),
+        loadAliasDictionaries: vi.fn().mockResolvedValue({ contacts: {}, vendors: {}, specs: {} }),
+        loadDocumentTypeSchema: vi.fn().mockResolvedValue(archSchemaSnapshot),
+      };
+      return new LogMigrationService({ readSpreadsheetGrid: vi.fn() }, targetPort);
+    };
+
+    const runDryRunForTarget = async (target: TargetLogResolution) => {
+      const inspection = makeApplyFixture({ target });
+      const service = createServiceForTarget(target);
+      const { plan } = await service.plan({
+        inspection,
+        basePlan: inspection.draftPlan,
+        refinements: { targetMode: 'create' },
+      });
+      return service.dryRun({ plan, inspection });
+    };
+
+    const missingLogRes = await runDryRunForTarget({
+      status: 'missing_log',
+      space,
+      expectedFolderPath: '03-Submittals',
+      message: 'No existing log found.',
+    });
+    expect(missingLogRes.status).toBe('passed');
+    expect(missingLogRes.tier1Errors).toEqual([]);
+
+    const missingSpaceRes = await runDryRunForTarget({
+      status: 'missing_space',
+      message: 'Space not found.',
+    });
+    expect(missingSpaceRes.status).toBe('blocked');
+    expect(missingSpaceRes.tier1Errors).toContainEqual(
+      expect.objectContaining({ code: 'target_log_unavailable', message: 'Space not found.' })
+    );
+
+    const errorRes = await runDryRunForTarget({
+      status: 'error',
+      message: 'Drive API error.',
+    });
+    expect(errorRes.status).toBe('blocked');
+    expect(errorRes.tier1Errors).toContainEqual(
+      expect.objectContaining({ code: 'target_log_unavailable', message: 'Drive API error.' })
+    );
+
+    const ambiguousRes = await runDryRunForTarget({
+      status: 'ambiguous',
+      space,
+      candidates: [
+        { id: 's1', name: 'Log 1', url: 'https://docs.google.com/spreadsheets/d/s1' },
+        { id: 's2', name: 'Log 2', url: 'https://docs.google.com/spreadsheets/d/s2' },
+      ],
+      message: 'Multiple target logs found.',
+    });
+    expect(ambiguousRes.status).toBe('blocked');
+    expect(ambiguousRes.tier1Errors).toContainEqual(
+      expect.objectContaining({ code: 'ambiguous_target_log', message: 'Multiple target logs found.' })
     );
   });
 });

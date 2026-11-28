@@ -991,18 +991,19 @@ export class LogMigrationService implements LogMigrationPort {
         })
       : inspection.target;
 
-    if (plan.targetMode !== 'create') {
-      if (target.status === 'ambiguous') {
-        tier1Errors.push({
-          code: 'ambiguous_target_log',
-          message: target.message,
-        });
-      } else if (target.status !== 'ready') {
-        tier1Errors.push({
-          code: 'target_log_unavailable',
-          message: target.message,
-        });
-      }
+    if (target.status === 'ambiguous') {
+      tier1Errors.push({
+        code: 'ambiguous_target_log',
+        message: target.message,
+      });
+    } else if (
+      target.status !== 'ready' &&
+      !(plan.targetMode === 'create' && target.status === 'missing_log')
+    ) {
+      tier1Errors.push({
+        code: 'target_log_unavailable',
+        message: target.message,
+      });
     }
 
     let existingEntries: TargetLogEntrySummary[] = [];
