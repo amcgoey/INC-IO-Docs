@@ -169,6 +169,49 @@ export interface SheetsOperationOptions {
   signal?: AbortSignal | undefined;
 }
 
+export const ReadGridRequestSchema = Type.Object({
+  spreadsheetId: Type.String({ minLength: 1 }),
+  ranges: Type.Optional(Type.Union([Type.Array(Type.String({ minLength: 1 })), Type.Undefined()])),
+});
+export type ReadGridRequest = Static<typeof ReadGridRequestSchema>;
+
+export const GridCellLinkAnomalySchema = Type.Union([
+  Type.Literal('multiple_links'),
+  Type.Literal('non_http_link'),
+]);
+export type GridCellLinkAnomaly = Static<typeof GridCellLinkAnomalySchema>;
+
+export const GridCellDataSchema = Type.Object({
+  columnIndex: Type.Number(),
+  formattedValue: Type.Union([Type.String(), Type.Null()]),
+  userEnteredValue: CellValueSchema,
+  userEnteredFormula: Type.Union([Type.String(), Type.Null()]),
+  effectiveValue: CellValueSchema,
+  link: Type.Union([Type.String(), Type.Null()]),
+  linkAnomaly: Type.Optional(Type.Union([GridCellLinkAnomalySchema, Type.Undefined()])),
+  candidateLinks: Type.Optional(Type.Union([Type.Array(Type.String()), Type.Undefined()])),
+});
+export type GridCellData = Static<typeof GridCellDataSchema>;
+
+export const GridRowDataSchema = Type.Object({
+  rowNumber: Type.Number(),
+  cells: Type.Array(GridCellDataSchema),
+});
+export type GridRowData = Static<typeof GridRowDataSchema>;
+
+export const GridSheetDataSchema = Type.Object({
+  sheetId: Type.Number(),
+  title: Type.String(),
+  rows: Type.Array(GridRowDataSchema),
+});
+export type GridSheetData = Static<typeof GridSheetDataSchema>;
+
+export const ReadGridResultSchema = Type.Object({
+  spreadsheetId: Type.String(),
+  sheets: Type.Array(GridSheetDataSchema),
+});
+export type ReadGridResult = Static<typeof ReadGridResultSchema>;
+
 export interface SheetsClient {
   readTable(request: ReadPositiveTableRequest): Promise<PositiveTableReadResult>;
   insertIntoGroupedList(request: InsertPositiveGroupedRowRequest): Promise<InsertGroupedRowResult>;
@@ -177,5 +220,9 @@ export interface SheetsClient {
     request: ReadNamedRangesBatchRequest,
     options?: SheetsOperationOptions
   ): Promise<Record<string, ReadNamedRangeBatchEntry>>;
+  readGrid?(
+    request: ReadGridRequest,
+    options?: SheetsOperationOptions
+  ): Promise<ReadGridResult>;
   writeNamedRange(request: WriteNamedRangeRequest): Promise<void>;
 }

@@ -3,6 +3,10 @@ import { OAuth2Client } from 'google-auth-library';
 import type {
   CellValue,
   GoogleSheetsClientOptions,
+  GridCellData,
+  GridCellLinkAnomaly,
+  GridRowData,
+  GridSheetData,
   InsertGroupedRowResult,
   InsertPositiveGroupedRowRequest,
   NamedRangeTarget,
@@ -10,6 +14,8 @@ import type {
   PositiveTableReadResult,
   PositiveTableRow,
   PositiveTableTarget,
+  ReadGridRequest,
+  ReadGridResult,
   ReadNamedRangeBatchEntry,
   ReadNamedRangeRequest,
   ReadNamedRangesBatchRequest,
@@ -378,6 +384,195 @@ function extractLinkTarget(cellValue: CellValue | undefined): string | null {
     return formulaUri !== null ? validateHttpUrl(formulaUri) : null;
   }
   return validateHttpUrl(cellValue);
+}
+
+const READ_GRID_FIELDS_MASK =
+  'sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(formattedValue,userEnteredValue,effectiveValue,hyperlink,textFormatRuns(startIndex,format(link(uri)))))))';
+
+function columnLettersToIndex(letters: string): number {
+  let index = 0;
+  const upper = letters.toUpperCase();
+  for (let i = 0; i < upper.length; i++) {
+    index = index * 26 + (upper.charCodeAt(i) - 64);
+  }
+  return index - 1;
+}
+
+function extractExtendedValue(val: sheets_v4.Schema$ExtendedValue | undefined): CellValue {
+  if (!val) {
+    return null;
+  }
+  if (val.stringValue !== undefined && val.stringValue !== null) {
+    return val.stringValue;
+  }
+  if (val.numberValue !== undefined && val.numberValue !== null) {
+    return val.numberValue;
+  }
+  if (val.boolValue !== undefined && val.boolValue !== null) {
+    return val.boolValue;
+  }
+  if (val.formulaValue !== undefined && val.formulaValue !== null) {
+    return val.formulaValue;
+  }
+  if (val.errorValue?.message) {
+    return val.errorValue.message;
+  }
+  return null;
+}
+
+function extractHyperlinkCellRefTarget(
+  formula: string,
+  currentSheetTitle: string
+): { sheetTitle: string; row0: number; col0: number } | null {
+  const match =
+    /^=\s*HYPERLINK\s*\(\s*(?:(?:'((?:[^']|'')+)'|([A-Za-z0-9_]+))!)?\$?([A-Za-z]{1,3})\$?(\d+)\s*(?:,|;|\))/i.exec(
+      formula.trim()
+    );
+  if (!match) {
+    return null;
+  }
+  const quotedSheet = match[1]?.replace(/''/g, "'");
+  const unquotedSheet = match[2];
+  const colLetters = match[3]!;
+  const row1 = Number(match[4]!);
+  if (!Number.isInteger(row1) || row1 < 1) {
+    return null;
+  }
+  return {
+    sheetTitle: quotedSheet ?? unquotedSheet ?? currentSheetTitle,
+    row0: row1 - 1,
+    col0: columnLettersToIndex(colLetters),
+  };
+}
+
+function looksLikeUriWithScheme(value: string): boolean {
+  return /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value.trim());
+}
+
+function buildSheetCellLookup(
+  sheetsList: readonly sheets_v4.Schema$Sheet[]
+): Map<string, Map<string, sheets_v4.Schema$CellData>> {
+  const lookup = new Map<string, Map<string, sheets_v4.Schema$CellData>>();
+  for (const sheet of sheetsList) {
+    const title = (sheet.properties?.title ?? '').toLowerCase();
+    const cellMap = new Map<string, sheets_v4.Schema$CellData>();
+    for (const gridData of sheet.data ?? []) {
+      const startRow = gridData.startRow ?? 0;
+      const startCol = gridData.startColumn ?? 0;
+      (gridData.rowData ?? []).forEach((rowData, rOffset) => {
+        (rowData.values ?? []).forEach((cell, cOffset) => {
+          cellMap.set(`${startRow + rOffset}:${startCol + cOffset}`, cell);
+        });
+      });
+    }
+    lookup.set(title, cellMap);
+  }
+  return lookup;
+}
+
+function resolveGridCellLinks(
+  cell: sheets_v4.Schema$CellData,
+  currentSheetTitle: string,
+  cellLookup: ReadonlyMap<string, ReadonlyMap<string, sheets_v4.Schema$CellData>>
+): {
+  link: string | null;
+  linkAnomaly?: GridCellLinkAnomaly | undefined;
+  candidateLinks?: string[] | undefined;
+} {
+  const rawCandidates: string[] = [];
+
+  if (typeof cell.hyperlink === 'string' && cell.hyperlink.trim().length > 0) {
+    rawCandidates.push(cell.hyperlink.trim());
+  }
+
+  for (const run of cell.textFormatRuns ?? []) {
+    const uri = run.format?.link?.uri;
+    if (typeof uri === 'string' && uri.trim().length > 0) {
+      rawCandidates.push(uri.trim());
+    }
+  }
+
+  const formula = cell.userEnteredValue?.formulaValue;
+  if (typeof formula === 'string' && formula.trim().startsWith('=')) {
+    const literalUri = extractHyperlinkFirstArg(formula.trim());
+    if (literalUri !== null && literalUri.trim().length > 0) {
+      rawCandidates.push(literalUri.trim());
+    } else {
+      const refTarget = extractHyperlinkCellRefTarget(formula, currentSheetTitle);
+      if (refTarget) {
+        const refCell = cellLookup
+          .get(refTarget.sheetTitle.toLowerCase())
+          ?.get(`${refTarget.row0}:${refTarget.col0}`);
+        if (refCell) {
+          const refText =
+            refCell.effectiveValue?.stringValue ??
+            refCell.formattedValue ??
+            refCell.userEnteredValue?.stringValue;
+          if (typeof refText === 'string' && refText.trim().length > 0) {
+            rawCandidates.push(refText.trim());
+          }
+        }
+      }
+    }
+  }
+
+  for (const textCandidate of [
+    cell.effectiveValue?.stringValue,
+    cell.formattedValue,
+    cell.userEnteredValue?.stringValue,
+  ]) {
+    if (typeof textCandidate === 'string' && textCandidate.trim().length > 0) {
+      const trimmed = textCandidate.trim();
+      const singleHttp = validateHttpUrl(trimmed);
+      if (singleHttp) {
+        rawCandidates.push(singleHttp);
+      } else {
+        const inlineMatches = trimmed.match(/https?:\/\/\S+/gi);
+        if (inlineMatches && inlineMatches.length > 0) {
+          for (const match of inlineMatches) {
+            rawCandidates.push(match);
+          }
+        }
+      }
+    }
+  }
+
+  const validUrls: string[] = [];
+  const validSeen = new Set<string>();
+  const rejectedUrls: string[] = [];
+  const rejectedSeen = new Set<string>();
+
+  for (const candidate of rawCandidates) {
+    const valid = validateHttpUrl(candidate);
+    if (valid) {
+      if (!validSeen.has(valid)) {
+        validSeen.add(valid);
+        validUrls.push(valid);
+      }
+    } else if (looksLikeUriWithScheme(candidate) && !rejectedSeen.has(candidate)) {
+      rejectedSeen.add(candidate);
+      rejectedUrls.push(candidate);
+    }
+  }
+
+  if (validUrls.length > 1) {
+    return {
+      link: null,
+      linkAnomaly: 'multiple_links',
+      candidateLinks: validUrls,
+    };
+  }
+  if (validUrls.length === 1) {
+    return { link: validUrls[0]! };
+  }
+  if (rejectedUrls.length > 0) {
+    return {
+      link: null,
+      linkAnomaly: 'non_http_link',
+      candidateLinks: rejectedUrls,
+    };
+  }
+  return { link: null };
 }
 
 function resolveRequestedLinkColumns(
@@ -1611,6 +1806,77 @@ export class GoogleSheetsClient implements SheetsClient {
     const { sheetTitle, gridRange } = await this.resolveNamedRange(request);
     const a1Range = gridRangeToA1(sheetTitle, gridRange);
     return this.readValues(request.spreadsheetId, a1Range, 'UNFORMATTED_VALUE');
+  }
+
+  /**
+   * Strictly read-only masked grid/link fetch for inspecting legacy spreadsheets without Named Ranges.
+   */
+  async readGrid(
+    request: ReadGridRequest,
+    options?: SheetsOperationOptions
+  ): Promise<ReadGridResult> {
+    const signal = options?.signal;
+    throwIfAborted(signal);
+
+    const spreadsheet = await this.executeWithRetry(async () => {
+      const response = await this.sheetsApi.spreadsheets.get(
+        {
+          spreadsheetId: request.spreadsheetId,
+          ...(request.ranges && request.ranges.length > 0 ? { ranges: request.ranges } : {}),
+          includeGridData: true,
+          fields: READ_GRID_FIELDS_MASK,
+        },
+        ...(signal ? [{ signal }] : [])
+      );
+      return response.data;
+    }, signal);
+
+    const rawSheets = spreadsheet.sheets ?? [];
+    const cellLookup = buildSheetCellLookup(rawSheets);
+
+    const parsedSheets: GridSheetData[] = rawSheets.map((sheet) => {
+      const sheetId = sheet.properties?.sheetId ?? 0;
+      const title = sheet.properties?.title ?? '';
+      const rowMap = new Map<number, GridCellData[]>();
+
+      for (const gridData of sheet.data ?? []) {
+        const startRow = gridData.startRow ?? 0;
+        const startCol = gridData.startColumn ?? 0;
+        (gridData.rowData ?? []).forEach((rowData, rOffset) => {
+          const rowNumber = startRow + rOffset + 1;
+          const rowCells = rowMap.get(rowNumber) ?? [];
+          (rowData.values ?? []).forEach((cell, cOffset) => {
+            const colIndex = startCol + cOffset;
+            const linkInfo = resolveGridCellLinks(cell, title, cellLookup);
+            rowCells.push({
+              columnIndex: colIndex,
+              formattedValue: cell.formattedValue ?? null,
+              userEnteredValue: extractExtendedValue(cell.userEnteredValue),
+              userEnteredFormula: cell.userEnteredValue?.formulaValue ?? null,
+              effectiveValue: extractExtendedValue(cell.effectiveValue),
+              link: linkInfo.link,
+              ...(linkInfo.linkAnomaly !== undefined ? { linkAnomaly: linkInfo.linkAnomaly } : {}),
+              ...(linkInfo.candidateLinks !== undefined ? { candidateLinks: linkInfo.candidateLinks } : {}),
+            });
+          });
+          rowMap.set(rowNumber, rowCells);
+        });
+      }
+
+      const rows: GridRowData[] = [...rowMap.entries()]
+        .sort(([a], [b]) => a - b)
+        .map(([rowNumber, cells]) => ({
+          rowNumber,
+          cells: cells.sort((a, b) => a.columnIndex - b.columnIndex),
+        }));
+
+      return { sheetId, title, rows };
+    });
+
+    return {
+      spreadsheetId: spreadsheet.spreadsheetId ?? request.spreadsheetId,
+      sheets: parsedSheets,
+    };
   }
 
   /**
