@@ -163,6 +163,98 @@ export const DraftMigrationPlanSchema = Type.Object({
 });
 export type DraftMigrationPlan = Static<typeof DraftMigrationPlanSchema>;
 
+export const TargetWriteModeSchema = Type.Union([
+  Type.Literal('create'),
+  Type.Literal('fresh'),
+  Type.Literal('replace-tab'),
+  Type.Literal('merge'),
+]);
+export type TargetWriteMode = Static<typeof TargetWriteModeSchema>;
+
+export const ConfigWriteModeSchema = Type.Union([
+  Type.Literal('replace'),
+  Type.Literal('additive'),
+]);
+export type ConfigWriteMode = Static<typeof ConfigWriteModeSchema>;
+
+export const ValueNormalizationRuleSchema = Type.Object({
+  fieldKey: Type.String({ minLength: 1 }),
+  from: Type.String(),
+  to: Type.String(),
+  caseInsensitive: Type.Optional(Type.Union([Type.Boolean(), Type.Undefined()])),
+});
+export type ValueNormalizationRule = Static<typeof ValueNormalizationRuleSchema>;
+
+export const RowExclusionRuleSchema = Type.Object({
+  fieldKey: Type.String({ minLength: 1 }),
+  equals: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+  matchesRegex: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+  caseInsensitive: Type.Optional(Type.Union([Type.Boolean(), Type.Undefined()])),
+  reason: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+});
+export type RowExclusionRule = Static<typeof RowExclusionRuleSchema>;
+
+export const RowOverrideSchema = Type.Object({
+  fields: Type.Optional(
+    Type.Union([Type.Record(Type.String(), Type.Union([Type.String(), Type.Null()])), Type.Undefined()])
+  ),
+  link: Type.Optional(Type.Union([Type.String(), Type.Null(), Type.Undefined()])),
+});
+export type RowOverride = Static<typeof RowOverrideSchema>;
+
+export const ApprovedPartialRowSchema = Type.Object({
+  rowNumber: Type.Number(),
+  reason: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+});
+export type ApprovedPartialRow = Static<typeof ApprovedPartialRowSchema>;
+
+export const MigrationPlanSchema = Type.Object({
+  version: Type.Literal(1),
+  documentTypeKey: Type.String({ minLength: 1 }),
+  legacySpreadsheetId: Type.String({ minLength: 1 }),
+  legacyTabName: Type.String({ minLength: 1 }),
+  targetSpaceId: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+  targetSpreadsheetId: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+  targetMode: TargetWriteModeSchema,
+  configWriteMode: ConfigWriteModeSchema,
+  presets: Type.Array(Type.String()),
+  columnMappings: Type.Record(Type.String(), Type.String()),
+  statusMappings: Type.Record(Type.String(), Type.String()),
+  actionMappings: Type.Record(Type.String(), Type.String()),
+  valueRules: Type.Array(ValueNormalizationRuleSchema),
+  excludedRowNumbers: Type.Array(Type.Number()),
+  exclusionRules: Type.Array(RowExclusionRuleSchema),
+  rowOverrides: Type.Record(Type.String(), RowOverrideSchema),
+  approvedPartialRows: Type.Array(ApprovedPartialRowSchema),
+  contactCandidates: Type.Array(Type.String()),
+  configOptions: Type.Record(Type.String(), Type.Array(TargetOptionTupleSchema)),
+  retainBaselineContacts: Type.Boolean(),
+  removedBaselineContactKeys: Type.Array(Type.String()),
+  rowCount: Type.Number(),
+});
+export type MigrationPlan = Static<typeof MigrationPlanSchema>;
+
+export const MigrationPlanRefinementsSchema = Type.Object({
+  targetSpaceId: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+  targetSpreadsheetId: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+  targetMode: Type.Optional(Type.Union([TargetWriteModeSchema, Type.Undefined()])),
+  configWriteMode: Type.Optional(Type.Union([ConfigWriteModeSchema, Type.Undefined()])),
+  presets: Type.Optional(Type.Union([Type.Array(Type.String()), Type.Undefined()])),
+  statusMappings: Type.Optional(Type.Union([Type.Record(Type.String(), Type.String()), Type.Undefined()])),
+  actionMappings: Type.Optional(Type.Union([Type.Record(Type.String(), Type.String()), Type.Undefined()])),
+  valueRules: Type.Optional(Type.Union([Type.Array(ValueNormalizationRuleSchema), Type.Undefined()])),
+  excludedRowNumbers: Type.Optional(Type.Union([Type.Array(Type.Number()), Type.Undefined()])),
+  exclusionRules: Type.Optional(Type.Union([Type.Array(RowExclusionRuleSchema), Type.Undefined()])),
+  rowOverrides: Type.Optional(Type.Union([Type.Record(Type.String(), RowOverrideSchema), Type.Undefined()])),
+  approvedPartialRows: Type.Optional(Type.Union([Type.Array(ApprovedPartialRowSchema), Type.Undefined()])),
+  configOptions: Type.Optional(
+    Type.Union([Type.Record(Type.String(), Type.Array(TargetOptionTupleSchema)), Type.Undefined()])
+  ),
+  retainBaselineContacts: Type.Optional(Type.Union([Type.Boolean(), Type.Undefined()])),
+  removedBaselineContactKeys: Type.Optional(Type.Union([Type.Array(Type.String()), Type.Undefined()])),
+});
+export type MigrationPlanRefinements = Static<typeof MigrationPlanRefinementsSchema>;
+
 export const InspectMigrationResultSchema = Type.Object({
   documentTypeKey: Type.String(),
   legacySpreadsheetId: Type.String(),
@@ -184,6 +276,183 @@ export const InspectMigrationResultSchema = Type.Object({
 });
 export type InspectMigrationResult = Static<typeof InspectMigrationResultSchema>;
 
+export const DocumentFieldSchemaSnapshotSchema = Type.Object({
+  key: Type.String(),
+  name: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+  required: Type.Optional(Type.Union([Type.Boolean(), Type.Undefined()])),
+  minLength: Type.Optional(Type.Union([Type.Number(), Type.Undefined()])),
+  pattern: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+  defaultValue: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+  options: Type.Optional(
+    Type.Union([
+      Type.Object({
+        source: Type.String(),
+        key: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+        name: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+        allowUserInput: Type.Optional(Type.Union([Type.Boolean(), Type.Undefined()])),
+      }),
+      Type.Undefined(),
+    ])
+  ),
+});
+export type DocumentFieldSchemaSnapshot = Static<typeof DocumentFieldSchemaSnapshotSchema>;
+
+export const DocumentTypeSchemaSnapshotSchema = Type.Object({
+  documentTypeKey: Type.String(),
+  fields: Type.Array(DocumentFieldSchemaSnapshotSchema),
+  optionSources: Type.Optional(
+    Type.Union([
+      Type.Record(
+        Type.String(),
+        Type.Object({
+          provider: Type.String(),
+          properties: Type.Optional(Type.Union([Type.Array(Type.String()), Type.Undefined()])),
+        })
+      ),
+      Type.Undefined(),
+    ])
+  ),
+  identity: Type.Record(Type.String(), Type.String()),
+  grouping: Type.Object({
+    groupBy: Type.String(),
+    sortBy: Type.String(),
+    groupSortOrder: Type.Union([Type.Literal('asc'), Type.Literal('desc')]),
+    rowSortOrder: Type.Union([Type.Literal('asc'), Type.Literal('desc')]),
+    duplicatePolicy: Type.String(),
+  }),
+  optionBindings: Type.Optional(
+    Type.Union([
+      Type.Record(
+        Type.String(),
+        Type.Object({
+          sheetName: Type.String(),
+          rangeName: Type.String(),
+          columns: Type.Record(Type.String(), Type.String()),
+        })
+      ),
+      Type.Undefined(),
+    ])
+  ),
+});
+export type DocumentTypeSchemaSnapshot = Static<typeof DocumentTypeSchemaSnapshotSchema>;
+
+export const TargetLogEntrySummarySchema = Type.Object({
+  rowNumber: Type.Number(),
+  identityId: Type.Union([Type.String(), Type.Null()]),
+  idGroup: Type.Union([Type.String(), Type.Null()]),
+});
+export type TargetLogEntrySummary = Static<typeof TargetLogEntrySummarySchema>;
+
+export const PlanMigrationRequestSchema = Type.Object({
+  inspection: InspectMigrationResultSchema,
+  basePlan: Type.Union([MigrationPlanSchema, DraftMigrationPlanSchema]),
+  refinements: Type.Optional(Type.Union([MigrationPlanRefinementsSchema, Type.Undefined()])),
+});
+export type PlanMigrationRequest = Static<typeof PlanMigrationRequestSchema>;
+
+export const PlanMigrationResultSchema = Type.Object({
+  plan: MigrationPlanSchema,
+  planDigest: Type.String(),
+  appliedPresets: Type.Array(Type.String()),
+  excludedRowCount: Type.Number(),
+  includedRowCount: Type.Number(),
+});
+export type PlanMigrationResult = Static<typeof PlanMigrationResultSchema>;
+
+export const Tier1ValidationErrorSchema = Type.Object({
+  code: Type.Union([
+    Type.Literal('blank_id_group_token'),
+    Type.Literal('unresolved_mapping'),
+    Type.Literal('ambiguous_target_log'),
+    Type.Literal('target_log_unavailable'),
+    Type.Literal('missing_document_type_schema'),
+    Type.Literal('invalid_plan_invariant'),
+  ]),
+  rowNumber: Type.Optional(Type.Union([Type.Number(), Type.Undefined()])),
+  field: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+  message: Type.String(),
+});
+export type Tier1ValidationError = Static<typeof Tier1ValidationErrorSchema>;
+
+export const Tier2BlockingErrorSchema = Type.Object({
+  code: Type.Literal('unapproved_partial_row'),
+  rowNumber: Type.Number(),
+  idGroup: Type.String(),
+  violations: Type.Array(
+    Type.Object({
+      field: Type.String(),
+      message: Type.String(),
+    })
+  ),
+  message: Type.String(),
+});
+export type Tier2BlockingError = Static<typeof Tier2BlockingErrorSchema>;
+
+export const ExpectedPartialHydrationWarningSchema = Type.Object({
+  rowNumber: Type.Number(),
+  idGroup: Type.String(),
+  identityId: Type.String(),
+  field: Type.String(),
+  message: Type.String(),
+});
+export type ExpectedPartialHydrationWarning = Static<typeof ExpectedPartialHydrationWarningSchema>;
+
+export const ExpectedWarningManifestSchema = Type.Object({
+  version: Type.Literal(1),
+  documentTypeKey: Type.String(),
+  planDigest: Type.String(),
+  targetSpreadsheetId: Type.Union([Type.String(), Type.Null()]),
+  targetMode: TargetWriteModeSchema,
+  configWriteMode: ConfigWriteModeSchema,
+  expectedReadStatus: Type.Union([Type.Literal('ready'), Type.Literal('partial_hydration')]),
+  expectedWarnings: Type.Array(ExpectedPartialHydrationWarningSchema),
+});
+export type ExpectedWarningManifest = Static<typeof ExpectedWarningManifestSchema>;
+
+export const DryRunTargetDiffSchema = Type.Object({
+  existingRowCount: Type.Number(),
+  plannedRowCount: Type.Number(),
+  toAddCount: Type.Number(),
+  toRemoveCount: Type.Number(),
+  collisions: Type.Array(
+    Type.Object({
+      rowNumber: Type.Number(),
+      idGroup: Type.String(),
+      identityId: Type.String(),
+      reason: Type.Literal('duplicate_identity_id'),
+    })
+  ),
+  configDiff: Type.Record(
+    Type.String(),
+    Type.Object({
+      mode: ConfigWriteModeSchema,
+      existingCount: Type.Number(),
+      plannedCount: Type.Number(),
+      toAddKeys: Type.Array(Type.String()),
+    })
+  ),
+});
+export type DryRunTargetDiff = Static<typeof DryRunTargetDiffSchema>;
+
+export const DryRunMigrationRequestSchema = Type.Object({
+  plan: MigrationPlanSchema,
+  inspection: InspectMigrationResultSchema,
+  spaceNameOrId: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+  selectedLogId: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+});
+export type DryRunMigrationRequest = Static<typeof DryRunMigrationRequestSchema>;
+
+export const DryRunMigrationResultSchema = Type.Object({
+  status: Type.Union([Type.Literal('passed'), Type.Literal('blocked')]),
+  planDigest: Type.String(),
+  tier1Errors: Type.Array(Tier1ValidationErrorSchema),
+  tier2BlockingErrors: Type.Array(Tier2BlockingErrorSchema),
+  manifest: ExpectedWarningManifestSchema,
+  diff: DryRunTargetDiffSchema,
+  reportMarkdown: Type.String(),
+});
+export type DryRunMigrationResult = Static<typeof DryRunMigrationResultSchema>;
+
 /**
  * Strictly read-only driven port for reading legacy spreadsheets without Named Ranges or mutations.
  */
@@ -204,6 +473,12 @@ export interface DocumentLogTargetPort {
     selectedLogId?: string | undefined;
   }): Promise<TargetLogResolution>;
   loadAliasDictionaries(sourceKeys: readonly string[]): Promise<Record<string, Record<string, string[]>>>;
+  loadDocumentTypeSchema?(documentTypeKey: string): Promise<DocumentTypeSchemaSnapshot | undefined>;
+  readTargetLogEntries?(request: {
+    documentTypeKey: string;
+    space: TargetSpaceSummary;
+    selectedLogId: string;
+  }): Promise<TargetLogEntrySummary[]>;
 }
 
 /**
@@ -211,4 +486,6 @@ export interface DocumentLogTargetPort {
  */
 export interface LogMigrationPort {
   inspect(request: InspectMigrationRequest): Promise<InspectMigrationResult>;
+  plan(request: PlanMigrationRequest): Promise<PlanMigrationResult>;
+  dryRun(request: DryRunMigrationRequest): Promise<DryRunMigrationResult>;
 }

@@ -94,4 +94,62 @@ describe('DocumentLogTargetAdapter', () => {
     }
     expect(logPort.readOptionTables).not.toHaveBeenCalled();
   });
+
+  it('loads DocumentTypeSchemaSnapshot from LogSchemaRegistryPort and reads target log entries', async () => {
+    const spaceLookup: TargetSpaceLookupPort = {
+      findSpace: vi.fn().mockResolvedValue(space),
+    };
+    const logPort: TargetDocumentLogPort = {
+      resolveLog: vi.fn(),
+      readOptionTables: vi.fn(),
+      readLog: vi.fn().mockResolvedValue({
+        spreadsheetId: 'log-1',
+        sheetName: 'Submittal Arch',
+        warnings: [],
+        entries: [
+          {
+            rowNumber: 5,
+            valid: true,
+            document: {
+              id: '071200-001-0-260115-1-INC',
+              idGroup: '071200-001',
+              data: { section: '071200', number: '001' },
+            },
+          },
+        ],
+      }),
+    };
+    const schemaRegistry = {
+      initialize: vi.fn().mockResolvedValue(undefined),
+      getDocumentLogSchema: vi.fn().mockReturnValue({
+        provider: 'google_sheets',
+        target: { sheetName: 'Submittal Arch', rangeName: 'Log_Submittal_Arch', extentMarker: '<--->', groupDividerMarker: '---' },
+        grouping: { groupBy: 'idGroup', sortBy: 'id', groupSortOrder: 'asc', rowSortOrder: 'asc', duplicatePolicy: 'insert' },
+        columns: {},
+        historyDisplay: { topLabel: '', text: '', bottomLabel: '' },
+      }),
+      getTargetSchema: vi.fn().mockReturnValue({
+        fields: [{ key: 'section', name: 'Section', type: 'string', required: true, pattern: '^\\d{6}$' }],
+        identity: { idGroup: '{{section}}-{{number}}', id: '{{section}}-{{number}}-{{revision}}-{{date}}-{{action.order}}-{{contact.key}}' },
+      }),
+    };
+
+    const adapter = new DocumentLogTargetAdapter(spaceLookup, logPort, vi.fn(), schemaRegistry);
+    const snapshot = await adapter.loadDocumentTypeSchema('submittal-arch');
+    expect(snapshot).toMatchObject({
+      documentTypeKey: 'submittal-arch',
+      grouping: { groupBy: 'idGroup', sortBy: 'id' },
+      identity: { idGroup: '{{section}}-{{number}}' },
+    });
+    expect(snapshot?.fields[0]?.key).toBe('section');
+
+    const entries = await adapter.readTargetLogEntries({
+      documentTypeKey: 'submittal-arch',
+      space,
+      selectedLogId: 'log-1',
+    });
+    expect(entries).toEqual([
+      { rowNumber: 5, identityId: '071200-001-0-260115-1-INC', idGroup: '071200-001' },
+    ]);
+  });
 });

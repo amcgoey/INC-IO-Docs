@@ -527,3 +527,482 @@ describe('LogMigrationService.inspect (Submittal FF&E)', () => {
     });
   });
 });
+
+describe('LogMigrationService.plan', () => {
+  const readyTarget: TargetLogResolution = {
+    status: 'ready',
+    space: {
+      id: 'space-26e35',
+      typeId: 'projects',
+      name: '26E35 Project',
+      abstractStorageId: 'drive-26e35',
+    },
+    spreadsheetId: 'target-sheet-1',
+    logName: '26E35 Project Document Log',
+    optionTables: {
+      statuses: [
+        { key: 'Open', properties: { key: 'Open' } },
+        { key: 'Approved as Noted', properties: { key: 'Approved as Noted' } },
+        { key: 'Closed', properties: { key: 'Closed' } },
+      ],
+      actions: [
+        { key: 'REC', name: 'Received', properties: { key: 'REC', name: 'Received', suffix: '', order: '1' } },
+      ],
+      contacts: [
+        { key: 'INC', name: 'INC Architecture', properties: { key: 'INC', name: 'INC Architecture' } },
+      ],
+    },
+  };
+
+  function makeSampleInspection() {
+    return {
+      documentTypeKey: 'submittal-arch',
+      legacySpreadsheetId: 'legacy-arch-1',
+      primarySheetName: 'Log',
+      headers: {
+        mapped: { Status: 'status', Section: 'section', Number: 'number', Revision: 'revision', Title: 'title', Date: 'date', Contact: 'contact', Action: 'action' },
+        ignored: [],
+        unmapped: [],
+      },
+      skippedBlankOrErrorRows: 0,
+      rows: [
+        {
+          rowNumber: 2,
+          fields: { status: 'Open', section: '000000', number: '000', revision: '0', title: 'Test', date: '260101', contact: 'INC', action: 'REC' },
+          link: null,
+        },
+        {
+          rowNumber: 3,
+          fields: { status: 'No Objection as Corrected', section: '071200', number: '001', revision: '0', title: 'Waterproofing', date: '260115', contact: 'PMG', action: 'REC' },
+          link: 'https://drive.google.com/file/d/pdf1/view',
+        },
+        {
+          rowNumber: 4,
+          fields: { status: 'Open', section: '044300', number: '002', revision: null, title: 'Stone Cladding', date: '260201', contact: 'INC', action: 'REC' },
+          link: null,
+        },
+      ],
+      deviations: { statuses: ['No Objection as Corrected'], actions: [] },
+      target: readyTarget,
+      warnings: [],
+      draftPlan: {
+        version: 1 as const,
+        documentTypeKey: 'submittal-arch',
+        legacySpreadsheetId: 'legacy-arch-1',
+        legacyTabName: 'Log',
+        targetSpaceId: 'space-26e35',
+        targetSpreadsheetId: 'target-sheet-1',
+        columnMappings: { Status: 'status', Section: 'section', Number: 'number', Revision: 'revision', Title: 'title', Date: 'date', Contact: 'contact', Action: 'action' },
+        statusMappings: { Open: 'Open', 'No Objection as Corrected': 'TODO:No Objection as Corrected' },
+        actionMappings: { REC: 'REC' },
+        contactCandidates: ['INC', 'PMG'],
+        optionMappings: {},
+        rowCount: 3,
+      },
+    };
+  }
+
+  function makeService() {
+    const legacyReader: LegacyLogReaderPort = { readSpreadsheetGrid: vi.fn() };
+    const targetPort: DocumentLogTargetPort = {
+      resolveSpaceAndLog: vi.fn().mockResolvedValue(readyTarget),
+      loadAliasDictionaries: vi.fn().mockResolvedValue({}),
+    };
+    return new LogMigrationService(legacyReader, targetPort);
+  }
+
+  it('refines draftPlan with presets, valueRules, row exclusions, row overrides, and baseline INC retention on fresh replace', async () => {
+    const service = makeService();
+    const inspection = makeSampleInspection();
+
+    const result = await service.plan({
+      inspection,
+      basePlan: inspection.draftPlan,
+      refinements: {
+        targetMode: 'fresh',
+        presets: ['legacy-status-normalization', 'strip-test-rows'],
+        valueRules: [{ fieldKey: 'title', from: 'Stone Cladding', to: 'Exterior Stone Cladding' }],
+        rowOverrides: { '4': { fields: { revision: '0' } } },
+        configOptions: {
+          contacts: [{ key: 'PMG', name: 'PMG Consultants', properties: { key: 'PMG', name: 'PMG Consultants' } }],
+        },
+      },
+    });
+
+    expect(result.plan.targetMode).toBe('fresh');
+    expect(result.plan.configWriteMode).toBe('replace');
+    expect(result.appliedPresets).toEqual(['legacy-status-normalization', 'strip-test-rows']);
+    expect(result.plan.statusMappings['No Objection as Corrected']).toBe('Approved as Noted');
+    expect(result.excludedRowCount).toBe(1);
+    expect(result.includedRowCount).toBe(2);
+    expect(result.plan.configOptions.contacts?.map((c) => c.key)).toEqual(['INC', 'PMG']);
+    expect(result.planDigest).toMatch(/^sha256:[a-f0-9]{64}$/);
+  });
+
+  it('allows explicit removal of baseline INC in contacts and defaults configWriteMode to additive on merge', async () => {
+    const service = makeService();
+    const inspection = makeSampleInspection();
+
+    const freshRemoved = await service.plan({
+      inspection,
+      basePlan: inspection.draftPlan,
+      refinements: {
+        targetMode: 'fresh',
+        removedBaselineContactKeys: ['INC'],
+        configOptions: {
+          contacts: [{ key: 'PMG', name: 'PMG Consultants', properties: { key: 'PMG', name: 'PMG Consultants' } }],
+        },
+      },
+    });
+    expect(freshRemoved.plan.configOptions.contacts?.map((c) => c.key)).toEqual(['PMG']);
+
+    const mergePlan = await service.plan({
+      inspection,
+      basePlan: inspection.draftPlan,
+      refinements: {
+        targetMode: 'merge',
+      },
+    });
+    expect(mergePlan.plan.targetMode).toBe('merge');
+    expect(mergePlan.plan.configWriteMode).toBe('additive');
+  });
+});
+
+describe('LogMigrationService.dryRun', () => {
+  const archSchemaSnapshot = {
+    documentTypeKey: 'submittal-arch',
+    fields: [
+      { key: 'status', name: 'Status', required: true, options: { source: 'statuses', key: 'key' } },
+      { key: 'section', name: 'Section', required: true, pattern: '^\\d{6}$' },
+      { key: 'number', name: 'Number', required: true, pattern: '^\\d{3,}$' },
+      { key: 'revision', name: 'Revision', required: true, minLength: 1, pattern: '^.*\\S+.*$' },
+      { key: 'title', name: 'Title', required: true, minLength: 1, pattern: '^.*\\S+.*$' },
+      { key: 'date', name: 'Date', required: true },
+      { key: 'contact', name: 'Contact', required: true, minLength: 1, pattern: '^.*\\S+.*$', options: { source: 'contacts', key: 'key', name: 'name', allowUserInput: true } },
+      { key: 'action', name: 'Action', required: true, options: { source: 'actions', key: 'key', name: 'name' } },
+      { key: 'notes', name: 'Notes', required: false },
+    ],
+    optionSources: {
+      statuses: { provider: 'document_log', properties: ['key'] },
+      actions: { provider: 'document_log', properties: ['key', 'name', 'suffix', 'order'] },
+      contacts: { provider: 'document_log', properties: ['key', 'name'] },
+    },
+    identity: {
+      idGroup: '{{section}}-{{number}}',
+      idDocument: '{{section}}-{{number}}-{{revision}}',
+      id: '{{section}}-{{number}}-{{revision}}-{{date}}-{{action.order}}-{{contact.key}}',
+    },
+    grouping: {
+      groupBy: 'idGroup',
+      sortBy: 'id',
+      groupSortOrder: 'asc' as const,
+      rowSortOrder: 'asc' as const,
+      duplicatePolicy: 'insert',
+    },
+  };
+
+  const readyTarget: TargetLogResolution = {
+    status: 'ready',
+    space: {
+      id: 'space-26e35',
+      typeId: 'projects',
+      name: '26E35 Project',
+      abstractStorageId: 'drive-26e35',
+    },
+    spreadsheetId: 'target-sheet-1',
+    logName: '26E35 Project Document Log',
+    optionTables: {
+      statuses: [
+        { key: 'Open', properties: { key: 'Open' } },
+        { key: 'Approved as Noted', properties: { key: 'Approved as Noted' } },
+      ],
+      actions: [
+        { key: 'REC', name: 'Received', properties: { key: 'REC', name: 'Received', suffix: '', order: '1' } },
+        { key: 'RR', name: 'Revise and Resubmit', properties: { key: 'RR', name: 'Revise and Resubmit', suffix: ' RR', order: '2' } },
+      ],
+      contacts: [
+        { key: 'INC', name: 'INC Architecture', properties: { key: 'INC', name: 'INC Architecture' } },
+      ],
+    },
+  };
+
+  function makeInspection(rows: Array<{ rowNumber: number; fields: Record<string, string | null>; link?: string | null }>) {
+    return {
+      documentTypeKey: 'submittal-arch',
+      legacySpreadsheetId: 'legacy-arch-1',
+      primarySheetName: 'Log',
+      headers: {
+        mapped: { Status: 'status', Section: 'section', Number: 'number', Revision: 'revision', Title: 'title', Date: 'date', Contact: 'contact', Action: 'action' },
+        ignored: [],
+        unmapped: [],
+      },
+      skippedBlankOrErrorRows: 0,
+      rows: rows.map((r) => ({ rowNumber: r.rowNumber, fields: r.fields, link: r.link ?? null })),
+      deviations: { statuses: [], actions: [] },
+      target: readyTarget,
+      warnings: [],
+      draftPlan: {
+        version: 1 as const,
+        documentTypeKey: 'submittal-arch',
+        legacySpreadsheetId: 'legacy-arch-1',
+        legacyTabName: 'Log',
+        targetSpaceId: 'space-26e35',
+        targetSpreadsheetId: 'target-sheet-1',
+        columnMappings: { Status: 'status', Section: 'section', Number: 'number', Revision: 'revision', Title: 'title', Date: 'date', Contact: 'contact', Action: 'action' },
+        statusMappings: { Open: 'Open' },
+        actionMappings: { REC: 'REC' },
+        contactCandidates: ['INC'],
+        optionMappings: {},
+        rowCount: rows.length,
+      },
+    };
+  }
+
+  it('Tier 1 blocks when any token referenced by grouping.groupBy (idGroup) is blank, even if row is in approvedPartialRows', async () => {
+    const inspection = makeInspection([
+      {
+        rowNumber: 3,
+        fields: { status: 'Open', section: '071200', number: null, revision: '0', title: 'Waterproofing', date: '260115', contact: 'INC', action: 'REC' },
+      },
+    ]);
+    const legacyReader: LegacyLogReaderPort = { readSpreadsheetGrid: vi.fn() };
+    const targetPort: DocumentLogTargetPort = {
+      resolveSpaceAndLog: vi.fn().mockResolvedValue(readyTarget),
+      loadAliasDictionaries: vi.fn().mockResolvedValue({}),
+      loadDocumentTypeSchema: vi.fn().mockResolvedValue(archSchemaSnapshot),
+      readTargetLogEntries: vi.fn().mockResolvedValue([]),
+    };
+    const service = new LogMigrationService(legacyReader, targetPort);
+    const { plan } = await service.plan({
+      inspection,
+      basePlan: inspection.draftPlan,
+      refinements: {
+        targetMode: 'fresh',
+        approvedPartialRows: [{ rowNumber: 3, reason: 'Try approving blank number' }],
+      },
+    });
+
+    const dryRun = await service.dryRun({ plan, inspection });
+    expect(dryRun.status).toBe('blocked');
+    expect(dryRun.tier1Errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          code: 'blank_id_group_token',
+          rowNumber: 3,
+          field: 'number',
+        }),
+      ])
+    );
+  });
+
+  it('Tier 2 blocks unapproved DocumentSchema violations and permits approved partial rows while emitting expected partial_hydration manifest', async () => {
+    const inspection = makeInspection([
+      {
+        rowNumber: 3,
+        fields: { status: 'Open', section: '071200', number: '001', revision: null, title: 'Waterproofing', date: '260115', contact: 'INC', action: 'REC' },
+      },
+      {
+        rowNumber: 4,
+        fields: { status: 'Open', section: '044300', number: '002', revision: '0', title: 'Stone', date: '260201', contact: 'INC', action: 'REC' },
+      },
+    ]);
+    const legacyReader: LegacyLogReaderPort = { readSpreadsheetGrid: vi.fn() };
+    const targetPort: DocumentLogTargetPort = {
+      resolveSpaceAndLog: vi.fn().mockResolvedValue(readyTarget),
+      loadAliasDictionaries: vi.fn().mockResolvedValue({}),
+      loadDocumentTypeSchema: vi.fn().mockResolvedValue(archSchemaSnapshot),
+      readTargetLogEntries: vi.fn().mockResolvedValue([]),
+    };
+    const service = new LogMigrationService(legacyReader, targetPort);
+
+    const unapprovedPlan = await service.plan({
+      inspection,
+      basePlan: inspection.draftPlan,
+      refinements: { targetMode: 'fresh' },
+    });
+    const blocked = await service.dryRun({ plan: unapprovedPlan.plan, inspection });
+    expect(blocked.status).toBe('blocked');
+    expect(blocked.tier1Errors).toHaveLength(0);
+    expect(blocked.tier2BlockingErrors).toHaveLength(1);
+    expect(blocked.tier2BlockingErrors[0]).toMatchObject({
+      code: 'unapproved_partial_row',
+      rowNumber: 3,
+      idGroup: '071200-001',
+    });
+
+    const approvedPlan = await service.plan({
+      inspection,
+      basePlan: inspection.draftPlan,
+      refinements: {
+        targetMode: 'fresh',
+        approvedPartialRows: [{ rowNumber: 3, reason: 'Legacy row missing revision' }],
+      },
+    });
+    const passed = await service.dryRun({ plan: approvedPlan.plan, inspection });
+    expect(passed.status).toBe('passed');
+    expect(passed.planDigest).toBe(approvedPlan.planDigest);
+    expect(passed.manifest).toMatchObject({
+      version: 1,
+      documentTypeKey: 'submittal-arch',
+      planDigest: approvedPlan.planDigest,
+      targetSpreadsheetId: 'target-sheet-1',
+      targetMode: 'fresh',
+      configWriteMode: 'replace',
+      expectedReadStatus: 'partial_hydration',
+    });
+    expect(passed.manifest.expectedWarnings).toEqual([
+      expect.objectContaining({
+        rowNumber: 3,
+        idGroup: '071200-001',
+        field: 'revision',
+      }),
+    ]);
+    expect(passed.reportMarkdown).toContain('PASSED');
+    expect(passed.reportMarkdown).toContain(approvedPlan.planDigest);
+  });
+
+  it('diffs merge mode with Identity.id (including contact.key) collision preview and additive _Config diff', async () => {
+    const inspection = makeInspection([
+      {
+        rowNumber: 3,
+        fields: { status: 'Open', section: '071200', number: '001', revision: '0', title: 'Waterproofing', date: '260115', contact: 'INC', action: 'REC' },
+      },
+      {
+        rowNumber: 4,
+        fields: { status: 'Open', section: '071200', number: '001', revision: '0', title: 'Waterproofing', date: '260115', contact: 'PMG', action: 'REC' },
+      },
+    ]);
+    const legacyReader: LegacyLogReaderPort = { readSpreadsheetGrid: vi.fn() };
+    const targetPort: DocumentLogTargetPort = {
+      resolveSpaceAndLog: vi.fn().mockResolvedValue(readyTarget),
+      loadAliasDictionaries: vi.fn().mockResolvedValue({}),
+      loadDocumentTypeSchema: vi.fn().mockResolvedValue(archSchemaSnapshot),
+      readTargetLogEntries: vi.fn().mockResolvedValue([
+        { rowNumber: 5, identityId: '071200-001-0-260115-1-INC', idGroup: '071200-001' },
+      ]),
+    };
+    const service = new LogMigrationService(legacyReader, targetPort);
+    const { plan } = await service.plan({
+      inspection,
+      basePlan: inspection.draftPlan,
+      refinements: {
+        targetMode: 'merge',
+        configOptions: {
+          contacts: [
+            { key: 'INC', name: 'INC Architecture', properties: { key: 'INC', name: 'INC Architecture' } },
+            { key: 'PMG', name: 'PMG Consultants', properties: { key: 'PMG', name: 'PMG Consultants' } },
+          ],
+        },
+      },
+    });
+
+    const dryRun = await service.dryRun({ plan, inspection });
+    expect(dryRun.status).toBe('passed');
+    expect(dryRun.diff.existingRowCount).toBe(1);
+    expect(dryRun.diff.plannedRowCount).toBe(2);
+    expect(dryRun.diff.collisions).toEqual([
+      {
+        rowNumber: 3,
+        idGroup: '071200-001',
+        identityId: '071200-001-0-260115-1-INC',
+        reason: 'duplicate_identity_id',
+      },
+    ]);
+    expect(dryRun.diff.toAddCount).toBe(1);
+    expect(dryRun.diff.configDiff.contacts).toMatchObject({
+      mode: 'additive',
+      existingCount: 1,
+      plannedCount: 2,
+      toAddKeys: ['PMG'],
+    });
+  });
+
+  it('supports create and replace-tab target modes and generic submittal-ffe DocumentTypeDefinition', async () => {
+    const ffeSchemaSnapshot = {
+      documentTypeKey: 'submittal-ffe',
+      fields: [
+        { key: 'status', name: 'Status', required: true, options: { source: 'statuses', key: 'key' } },
+        { key: 'specTag', name: 'Spec Tag', required: true, minLength: 1, pattern: '^.*\\S+.*$', options: { source: 'specs', key: 'key', allowUserInput: true } },
+        { key: 'revision', name: 'Revision', required: true, minLength: 1, pattern: '^.*\\S+.*$' },
+        { key: 'specTitle', name: 'Spec Title', required: true, minLength: 1, pattern: '^.*\\S+.*$' },
+        { key: 'vendor', name: 'Vendor', required: true, minLength: 1, pattern: '^.*\\S+.*$', options: { source: 'vendors', key: 'key', name: 'name', allowUserInput: true } },
+        { key: 'date', name: 'Date', required: true },
+        { key: 'contact', name: 'Contact', required: true, minLength: 1, pattern: '^.*\\S+.*$', options: { source: 'contacts', key: 'key', name: 'name', allowUserInput: true } },
+        { key: 'action', name: 'Action', required: true, options: { source: 'actions', key: 'key', name: 'name' } },
+      ],
+      optionSources: {
+        statuses: { provider: 'document_log', properties: ['key'] },
+        actions: { provider: 'document_log', properties: ['key', 'name', 'suffix', 'order'] },
+        contacts: { provider: 'document_log', properties: ['key', 'name'] },
+      },
+      identity: {
+        idGroup: '{{specTag.key}}',
+        idDocument: '{{specTag.key}}-{{revision}}',
+        id: '{{specTag.key}}-{{revision}}-{{date}}-{{action.order}}-{{contact.key}}',
+      },
+      grouping: {
+        groupBy: 'idGroup',
+        sortBy: 'id',
+        groupSortOrder: 'asc' as const,
+        rowSortOrder: 'asc' as const,
+        duplicatePolicy: 'insert',
+      },
+    };
+
+    const ffeInspection = {
+      ...makeInspection([
+        {
+          rowNumber: 3,
+          fields: { status: 'Open', specTag: 'LT-108', revision: '0', specTitle: 'Pendant', vendor: 'FLOS', date: '260115', contact: 'INC', action: 'REC' },
+        },
+      ]),
+      documentTypeKey: 'submittal-ffe',
+      target: {
+        status: 'missing_log' as const,
+        space: readyTarget.space,
+        expectedFolderPath: '3 FFE',
+        message: 'No DocumentLog found',
+      },
+      draftPlan: {
+        version: 1 as const,
+        documentTypeKey: 'submittal-ffe',
+        legacySpreadsheetId: 'legacy-ffe-1',
+        legacyTabName: 'Log',
+        targetSpaceId: 'space-26e35',
+        columnMappings: {},
+        statusMappings: { Open: 'Open' },
+        actionMappings: { REC: 'REC' },
+        contactCandidates: ['INC'],
+        optionMappings: {},
+        rowCount: 1,
+      },
+    };
+
+    const legacyReader: LegacyLogReaderPort = { readSpreadsheetGrid: vi.fn() };
+    const targetPort: DocumentLogTargetPort = {
+      resolveSpaceAndLog: vi.fn().mockResolvedValue(ffeInspection.target),
+      loadAliasDictionaries: vi.fn().mockResolvedValue({}),
+      loadDocumentTypeSchema: vi.fn().mockResolvedValue(ffeSchemaSnapshot),
+      readTargetLogEntries: vi.fn().mockResolvedValue([]),
+    };
+    const service = new LogMigrationService(legacyReader, targetPort);
+    const { plan } = await service.plan({
+      inspection: ffeInspection,
+      basePlan: ffeInspection.draftPlan,
+      refinements: {
+        targetMode: 'create',
+        configOptions: {
+          statuses: [{ key: 'Open', properties: { key: 'Open' } }],
+          actions: [{ key: 'REC', name: 'Received', properties: { key: 'REC', name: 'Received', suffix: '', order: '1' } }],
+        },
+      },
+    });
+
+    const dryRun = await service.dryRun({ plan, inspection: ffeInspection });
+    expect(dryRun.status).toBe('passed');
+    expect(dryRun.manifest.targetSpreadsheetId).toBeNull();
+    expect(dryRun.manifest.targetMode).toBe('create');
+    expect(dryRun.diff.toAddCount).toBe(1);
+    expect(dryRun.diff.toRemoveCount).toBe(0);
+  });
+});
