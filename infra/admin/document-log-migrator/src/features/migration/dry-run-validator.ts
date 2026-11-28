@@ -112,6 +112,70 @@ export function buildEffectiveOptionTables(
   return effective;
 }
 
+/**
+ * Pre-flight guard: blocks `_Config` `replace` on `merge` when any retained target row
+ * references an option key that would be removed from the effective option table.
+ */
+export function findOrphanedOptionReferences(params: {
+  plan: MigrationPlan;
+  schema: DocumentTypeSchemaSnapshot;
+  existingEntries: readonly TargetLogEntrySummary[];
+  effectiveOptions: Readonly<Record<string, readonly TargetOptionTuple[]>>;
+}): Tier1ValidationError[] {
+  const { plan, schema, existingEntries, effectiveOptions } = params;
+  if (plan.targetMode !== 'merge' || plan.configWriteMode !== 'replace') {
+    return [];
+  }
+
+  const errors: Tier1ValidationError[] = [];
+  const optionKeySets = new Map<string, Set<string>>();
+  for (const [sourceKey, tuples] of Object.entries(effectiveOptions)) {
+    optionKeySets.set(
+      sourceKey,
+      new Set(tuples.map((t) => t.key.trim().toLowerCase()).filter((k) => k.length > 0))
+    );
+  }
+
+  for (const field of schema.fields) {
+    if (!field.options) {
+      continue;
+    }
+    const sourceKey = field.options.source;
+    const validKeys = optionKeySets.get(sourceKey) ?? new Set<string>();
+    const keyProp = field.options.key ?? 'key';
+
+    for (const entry of existingEntries) {
+      const rawVal = entry.data?.[field.key];
+      if (rawVal === undefined || rawVal === null) {
+        continue;
+      }
+      let refKey = '';
+      if (typeof rawVal === 'string') {
+        refKey = rawVal.trim();
+      } else if (typeof rawVal === 'object') {
+        const record = rawVal as Record<string, unknown>;
+        const nested = record[keyProp] ?? record.key;
+        if (typeof nested === 'string') {
+          refKey = nested.trim();
+        }
+      }
+      if (refKey.length === 0) {
+        continue;
+      }
+      if (!validKeys.has(refKey.toLowerCase())) {
+        errors.push({
+          code: 'orphaned_option_reference',
+          rowNumber: entry.rowNumber,
+          field: field.key,
+          message: `Cannot replace "${sourceKey}" on merge: retained target row ${entry.rowNumber} references "${refKey}" in field "${field.key}", which would be orphaned.`,
+        });
+      }
+    }
+  }
+
+  return errors;
+}
+
 export function validateRowsTwoTier(params: {
   includedRows: readonly TransformedMigrationRow[];
   plan: MigrationPlan;

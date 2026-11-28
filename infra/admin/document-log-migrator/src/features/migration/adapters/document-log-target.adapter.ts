@@ -2,11 +2,13 @@ import type {
   DocumentLogBulkAdminPort,
   DocumentLogPort,
   DocumentLogSpace,
+  LogOptionWriteTarget,
   LogResolutionResult,
   LogSchemaRegistryPort,
   ReadOptionTablesResult,
 } from '../../../../../../../src/features/document-log/ports';
 import type {
+  ConfigWriteMode,
   DocumentLogTargetPort,
   DocumentTypeSchemaSnapshot,
   RowHydrationWarningSummary,
@@ -235,6 +237,7 @@ export class DocumentLogTargetAdapter implements DocumentLogTargetPort {
       rowNumber: entry.rowNumber,
       identityId: entry.document.id ?? null,
       idGroup: entry.document.idGroup ?? null,
+      ...(entry.document.data !== undefined ? { data: entry.document.data } : {}),
     }));
   }
 
@@ -270,6 +273,11 @@ export class DocumentLogTargetAdapter implements DocumentLogTargetPort {
       fileUri?: string | undefined;
     }>;
     allowNonEmpty?: boolean | undefined;
+    optionWrites?: Array<{
+      sourceKey: string;
+      mode: ConfigWriteMode;
+      items: TargetOptionTuple[];
+    }> | undefined;
   }): Promise<{
     spreadsheetId: string;
     sheetName: string;
@@ -279,6 +287,43 @@ export class DocumentLogTargetAdapter implements DocumentLogTargetPort {
     if (!this.bulkAdminPort) {
       throw new Error('DocumentLogBulkAdminPort is not wired.');
     }
+
+    let mappedOptionWrites: LogOptionWriteTarget[] | undefined;
+    if (request.optionWrites && request.optionWrites.length > 0 && this.schemaRegistry) {
+      await this.schemaRegistry.initialize();
+      const logSchema = this.schemaRegistry.getDocumentLogSchema(request.documentTypeKey);
+      const optionBindings = logSchema?.optionBindings;
+      if (optionBindings) {
+        const mapped: LogOptionWriteTarget[] = [];
+        for (const ow of request.optionWrites) {
+          const binding = optionBindings[ow.sourceKey];
+          if (!binding) {
+            continue;
+          }
+          mapped.push({
+            sheetName: binding.sheetName,
+            rangeName: binding.rangeName,
+            ...(binding.validationRangeName !== undefined
+              ? { validationRangeName: binding.validationRangeName }
+              : {}),
+            endMarker: binding.endMarker,
+            columns: { ...binding.columns },
+            mode: ow.mode,
+            items: ow.items.map((tuple) => ({
+              key: tuple.key,
+              values: {
+                ...tuple.properties,
+                ...(tuple.name !== undefined ? { name: tuple.name } : {}),
+              },
+            })),
+          });
+        }
+        if (mapped.length > 0) {
+          mappedOptionWrites = mapped;
+        }
+      }
+    }
+
     const res = await this.bulkAdminPort.writeLogBatch({
       documentTypeKey: request.documentTypeKey,
       space: {
@@ -302,6 +347,7 @@ export class DocumentLogTargetAdapter implements DocumentLogTargetPort {
         ...(item.fileUri !== undefined ? { fileUri: item.fileUri } : {}),
       })),
       ...(request.allowNonEmpty !== undefined ? { allowNonEmpty: request.allowNonEmpty } : {}),
+      ...(mappedOptionWrites !== undefined ? { optionWrites: mappedOptionWrites } : {}),
     });
     return {
       spreadsheetId: res.spreadsheetId,

@@ -1347,4 +1347,157 @@ describe('LogMigrationService.apply & verify (Ticket #399)', () => {
     expect(failRes.unexpectedWarnings).toHaveLength(1);
     expect(failRes.unexpectedWarnings[0]?.field).toBe('action');
   });
+
+  it('blocks dryRun and apply when configWriteMode is replace on merge targetMode and a retained target row references a removed option (orphaned-option pre-flight guard)', async () => {
+    const targetWithCustomContact = {
+      ...readyTarget,
+      optionTables: {
+        ...readyTarget.optionTables,
+        contacts: [
+          { key: 'INC', name: 'INC Architecture', properties: { key: 'INC', name: 'INC Architecture' } },
+          { key: 'LEGACY_C', name: 'Legacy Consultant', properties: { key: 'LEGACY_C', name: 'Legacy Consultant' } },
+        ],
+      },
+    };
+    const inspection = makeApplyFixture({ target: targetWithCustomContact });
+    const writeLogBatch = vi.fn();
+    const targetPort: DocumentLogTargetPort = {
+      resolveSpaceAndLog: vi.fn().mockResolvedValue(targetWithCustomContact),
+      loadAliasDictionaries: vi.fn().mockResolvedValue({ contacts: {}, vendors: {}, specs: {} }),
+      loadDocumentTypeSchema: vi.fn().mockResolvedValue(archSchemaSnapshot),
+      readTargetLogEntries: vi.fn().mockResolvedValue([
+        {
+          rowNumber: 6,
+          identityId: '071200-001-0-260110-1-LEGACY_C',
+          idGroup: '071200-001',
+          data: { contact: 'LEGACY_C', status: 'Open', action: 'REC' },
+        },
+      ]),
+      writeLogBatch,
+    };
+
+    const service = new LogMigrationService({ readSpreadsheetGrid: vi.fn() }, targetPort);
+    const { plan, planDigest } = await service.plan({
+      inspection,
+      basePlan: inspection.draftPlan,
+      refinements: {
+        targetMode: 'merge',
+        configWriteMode: 'replace',
+        configOptions: {
+          contacts: [
+            { key: 'INC', name: 'INC Architecture', properties: { key: 'INC', name: 'INC Architecture' } },
+          ],
+        },
+      },
+    });
+
+    const dryRunRes = await service.dryRun({ plan, inspection });
+    expect(dryRunRes.status).toBe('blocked');
+    expect(dryRunRes.tier1Errors.some((e) => e.code === 'orphaned_option_reference')).toBe(true);
+
+    await expect(
+      service.apply({
+        plan,
+        inspection,
+        expectedWarningManifest: {
+          version: 1,
+          dryRunStatus: 'passed',
+          documentTypeKey: 'submittal-arch',
+          planDigest,
+          targetSpreadsheetId: 'target-log-1',
+          targetMode: 'merge',
+          configWriteMode: 'replace',
+          expectedReadStatus: 'ready',
+          expectedWarnings: [],
+        },
+        dryRunStatus: 'passed',
+      })
+    ).rejects.toThrow(/orphan/i);
+    expect(writeLogBatch).not.toHaveBeenCalled();
+  });
+
+  it('passes configOptions and configWriteMode as optionWrites from apply to writeLogBatch (including 0-item replace and retained INC) and verifies hydrated option tables', async () => {
+    const missingLogTarget = {
+      status: 'missing_log' as const,
+      space: readyTarget.space,
+      expectedFolderPath: '3 Submittals',
+      message: 'No log found',
+    };
+    const inspection = makeApplyFixture({ target: missingLogTarget });
+    const writeLogBatch = vi.fn().mockResolvedValue({
+      spreadsheetId: 'new-log-1',
+      sheetName: 'Submittal Arch',
+      writtenRows: 1,
+      groupCount: 1,
+    });
+    const targetPort: DocumentLogTargetPort = {
+      resolveSpaceAndLog: vi.fn().mockResolvedValue(missingLogTarget),
+      loadAliasDictionaries: vi.fn().mockResolvedValue({ contacts: {}, vendors: {}, specs: {} }),
+      loadDocumentTypeSchema: vi.fn().mockResolvedValue(archSchemaSnapshot),
+      provisionFreshLog: vi.fn().mockResolvedValue({
+        created: true,
+        spreadsheetId: 'new-log-1',
+        logName: '26E35 Submittal Log',
+      }),
+      writeLogBatch,
+      verifyLiveHydration: vi.fn().mockResolvedValue({
+        spreadsheetId: 'new-log-1',
+        sheetName: 'Submittal Arch',
+        entriesCount: 1,
+        warnings: [],
+        optionTableErrors: [],
+      }),
+    };
+
+    const service = new LogMigrationService({ readSpreadsheetGrid: vi.fn() }, targetPort);
+    const { plan } = await service.plan({
+      inspection,
+      basePlan: inspection.draftPlan,
+      refinements: {
+        targetMode: 'create',
+        configWriteMode: 'replace',
+        configOptions: {
+          contacts: [
+            { key: 'ACME', name: 'Acme Corp', properties: { key: 'ACME', name: 'Acme Corp' } },
+          ],
+          vendors: [],
+        },
+      },
+    });
+
+    // Baseline INC is retained in contacts alongside ACME
+    expect(plan.configOptions.contacts?.map((c) => c.key)).toEqual(['INC', 'ACME']);
+    expect(plan.configOptions.vendors).toEqual([]);
+
+    const dryRunRes = await service.dryRun({ plan, inspection });
+    expect(dryRunRes.status).toBe('passed');
+
+    const applyRes = await service.apply({
+      plan,
+      inspection,
+      expectedWarningManifest: dryRunRes.manifest,
+      dryRunStatus: dryRunRes.status,
+    });
+
+    expect(applyRes.status).toBe('applied');
+    expect(writeLogBatch).toHaveBeenCalledTimes(1);
+    const writeReq = writeLogBatch.mock.calls[0]?.[0];
+    expect(writeReq?.optionWrites).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          sourceKey: 'contacts',
+          mode: 'replace',
+          items: expect.arrayContaining([
+            expect.objectContaining({ key: 'INC' }),
+            expect.objectContaining({ key: 'ACME' }),
+          ]),
+        }),
+        expect.objectContaining({
+          sourceKey: 'vendors',
+          mode: 'replace',
+          items: [],
+        }),
+      ])
+    );
+  });
 });

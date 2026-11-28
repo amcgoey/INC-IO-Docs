@@ -86,6 +86,12 @@ export const OptionTableWriteItemSchema = Type.Object({
 });
 export type OptionTableWriteItem = Static<typeof OptionTableWriteItemSchema>;
 
+export const OptionTableWriteModeSchema = Type.Union([
+  Type.Literal('additive'),
+  Type.Literal('replace'),
+]);
+export type OptionTableWriteMode = Static<typeof OptionTableWriteModeSchema>;
+
 export const OptionTableWriteTargetSchema = Type.Object({
   sheetName: Type.String(),
   rangeName: Type.String(),
@@ -93,6 +99,7 @@ export const OptionTableWriteTargetSchema = Type.Object({
   endMarker: Type.String(),
   columns: Type.Record(Type.String(), Type.String()),
   keyProperty: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+  mode: Type.Optional(Type.Union([OptionTableWriteModeSchema, Type.Undefined()])),
   items: Type.Array(OptionTableWriteItemSchema),
 });
 export type OptionTableWriteTarget = Static<typeof OptionTableWriteTargetSchema>;

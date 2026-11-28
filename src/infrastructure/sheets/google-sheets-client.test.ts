@@ -4190,6 +4190,28 @@ describe('GoogleSheetsClient', () => {
                     nr.range.endRowIndex += count;
                   }
                 }
+              } else if (req.deleteRange) {
+                const { range, shiftDimension } = req.deleteRange;
+                expect(shiftDimension).toBe('ROWS');
+                const sheet = findSimSheet(sim, range!.sheetId!);
+                const startRow = range!.startRowIndex!;
+                const endRow = range!.endRowIndex!;
+                const startCol = range!.startColumnIndex!;
+                const endCol = range!.endColumnIndex!;
+                const count = endRow - startRow;
+                for (let r = startRow; r < sheet.grid.length - count; r++) {
+                  const srcRow = sheet.grid[r + count] ?? [];
+                  const dstRow = sheet.grid[r] ?? (sheet.grid[r] = []);
+                  for (let c = startCol; c < endCol; c++) {
+                    dstRow[c] = cloneSimCell(srcRow[c]);
+                  }
+                }
+                for (let r = Math.max(startRow, sheet.grid.length - count); r < sheet.grid.length; r++) {
+                  const dstRow = sheet.grid[r] ?? [];
+                  for (let c = startCol; c < endCol; c++) {
+                    dstRow[c] = { value: '' };
+                  }
+                }
               } else if (req.updateCells) {
                 const uc = req.updateCells;
                 const range = uc.range!;
@@ -4748,6 +4770,206 @@ describe('GoogleSheetsClient', () => {
       expect(configGrid[1].slice(2, 5).map((c) => c.value)).toEqual(['Solo', 'Solo', '']);
       expect(configGrid[2][2].value).toBe('---');
       expect(valContactsNr.range).toMatchObject({ startRowIndex: 1, endRowIndex: 2 });
+    });
+
+    it('replaces _Config option table via column-scoped deleteRange (shrinking Validation_*) without shifting side-by-side tables', async () => {
+      const sim = createBaseMultiRangeSim();
+      const configGrid = sim.sheets[1].grid;
+      // Expand Contacts to 3 existing rows (rows 1..3), terminator at row 4
+      configGrid[1][2] = { value: 'INC' };
+      configGrid[1][3] = { value: 'INC Architecture' };
+      configGrid[2][2] = { value: 'ACME' };
+      configGrid[2][3] = { value: 'Acme Corp' };
+      configGrid[3][2] = { value: 'OLD' };
+      configGrid[3][3] = { value: 'Old Contact' };
+      configGrid.push([{ value: '' }, { value: '' }, { value: '---' }]);
+      const nrContacts = sim.namedRanges.find((nr) => nr.name === 'Options_Submittal_Arch_Contacts')!;
+      nrContacts.range.endRowIndex = 5;
+      const valContactsNr = sim.namedRanges.find((nr) => nr.name === 'Validation_Submittal_Arch_Contacts')!;
+      valContactsNr.range.endRowIndex = 4;
+
+      const api = createMultiSheetApi(sim);
+      const client = new GoogleSheetsClient({ sheets: api });
+
+      await client.writeGroupedListBatch({
+        target: {
+          spreadsheetId: sim.spreadsheetId,
+          sheetName: 'Submittal Arch',
+          rangeName: 'Log_Submittal_Arch',
+          extentMarker: '<--->',
+          groupDividerMarker: '---',
+        },
+        rows: [
+          {
+            targetKeys: { groupKey: '03 30 00 R0', sortKey: '260110|INC' },
+            rowData: { Section: '03 30 00', Status: 'Open', Contact: 'INC' },
+          },
+        ],
+        optionWrites: [
+          {
+            sheetName: '_Config Submittal Arch',
+            rangeName: 'Options_Submittal_Arch_Contacts',
+            validationRangeName: 'Validation_Submittal_Arch_Contacts',
+            endMarker: '---',
+            columns: { Contact: 'key', Name: 'name' },
+            mode: 'replace',
+            items: [{ key: 'INC', values: { key: 'INC', name: 'INC Architecture' } }],
+          },
+        ],
+      });
+
+      const batchRequests = sim.batchUpdatePayloads[0].requests;
+      const deleteRangeReq = batchRequests.find((r) => r.deleteRange !== undefined);
+      expect(deleteRangeReq).toEqual({
+        deleteRange: {
+          range: {
+            sheetId: 103,
+            startRowIndex: 2,
+            endRowIndex: 4,
+            startColumnIndex: 2,
+            endColumnIndex: 5,
+          },
+          shiftDimension: 'ROWS',
+        },
+      });
+
+      // Contacts replaced to 1 row + terminator at row 2; Validation_ shrunk to 1..2
+      expect(configGrid[1].slice(2, 5).map((c) => c.value)).toEqual(['INC', 'INC Architecture', '']);
+      expect(configGrid[2][2].value).toBe('---');
+      expect(valContactsNr.range).toMatchObject({ startRowIndex: 1, endRowIndex: 2 });
+
+      // Side-by-side Statuses (col 0) and Actions (col 6) are completely untouched
+      expect(configGrid[1][0].value).toBe('Open');
+      expect(configGrid[2][0].value).toBe('Closed');
+      expect(configGrid[3][0].value).toBe('---');
+      expect(configGrid[1][6].value).toBe('REC');
+      expect(configGrid[2][6].value).toBe('---');
+    });
+
+    it('expands _Config option table on replace via column-scoped insertRange and expands Validation_*', async () => {
+      const sim = createBaseMultiRangeSim();
+      const configGrid = sim.sheets[1].grid;
+      const valContactsNr = sim.namedRanges.find((nr) => nr.name === 'Validation_Submittal_Arch_Contacts')!;
+      valContactsNr.range.endRowIndex = 2;
+      // 1 existing row at row 1, terminator at row 2
+      configGrid[1][2] = { value: 'ACME' };
+      configGrid[2][2] = { value: '---' };
+      const nrContacts = sim.namedRanges.find((nr) => nr.name === 'Options_Submittal_Arch_Contacts')!;
+      nrContacts.range.endRowIndex = 3;
+
+      const api = createMultiSheetApi(sim);
+      const client = new GoogleSheetsClient({ sheets: api });
+
+      await client.writeGroupedListBatch({
+        target: {
+          spreadsheetId: sim.spreadsheetId,
+          sheetName: 'Submittal Arch',
+          rangeName: 'Log_Submittal_Arch',
+          extentMarker: '<--->',
+          groupDividerMarker: '---',
+        },
+        rows: [],
+        optionWrites: [
+          {
+            sheetName: '_Config Submittal Arch',
+            rangeName: 'Options_Submittal_Arch_Contacts',
+            validationRangeName: 'Validation_Submittal_Arch_Contacts',
+            endMarker: '---',
+            columns: { Contact: 'key', Name: 'name' },
+            mode: 'replace',
+            items: [
+              { key: 'INC', values: { key: 'INC', name: 'INC Architecture' } },
+              { key: 'V1', values: { key: 'V1', name: 'Vendor One' } },
+              { key: 'V2', values: { key: 'V2', name: 'Vendor Two' } },
+            ],
+          },
+        ],
+      });
+
+      const batchRequests = sim.batchUpdatePayloads[0].requests;
+      const insertRangeReq = batchRequests.find((r) => r.insertRange !== undefined);
+      expect(insertRangeReq).toEqual({
+        insertRange: {
+          range: {
+            sheetId: 103,
+            startRowIndex: 2,
+            endRowIndex: 4,
+            startColumnIndex: 2,
+            endColumnIndex: 5,
+          },
+          shiftDimension: 'ROWS',
+        },
+      });
+
+      expect(configGrid[1].slice(2, 4).map((c) => c.value)).toEqual(['INC', 'INC Architecture']);
+      expect(configGrid[2].slice(2, 4).map((c) => c.value)).toEqual(['V1', 'Vendor One']);
+      expect(configGrid[3].slice(2, 4).map((c) => c.value)).toEqual(['V2', 'Vendor Two']);
+      expect(configGrid[4][2].value).toBe('---');
+      expect(valContactsNr.range).toMatchObject({ startRowIndex: 1, endRowIndex: 4 });
+      // Side-by-side Statuses untouched
+      expect(configGrid[3][0].value).toBe('---');
+    });
+
+    it('preserves one formatted blank row on 0-item replace and shrinks Validation_* to that single row', async () => {
+      const sim = createBaseMultiRangeSim();
+      const configGrid = sim.sheets[1].grid;
+      const preservedFormat = { backgroundColor: { red: 0.96, green: 0.96, blue: 0.96 } };
+      configGrid[1][2] = { value: 'ACME', userEnteredFormat: preservedFormat };
+      configGrid[1][3] = { value: 'Acme Corp', userEnteredFormat: preservedFormat };
+      configGrid[2][2] = { value: 'OLD' };
+      configGrid[2][3] = { value: 'Old Contact' };
+      configGrid[3][2] = { value: '---' };
+      const valContactsNr = sim.namedRanges.find((nr) => nr.name === 'Validation_Submittal_Arch_Contacts')!;
+      valContactsNr.range.endRowIndex = 3;
+
+      const api = createMultiSheetApi(sim);
+      const client = new GoogleSheetsClient({ sheets: api });
+
+      await client.writeGroupedListBatch({
+        target: {
+          spreadsheetId: sim.spreadsheetId,
+          sheetName: 'Submittal Arch',
+          rangeName: 'Log_Submittal_Arch',
+          extentMarker: '<--->',
+          groupDividerMarker: '---',
+        },
+        rows: [],
+        optionWrites: [
+          {
+            sheetName: '_Config Submittal Arch',
+            rangeName: 'Options_Submittal_Arch_Contacts',
+            validationRangeName: 'Validation_Submittal_Arch_Contacts',
+            endMarker: '---',
+            columns: { Contact: 'key', Name: 'name' },
+            mode: 'replace',
+            items: [],
+          },
+        ],
+      });
+
+      const batchRequests = sim.batchUpdatePayloads[0].requests;
+      const deleteRangeReq = batchRequests.find((r) => r.deleteRange !== undefined);
+      expect(deleteRangeReq).toEqual({
+        deleteRange: {
+          range: {
+            sheetId: 103,
+            startRowIndex: 2,
+            endRowIndex: 3,
+            startColumnIndex: 2,
+            endColumnIndex: 5,
+          },
+          shiftDimension: 'ROWS',
+        },
+      });
+
+      // Preserved row 1 is blank with original formatting intact; terminator at row 2
+      expect(configGrid[1].slice(2, 5).map((c) => c.value)).toEqual(['', '', '']);
+      expect(configGrid[1][2].userEnteredFormat).toEqual(preservedFormat);
+      expect(configGrid[1][3].userEnteredFormat).toEqual(preservedFormat);
+      expect(configGrid[2][2].value).toBe('---');
+      expect(valContactsNr.range).toMatchObject({ startRowIndex: 1, endRowIndex: 2 });
+      // Side-by-side Statuses untouched
+      expect(configGrid[3][0].value).toBe('---');
     });
   });
 

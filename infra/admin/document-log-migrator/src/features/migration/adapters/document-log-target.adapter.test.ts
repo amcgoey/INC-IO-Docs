@@ -149,7 +149,12 @@ describe('DocumentLogTargetAdapter', () => {
       selectedLogId: 'log-1',
     });
     expect(entries).toEqual([
-      { rowNumber: 5, identityId: '071200-001-0-260115-1-INC', idGroup: '071200-001' },
+      {
+        rowNumber: 5,
+        identityId: '071200-001-0-260115-1-INC',
+        idGroup: '071200-001',
+        data: { section: '071200', number: '001' },
+      },
     ]);
   });
 
@@ -229,5 +234,81 @@ describe('DocumentLogTargetAdapter', () => {
     expect(verifyRes.optionTableErrors).toEqual([
       { sourceKey: 'contacts', errorMessage: 'Missing ---' },
     ]);
+  });
+
+  it('maps optionWrites via DocumentLogSchema.optionBindings (including mode, validationRangeName, endMarker, and columns) when calling bulkAdminPort.writeLogBatch', async () => {
+    const spaceLookup: TargetSpaceLookupPort = {
+      findSpace: vi.fn().mockResolvedValue(space),
+    };
+    const logPort: TargetDocumentLogPort = {
+      resolveLog: vi.fn(),
+      readOptionTables: vi.fn(),
+    };
+    const schemaRegistry = {
+      initialize: vi.fn().mockResolvedValue(undefined),
+      getDocumentLogSchema: vi.fn().mockReturnValue({
+        provider: 'google_sheets',
+        target: { sheetName: 'Submittal Arch', rangeName: 'Log_Submittal_Arch', extentMarker: '<--->', groupDividerMarker: '---' },
+        grouping: { groupBy: 'idGroup', sortBy: 'id', groupSortOrder: 'asc', rowSortOrder: 'asc', duplicatePolicy: 'insert' },
+        columns: {},
+        optionBindings: {
+          contacts: {
+            sheetName: '_Config Submittal Arch',
+            rangeName: 'Options_Submittal_Arch_Contacts',
+            validationRangeName: 'Validation_Submittal_Arch_Contacts',
+            endMarker: '---',
+            columns: { Contact: 'key', Name: 'name' },
+          },
+        },
+      }),
+      getTargetSchema: vi.fn().mockReturnValue({ fields: [], identity: {} }),
+    };
+    const bulkAdminPort = {
+      writeLogBatch: vi.fn().mockResolvedValue({
+        spreadsheetId: 'log-1',
+        sheetName: 'Submittal Arch',
+        writtenRows: 0,
+        groupCount: 0,
+      }),
+    };
+
+    const adapter = new DocumentLogTargetAdapter(
+      spaceLookup,
+      logPort,
+      vi.fn(),
+      schemaRegistry,
+      bulkAdminPort
+    );
+
+    await adapter.writeLogBatch({
+      documentTypeKey: 'submittal-arch',
+      space,
+      selectedLogId: 'log-1',
+      items: [],
+      allowNonEmpty: false,
+      optionWrites: [
+        {
+          sourceKey: 'contacts',
+          mode: 'replace',
+          items: [{ key: 'INC', name: 'INC Architecture', properties: { key: 'INC', name: 'INC Architecture' } }],
+        },
+      ],
+    });
+
+    expect(bulkAdminPort.writeLogBatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        optionWrites: [
+          {
+            sheetName: '_Config Submittal Arch',
+            rangeName: 'Options_Submittal_Arch_Contacts',
+            validationRangeName: 'Validation_Submittal_Arch_Contacts',
+            endMarker: '---',
+            columns: { Contact: 'key', Name: 'name' },
+            mode: 'replace',
+            items: [{ key: 'INC', values: { key: 'INC', name: 'INC Architecture' } }],
+          },
+        ],
+      })
+    );
   });
 });

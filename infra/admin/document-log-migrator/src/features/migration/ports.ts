@@ -340,6 +340,7 @@ export const TargetLogEntrySummarySchema = Type.Object({
   rowNumber: Type.Number(),
   identityId: Type.Union([Type.String(), Type.Null()]),
   idGroup: Type.Union([Type.String(), Type.Null()]),
+  data: Type.Optional(Type.Union([Type.Record(Type.String(), Type.Unknown()), Type.Undefined()])),
 });
 export type TargetLogEntrySummary = Static<typeof TargetLogEntrySummarySchema>;
 
@@ -367,6 +368,7 @@ export const Tier1ValidationErrorSchema = Type.Object({
     Type.Literal('target_log_unavailable'),
     Type.Literal('missing_document_type_schema'),
     Type.Literal('invalid_plan_invariant'),
+    Type.Literal('orphaned_option_reference'),
   ]),
   rowNumber: Type.Optional(Type.Union([Type.Number(), Type.Undefined()])),
   field: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
@@ -550,6 +552,11 @@ export interface DocumentLogTargetPort {
       fileUri?: string | undefined;
     }>;
     allowNonEmpty?: boolean | undefined;
+    optionWrites?: Array<{
+      sourceKey: string;
+      mode: ConfigWriteMode;
+      items: TargetOptionTuple[];
+    }> | undefined;
   }): Promise<{
     spreadsheetId: string;
     sheetName: string;
