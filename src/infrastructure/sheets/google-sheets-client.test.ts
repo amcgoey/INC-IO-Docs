@@ -4922,4 +4922,212 @@ describe('GoogleSheetsClient', () => {
       expect(result.sheets[0]?.title).toBe('Log');
     });
   });
+
+  describe('writeGroupedListBatch (Ticket #399)', () => {
+    const bulkTarget: PositiveTableTarget = {
+      spreadsheetId: 'sheet-abc-123',
+      sheetName: 'Log_Submittal_Arch',
+      rangeName: 'Log_Submittal_Arch!LogEntries',
+      extentMarker: '<--->',
+      groupDividerMarker: '---',
+    };
+
+    const bulkHeaders = ['Submittal No', 'Revision', 'Identity Id', 'Action', 'Link', 'Status'];
+
+    function createBulkSeededState(betweenRows: SimRow[]): SimSheetState {
+      const grid: SimRow[] = [
+        { style: 'title', cells: [toSimCell('Document Log')] }, // Row 1 (idx 0)
+        { style: 'spacer', cells: [] }, // Row 2 (idx 1)
+        { style: 'header', cells: bulkHeaders.map(toSimCell) }, // Row 3 (idx 2)
+        {
+          style: 'formula',
+          cells: [
+            toSimCell(''),
+            toSimCell(''),
+            { kind: 'formula', value: '=ARRAYFORMULA(...)', formattedValue: '' },
+            toSimCell(''),
+            toSimCell(''),
+            toSimCell(''),
+          ],
+        }, // Row 4 (idx 3)
+        { style: 'anchor', cells: bulkHeaders.map(() => toSimCell('<--->')) }, // Row 5 (idx 4)
+        ...betweenRows,
+        { style: 'anchor', cells: bulkHeaders.map(() => toSimCell('<--->')) }, // bottomAnchor
+      ];
+      return {
+        sheetId: 55,
+        title: 'Log_Submittal_Arch',
+        grid,
+        namedRange: {
+          name: 'Log_Submittal_Arch!LogEntries',
+          startRowIndex: 2,
+          endRowIndex: grid.length,
+          startColumnIndex: 0,
+          endColumnIndex: bulkHeaders.length,
+        },
+      };
+    }
+
+    it('emits contiguous multi-row updateCells blocks in one atomic batchUpdate, preserves anchors, protects ARRAYFORMULA/readOnlyColumns, formats HYPERLINK, and clears generalized divider placeholders', async () => {
+      const state = createBulkSeededState([
+        {
+          style: 'divider',
+          cells: [toSimCell(''), toSimCell(''), toSimCell(''), toSimCell('---'), toSimCell(''), toSimCell('')],
+        },
+      ]);
+      wireSimulator(state);
+
+      const client = new GoogleSheetsClient({
+        sheets: mockSheetsApi as unknown as sheets_v4.Sheets,
+      });
+
+      const result = await client.writeGroupedListBatch({
+        target: bulkTarget,
+        groupSortOrder: 'asc',
+        rowSortOrder: 'asc',
+        readOnlyColumns: ['Identity Id'],
+        rows: [
+          {
+            targetKeys: { groupKey: '09 29 00 R0', sortKey: '260215|CON' },
+            rowData: {
+              'Submittal No': '09 29 00',
+              Revision: 'R0',
+              'Identity Id': 'SHOULD_NOT_OVERWRITE_FORMULA',
+              Action: 'REC',
+              Link: { formula: '=HYPERLINK("https://drive.google.com/file/d/2", "PDF")' },
+              Status: 'OPEN',
+            },
+          },
+          {
+            targetKeys: { groupKey: '03 30 00 R0', sortKey: '260110|STR' },
+            rowData: {
+              'Submittal No': '03 30 00',
+              Revision: 'R0',
+              'Identity Id': 'SHOULD_NOT_OVERWRITE_FORMULA',
+              Action: 'APP',
+              Link: { formula: '=HYPERLINK("https://drive.google.com/file/d/1", "PDF")' },
+              Status: 'CLOSED',
+            },
+          },
+          {
+            targetKeys: { groupKey: '09 29 00 R0', sortKey: '260201|ARC' },
+            rowData: {
+              'Submittal No': '09 29 00',
+              Revision: 'R0',
+              'Identity Id': 'SHOULD_NOT_OVERWRITE_FORMULA',
+              Action: 'APP',
+              Link: { formula: '=HYPERLINK("https://drive.google.com/file/d/3", "PDF")' },
+              Status: 'OPEN',
+            },
+          },
+        ],
+      });
+
+      expect(result.writtenRows).toBe(3);
+      expect(result.groupCount).toBe(2);
+      expect(result.sheetId).toBe(55);
+      expect(mockSheetsApi.spreadsheets.batchUpdate).toHaveBeenCalledTimes(1);
+
+      const batchRequests = mockSheetsApi.spreadsheets.batchUpdate.mock.calls[0]?.[0]?.requestBody
+        ?.requests as sheets_v4.Schema$Request[];
+      const updateCellsReqs = batchRequests.filter((r) => r.updateCells !== undefined);
+      // Expect contiguous multi-row updateCells for the 2-row group (09 29 00 R0)
+      const multiRowUpdates = updateCellsReqs.filter(
+        (r) => (r.updateCells?.rows?.length ?? 0) === 2
+      );
+      expect(multiRowUpdates.length).toBeGreaterThanOrEqual(1);
+
+      // Verify final sheet geometry:
+      // idx 4: <--->
+      // idx 5: 03 30 00 R0 (260110|STR)
+      // idx 6: --- divider
+      // idx 7: 09 29 00 R0 (260201|ARC)
+      // idx 8: 09 29 00 R0 (260215|CON)
+      // idx 9: <--->
+      expect(state.grid[4]?.cells.map((c) => c.value)).toEqual(
+        bulkHeaders.map(() => '<--->')
+      );
+      expect(state.grid[5]?.cells[0]?.value).toBe('03 30 00');
+      expect(state.grid[5]?.cells[2]?.value ?? '').toBe(''); // Identity Id formula column untouched
+      expect(state.grid[5]?.cells[3]?.value).toBe('APP');
+      expect(state.grid[5]?.cells[4]?.kind).toBe('formula');
+      expect(state.grid[5]?.cells[4]?.value).toBe(
+        '=HYPERLINK("https://drive.google.com/file/d/1", "PDF")'
+      );
+      expect(state.grid[6]?.cells[0]?.value).toBe('---');
+      expect(state.grid[7]?.cells[0]?.value).toBe('09 29 00');
+      expect(state.grid[7]?.cells[3]?.value).toBe('APP');
+      expect(state.grid[8]?.cells[0]?.value).toBe('09 29 00');
+      expect(state.grid[8]?.cells[3]?.value).toBe('REC');
+      expect(state.grid[9]?.cells.map((c) => c.value)).toEqual(
+        bulkHeaders.map(() => '<--->')
+      );
+    });
+
+    it('fails fast when target tab already contains data rows', async () => {
+      const state = createBulkSeededState([
+        {
+          style: 'clean-data-row',
+          cells: [toSimCell('03 30 00'), toSimCell('R0'), toSimCell(''), toSimCell('APP'), toSimCell(''), toSimCell('OPEN')],
+        },
+      ]);
+      wireSimulator(state);
+
+      const client = new GoogleSheetsClient({
+        sheets: mockSheetsApi as unknown as sheets_v4.Sheets,
+      });
+
+      await expect(
+        client.writeGroupedListBatch({
+          target: bulkTarget,
+          rows: [
+            {
+              targetKeys: { groupKey: '09 29 00 R0', sortKey: '260201|ARC' },
+              rowData: { 'Submittal No': '09 29 00', Revision: 'R0', Status: 'OPEN' },
+            },
+          ],
+        })
+      ).rejects.toThrow(/already contains 1 data row/i);
+      expect(mockSheetsApi.spreadsheets.batchUpdate).not.toHaveBeenCalled();
+    });
+
+    it('retries HTTP 403 quota errors on batchUpdate during writeGroupedListBatch', async () => {
+      const state = createBulkSeededState([
+        { style: 'blank', cells: [] },
+      ]);
+      wireSimulator(state);
+
+      mockSheetsApi.spreadsheets.batchUpdate
+        .mockRejectedValueOnce({
+          status: 403,
+          message: 'Quota exceeded for quota metric Write requests',
+        })
+        .mockResolvedValueOnce({ data: {} });
+
+      const sleepMock = vi.fn().mockResolvedValue(undefined);
+      const client = new GoogleSheetsClient({
+        sheets: mockSheetsApi as unknown as sheets_v4.Sheets,
+        retryOptions: {
+          maxRetries: 2,
+          initialDelayMs: 10,
+          backoffFactor: 2,
+          sleep: sleepMock,
+        },
+      });
+
+      const res = await client.writeGroupedListBatch({
+        target: bulkTarget,
+        rows: [
+          {
+            targetKeys: { groupKey: '03 30 00 R0', sortKey: '260110' },
+            rowData: { 'Submittal No': '03 30 00', Status: 'OPEN' },
+          },
+        ],
+      });
+
+      expect(res.writtenRows).toBe(1);
+      expect(mockSheetsApi.spreadsheets.batchUpdate).toHaveBeenCalledTimes(2);
+      expect(sleepMock).toHaveBeenCalledTimes(1);
+    });
+  });
 });

@@ -4,6 +4,7 @@ import {
   DocumentLogMissingError,
   LogStorageInaccessibleError,
   type CopyDocumentLogResult,
+  type DocumentLogBulkAdminPort,
   type DocumentLogEntry,
   type DocumentLogOperationOptions,
   type DocumentLogOptionBinding,
@@ -36,8 +37,11 @@ import {
   type ReadOptionTablesRequest,
   type ReadOptionTablesResult,
   type RowHydrationWarning,
+  type WriteDocumentLogBatchRequest,
+  type WriteDocumentLogBatchResult,
   type WriteDocumentLogRequest,
   type WriteDocumentLogResult,
+  type WriteLogRowsBatchItem,
 } from './ports';
 import {
   buildLogRowHydrator,
@@ -515,7 +519,7 @@ type StaleSelectedLogFallback =
 /**
  * Core domain service managing live DocumentLog discovery and Document dehydration/write orchestration.
  */
-export class DocumentLogService implements DocumentLogPort {
+export class DocumentLogService implements DocumentLogPort, DocumentLogBulkAdminPort {
   private readonly resolveLogMemo: Map<string, Promise<LogResolutionResult>> | undefined;
   private readonly optionTablesMemo:
     | Map<string, Promise<DocumentLogOptionTableSourceResult>>
@@ -1839,11 +1843,7 @@ export class DocumentLogService implements DocumentLogPort {
     });
 
     if (optionWrites.length > 0 && this.optionTablesMemo) {
-      for (const memoKey of this.optionTablesMemo.keys()) {
-        if (memoKey.includes(`::${spreadsheetId}::`)) {
-          this.optionTablesMemo.delete(memoKey);
-        }
-      }
+      this.invalidateOptionTablesMemo(spreadsheetId);
     }
 
     const hasValidSheetId =
@@ -1859,6 +1859,121 @@ export class DocumentLogService implements DocumentLogPort {
       rowNumber: insertResult.rowNumber,
       action: insertResult.action,
       uri,
+    };
+  }
+
+  private invalidateOptionTablesMemo(spreadsheetId: string): void {
+    if (!this.optionTablesMemo) {
+      return;
+    }
+    for (const memoKey of this.optionTablesMemo.keys()) {
+      if (memoKey.includes(`::${spreadsheetId}::`)) {
+        this.optionTablesMemo.delete(memoKey);
+      }
+    }
+  }
+
+  /**
+   * Administrative bulk-write path (`DocumentLogBulkAdminPort`).
+   * Writes a batch of grouped, sorted rows atomically and invalidates `optionTablesMemo`.
+   */
+  async writeLogBatch(
+    request: WriteDocumentLogBatchRequest
+  ): Promise<WriteDocumentLogBatchResult> {
+    if (!this.logStorage.writeRowsBatch) {
+      throw new DocumentLogConfigurationError(
+        'LogStoragePort.writeRowsBatch is not implemented.'
+      );
+    }
+
+    const { logSchema, targetSchema } = this.requireSchemasForDocumentType(
+      request.documentTypeKey
+    );
+    const spreadsheetId = await this.resolveSpreadsheetId(
+      request.space,
+      request.selectedLogId
+    );
+    const { tuplesBySource: dynamicOptions } = await this.readBoundOptionTables(
+      request.documentTypeKey,
+      spreadsheetId,
+      logSchema
+    );
+
+    const readOnlyColumnsSet = new Set<string>();
+    const rows: WriteLogRowsBatchItem[] = [];
+
+    for (let idx = 0; idx < request.items.length; idx++) {
+      const item = request.items[idx]!;
+      const enrichedData = enrichDocumentData(
+        item.document.data,
+        targetSchema,
+        dynamicOptions
+      );
+      const { rowData, readOnlyColumns } = mapDocumentToLogRow({
+        document: item.document,
+        logSchema,
+        targetSchema,
+        templateEvaluator: this.templateEvaluator,
+        fileUri: item.fileUri,
+        enrichedData,
+      });
+      for (const col of readOnlyColumns) {
+        readOnlyColumnsSet.add(col);
+      }
+
+      const targetKeys = computeTargetRowKeys({
+        document: item.document,
+        logSchema,
+        targetSchema,
+        templateEvaluator: this.templateEvaluator,
+        enrichedData,
+      });
+      if (targetKeys === null) {
+        throw new DocumentLogConfigurationError(
+          `Batch item ${idx} is missing required grouping/sorting identity keys for "${request.documentTypeKey}".`
+        );
+      }
+      rows.push({ rowData, targetKeys });
+    }
+
+    const readOnlyColumns = Array.from(readOnlyColumnsSet);
+    const optionWrites = request.optionWrites ?? [];
+    const templateSpreadsheetId =
+      optionWrites.length > 0
+        ? this.schemaRegistry.getDiscoveryConfig(request.space.typeId)?.templateSpreadsheetId
+        : undefined;
+
+    const batchResult = await this.logStorage.writeRowsBatch({
+      target: {
+        spreadsheetId,
+        sheetName: logSchema.target.sheetName,
+        rangeName: logSchema.target.rangeName,
+        extentMarker: logSchema.target.extentMarker,
+        groupDividerMarker: logSchema.target.groupDividerMarker,
+      },
+      rows,
+      groupSortOrder: logSchema.grouping.groupSortOrder,
+      rowSortOrder: logSchema.grouping.rowSortOrder,
+      ...(readOnlyColumns.length > 0 ? { readOnlyColumns } : {}),
+      ...(request.allowNonEmpty !== undefined ? { allowNonEmpty: request.allowNonEmpty } : {}),
+      ...(optionWrites.length > 0 ? { optionWrites } : {}),
+      ...(templateSpreadsheetId !== undefined ? { templateSpreadsheetId } : {}),
+    });
+
+    this.invalidateOptionTablesMemo(spreadsheetId);
+
+    return {
+      spreadsheetId,
+      sheetName: logSchema.target.sheetName,
+      ...(batchResult.sheetId !== undefined ? { sheetId: batchResult.sheetId } : {}),
+      writtenRows: batchResult.writtenRows,
+      groupCount: batchResult.groupCount,
+      ...(batchResult.firstRowNumber !== undefined
+        ? { firstRowNumber: batchResult.firstRowNumber }
+        : {}),
+      ...(batchResult.lastRowNumber !== undefined
+        ? { lastRowNumber: batchResult.lastRowNumber }
+        : {}),
     };
   }
 }

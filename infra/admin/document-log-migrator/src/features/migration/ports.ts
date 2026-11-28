@@ -399,6 +399,7 @@ export type ExpectedPartialHydrationWarning = Static<typeof ExpectedPartialHydra
 
 export const ExpectedWarningManifestSchema = Type.Object({
   version: Type.Literal(1),
+  dryRunStatus: Type.Optional(Type.Union([Type.Literal('passed'), Type.Literal('blocked'), Type.Undefined()])),
   documentTypeKey: Type.String(),
   planDigest: Type.String(),
   targetSpreadsheetId: Type.Union([Type.String(), Type.Null()]),
@@ -453,6 +454,56 @@ export const DryRunMigrationResultSchema = Type.Object({
 });
 export type DryRunMigrationResult = Static<typeof DryRunMigrationResultSchema>;
 
+export interface RowHydrationWarningSummary {
+  rowNumber: number;
+  field?: string | undefined;
+  message: string;
+}
+
+export interface VerifyMigrationRequest {
+  documentTypeKey: string;
+  spaceNameOrId?: string | undefined;
+  selectedLogId?: string | undefined;
+  expectedWarningManifest: ExpectedWarningManifest;
+  expectedRowCount?: number | undefined;
+}
+
+export interface VerifyMigrationResult {
+  status: 'passed' | 'failed';
+  spreadsheetId: string;
+  sheetName: string;
+  readStatus: 'ready' | 'partial_hydration';
+  entryCount: number;
+  actualWarnings: RowHydrationWarningSummary[];
+  unexpectedWarnings: RowHydrationWarningSummary[];
+  missingExpectedWarnings: ExpectedPartialHydrationWarning[];
+  optionTableErrors: Array<{
+    sourceKey: string;
+    errorMessage: string;
+  }>;
+  summaryMessage: string;
+}
+
+export interface ApplyMigrationRequest {
+  plan: MigrationPlan;
+  inspection: InspectMigrationResult;
+  expectedWarningManifest: ExpectedWarningManifest;
+  dryRunStatus?: 'passed' | 'blocked' | undefined;
+  spaceNameOrId?: string | undefined;
+  selectedLogId?: string | undefined;
+}
+
+export interface ApplyMigrationResult {
+  status: 'applied' | 'failed_verification';
+  planDigest: string;
+  spreadsheetId: string;
+  sheetName: string;
+  createdNewLog: boolean;
+  writtenRows: number;
+  groupCount: number;
+  verification: VerifyMigrationResult;
+}
+
 /**
  * Strictly read-only driven port for reading legacy spreadsheets without Named Ranges or mutations.
  */
@@ -479,6 +530,43 @@ export interface DocumentLogTargetPort {
     space: TargetSpaceSummary;
     selectedLogId: string;
   }): Promise<TargetLogEntrySummary[]>;
+  provisionFreshLog?(request: {
+    space: TargetSpaceSummary;
+  }): Promise<{
+    created: boolean;
+    spreadsheetId: string;
+    logName: string;
+  }>;
+  writeLogBatch?(request: {
+    documentTypeKey: string;
+    space: TargetSpaceSummary;
+    selectedLogId: string;
+    items: Array<{
+      document: {
+        type: string;
+        space: TargetSpaceSummary;
+        data: Record<string, unknown>;
+      };
+      fileUri?: string | undefined;
+    }>;
+    allowNonEmpty?: boolean | undefined;
+  }): Promise<{
+    spreadsheetId: string;
+    sheetName: string;
+    writtenRows: number;
+    groupCount: number;
+  }>;
+  verifyLiveHydration?(request: {
+    documentTypeKey: string;
+    space: TargetSpaceSummary;
+    selectedLogId: string;
+  }): Promise<{
+    spreadsheetId: string;
+    sheetName: string;
+    entriesCount: number;
+    warnings: RowHydrationWarningSummary[];
+    optionTableErrors: Array<{ sourceKey: string; errorMessage: string }>;
+  }>;
 }
 
 /**
@@ -488,4 +576,6 @@ export interface LogMigrationPort {
   inspect(request: InspectMigrationRequest): Promise<InspectMigrationResult>;
   plan(request: PlanMigrationRequest): Promise<PlanMigrationResult>;
   dryRun(request: DryRunMigrationRequest): Promise<DryRunMigrationResult>;
+  apply(request: ApplyMigrationRequest): Promise<ApplyMigrationResult>;
+  verify(request: VerifyMigrationRequest): Promise<VerifyMigrationResult>;
 }

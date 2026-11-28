@@ -5056,4 +5056,130 @@ describe('DocumentLogService', () => {
       expect(searchSpreadsheets2).not.toHaveBeenCalled();
     });
   });
+
+  describe('DocumentLogBulkAdminPort.writeLogBatch (Ticket #399)', () => {
+    it('maps documents to grouped rows, calls logStorage.writeRowsBatch, and invalidates optionTablesMemo so subsequent readOptionTables re-fetches live _Config', async () => {
+      const writeRowsBatch = vi.fn().mockResolvedValue({
+        writtenRows: 2,
+        groupCount: 1,
+        sheetId: 77,
+        firstRowNumber: 6,
+        lastRowNumber: 7,
+      });
+
+      const readNamedRanges = vi.fn().mockResolvedValue({
+        statuses: {
+          status: 'found',
+          values: [['Key'], ['Open'], ['Closed'], ['---']],
+        },
+      });
+      const { registry, discovery, storage } = createService({
+        registry: {
+          getDocumentLogSchema: vi.fn().mockReturnValue({
+            ...logSchema,
+            optionBindings: {
+              statuses: {
+                sheetName: '_Config',
+                rangeName: 'ConfigStatuses',
+                endMarker: '---',
+                columns: { key: 'Key' },
+              },
+            },
+          }),
+          getTargetSchema: vi.fn().mockReturnValue({
+            ...targetSchema,
+            optionSources: {
+              statuses: { provider: 'document_log', properties: ['key'] },
+            },
+          }),
+        },
+        storage: { writeRowsBatch, readNamedRanges },
+      });
+      const service = new DocumentLogService(
+        registry,
+        discovery,
+        storage,
+        new HandlebarsAdapter(),
+        undefined,
+        { memoizeResolvePerInstance: true }
+      );
+
+      // Warm up optionTablesMemo
+      await service.readOptionTables({
+        documentTypeKey: 'submittal-arch',
+        space: sampleSpace,
+        selectedLogId: 'log-1',
+      });
+      const initialCalls = readNamedRanges.mock.calls.length;
+      expect(initialCalls).toBeGreaterThanOrEqual(1);
+
+      // Second read hits memo
+      await service.readOptionTables({
+        documentTypeKey: 'submittal-arch',
+        space: sampleSpace,
+        selectedLogId: 'log-1',
+      });
+      expect(readNamedRanges).toHaveBeenCalledTimes(initialCalls);
+
+      // Bulk write should invalidate optionTablesMemo for log-1
+      const batchRes = await service.writeLogBatch({
+        documentTypeKey: 'submittal-arch',
+        space: sampleSpace,
+        selectedLogId: 'log-1',
+        items: [
+          {
+            document: {
+              type: 'submittal-arch',
+              space: sampleSpace,
+              data: {
+                section: '03 30 00',
+                number: '001',
+                revision: '0',
+                date: '260115',
+                action: 'APP',
+                status: 'Closed',
+                contact: 'STR',
+              },
+            },
+            fileUri: 'https://drive.google.com/file/d/file-1',
+          },
+          {
+            document: {
+              type: 'submittal-arch',
+              space: sampleSpace,
+              data: {
+                section: '03 30 00',
+                number: '001',
+                revision: '0',
+                date: '260110',
+                action: 'REC',
+                status: 'Open',
+                contact: 'ARC',
+              },
+            },
+          },
+        ],
+      });
+
+      expect(batchRes).toEqual({
+        spreadsheetId: 'log-1',
+        sheetName: 'Submittal Arch',
+        sheetId: 77,
+        writtenRows: 2,
+        groupCount: 1,
+        firstRowNumber: 6,
+        lastRowNumber: 7,
+      });
+      expect(writeRowsBatch).toHaveBeenCalledTimes(1);
+      expect(writeRowsBatch.mock.calls[0]?.[0]?.rows).toHaveLength(2);
+
+      // Subsequent readOptionTables MUST bypass invalidated memo and re-fetch
+      await service.readOptionTables({
+        documentTypeKey: 'submittal-arch',
+        space: sampleSpace,
+        selectedLogId: 'log-1',
+      });
+      expect(readNamedRanges.mock.calls.length).toBeGreaterThan(initialCalls);
+    });
+  });
 });

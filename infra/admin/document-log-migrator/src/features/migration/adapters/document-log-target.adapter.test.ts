@@ -152,4 +152,82 @@ describe('DocumentLogTargetAdapter', () => {
       { rowNumber: 5, identityId: '071200-001-0-260115-1-INC', idGroup: '071200-001' },
     ]);
   });
+
+  it('delegates provisionFreshLog to copyLog, writeLogBatch to DocumentLogBulkAdminPort, and verifyLiveHydration to readOptionTables + readLog', async () => {
+    const spaceLookup: TargetSpaceLookupPort = {
+      findSpace: vi.fn().mockResolvedValue(space),
+    };
+    const logPort: TargetDocumentLogPort = {
+      resolveLog: vi.fn(),
+      copyLog: vi.fn().mockResolvedValue({
+        created: true,
+        candidate: { id: 'new-log-1', name: '26E35 Project Document Log' },
+        folderPath: '3 Submittals',
+      }),
+      readOptionTables: vi.fn().mockResolvedValue({
+        status: 'ready',
+        spreadsheetId: 'new-log-1',
+        tables: {
+          statuses: { status: 'ready', tuples: [{ key: 'Open', properties: { key: 'Open' } }] },
+          contacts: { status: 'config_error', tuples: [], errorMessage: 'Missing ---' },
+        },
+      }),
+      readLog: vi.fn().mockResolvedValue({
+        spreadsheetId: 'new-log-1',
+        sheetName: 'Submittal Arch',
+        entries: [
+          {
+            rowNumber: 6,
+            valid: true,
+            document: { type: 'submittal-arch', id: '071200-001-0-260115-1-INC', idGroup: '071200-001', data: {} },
+          },
+        ],
+        warnings: [{ rowNumber: 6, field: 'title', message: 'Field "title" (Title) is required.' }],
+      }),
+    };
+    const bulkAdminPort = {
+      writeLogBatch: vi.fn().mockResolvedValue({
+        spreadsheetId: 'new-log-1',
+        sheetName: 'Submittal Arch',
+        writtenRows: 1,
+        groupCount: 1,
+      }),
+    };
+
+    const adapter = new DocumentLogTargetAdapter(
+      spaceLookup,
+      logPort,
+      vi.fn(),
+      undefined,
+      bulkAdminPort
+    );
+
+    const provisioned = await adapter.provisionFreshLog({ space });
+    expect(provisioned).toEqual({
+      created: true,
+      spreadsheetId: 'new-log-1',
+      logName: '26E35 Project Document Log',
+    });
+
+    const batchRes = await adapter.writeLogBatch({
+      documentTypeKey: 'submittal-arch',
+      space,
+      selectedLogId: 'new-log-1',
+      items: [{ document: { type: 'submittal-arch', space, data: { status: 'Open' } } }],
+      allowNonEmpty: false,
+    });
+    expect(batchRes.writtenRows).toBe(1);
+    expect(bulkAdminPort.writeLogBatch).toHaveBeenCalledTimes(1);
+
+    const verifyRes = await adapter.verifyLiveHydration({
+      documentTypeKey: 'submittal-arch',
+      space,
+      selectedLogId: 'new-log-1',
+    });
+    expect(verifyRes.entriesCount).toBe(1);
+    expect(verifyRes.warnings).toHaveLength(1);
+    expect(verifyRes.optionTableErrors).toEqual([
+      { sourceKey: 'contacts', errorMessage: 'Missing ---' },
+    ]);
+  });
 });

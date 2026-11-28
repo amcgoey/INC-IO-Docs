@@ -1,9 +1,12 @@
 import type {
+  ApplyMigrationRequest,
+  ApplyMigrationResult,
   ConfigWriteMode,
   DocumentLogTargetPort,
   DraftMigrationPlan,
   DryRunMigrationRequest,
   DryRunMigrationResult,
+  ExpectedPartialHydrationWarning,
   ExpectedWarningManifest,
   InspectedLegacyRow,
   InspectMigrationRequest,
@@ -18,11 +21,15 @@ import type {
   OptionCandidateMapping,
   PlanMigrationRequest,
   PlanMigrationResult,
+  RowHydrationWarningSummary,
   TargetLogEntrySummary,
   TargetLogResolution,
   TargetOptionTuple,
+  TargetSpaceSummary,
   TargetWriteMode,
   Tier1ValidationError,
+  VerifyMigrationRequest,
+  VerifyMigrationResult,
 } from './ports';
 import {
   getMigrationProfile,
@@ -933,6 +940,7 @@ export class LogMigrationService implements LogMigrationPort {
       });
       const manifest: ExpectedWarningManifest = {
         version: 1,
+        dryRunStatus: 'blocked',
         documentTypeKey: plan.documentTypeKey,
         planDigest,
         targetSpreadsheetId: plan.targetSpreadsheetId ?? null,
@@ -1027,8 +1035,14 @@ export class LogMigrationService implements LogMigrationPort {
           ? target.spreadsheetId
           : (plan.targetSpreadsheetId ?? null);
 
+    const status =
+      tier1Errors.length === 0 && validation.tier2BlockingErrors.length === 0
+        ? 'passed'
+        : 'blocked';
+
     const manifest: ExpectedWarningManifest = {
       version: 1,
+      dryRunStatus: status,
       documentTypeKey: plan.documentTypeKey,
       planDigest,
       targetSpreadsheetId,
@@ -1044,11 +1058,6 @@ export class LogMigrationService implements LogMigrationPort {
       existingEntries,
       target,
     });
-
-    const status =
-      tier1Errors.length === 0 && validation.tier2BlockingErrors.length === 0
-        ? 'passed'
-        : 'blocked';
 
     const reportMarkdown = formatDryRunReportMarkdown({
       status,
@@ -1068,6 +1077,261 @@ export class LogMigrationService implements LogMigrationPort {
       manifest,
       diff,
       reportMarkdown,
+    };
+  }
+
+  async apply(request: ApplyMigrationRequest): Promise<ApplyMigrationResult> {
+    const { plan, inspection, expectedWarningManifest } = request;
+    const planDigest = computeCanonicalDigest(plan);
+
+    const effectiveDryRunStatus = request.dryRunStatus ?? expectedWarningManifest.dryRunStatus;
+    if (effectiveDryRunStatus !== 'passed') {
+      throw new Error(
+        `Cannot apply migration: dry-run status is "${effectiveDryRunStatus ?? 'unknown'}" (blocked or unverified). Re-run dry-run until status is "passed".`
+      );
+    }
+
+    if (expectedWarningManifest.planDigest !== planDigest) {
+      throw new Error(
+        `Stale dry-run manifest: planDigest mismatch (expected "${expectedWarningManifest.planDigest}", current "${planDigest}"). Re-run dry-run.`
+      );
+    }
+
+    if (expectedWarningManifest.targetMode !== plan.targetMode) {
+      throw new Error(
+        `Stale dry-run manifest: targetMode mismatch (manifest "${expectedWarningManifest.targetMode}", plan "${plan.targetMode}"). Re-run dry-run.`
+      );
+    }
+
+    const explicitLogId = request.selectedLogId ?? plan.targetSpreadsheetId;
+    if (plan.targetMode === 'create') {
+      if (expectedWarningManifest.targetSpreadsheetId !== null) {
+        throw new Error(
+          `Stale dry-run manifest: targetSpreadsheetId mismatch for "create" mode (manifest "${expectedWarningManifest.targetSpreadsheetId}", expected null). Re-run dry-run.`
+        );
+      }
+    } else if (
+      explicitLogId !== undefined &&
+      expectedWarningManifest.targetSpreadsheetId !== explicitLogId
+    ) {
+      throw new Error(
+        `Stale dry-run manifest: targetSpreadsheetId mismatch (manifest "${expectedWarningManifest.targetSpreadsheetId ?? 'null'}", target "${explicitLogId}"). Re-run dry-run.`
+      );
+    }
+
+    const spaceQuery =
+      request.spaceNameOrId ??
+      plan.targetSpaceId ??
+      (inspection.target.status !== 'missing_space' && inspection.target.status !== 'error'
+        ? inspection.target.space.id
+        : undefined);
+
+    if (!spaceQuery) {
+      throw new Error('Cannot apply migration: target DocumentSpace is not specified.');
+    }
+
+    const target = await this.targetPort.resolveSpaceAndLog({
+      spaceNameOrId: spaceQuery,
+      documentTypeKey: plan.documentTypeKey,
+      ...(explicitLogId !== undefined ? { selectedLogId: explicitLogId } : {}),
+    });
+
+    if (target.status === 'ambiguous') {
+      throw new Error(
+        `Ambiguous target DocumentLogs in space "${target.space.name}". Pass explicit --log-id; copyLog will not be called.`
+      );
+    }
+
+    let targetSpace: TargetSpaceSummary;
+    let targetSpreadsheetId: string;
+    let createdNewLog = false;
+
+    if (target.status === 'missing_log') {
+      if (plan.targetMode !== 'create') {
+        throw new Error(
+          `No target DocumentLog found in "${target.space.name}" (expected in "${target.expectedFolderPath}"). Use targetMode "create" to provision from template.`
+        );
+      }
+      if (!this.targetPort.provisionFreshLog) {
+        throw new Error('DocumentLogTargetPort.provisionFreshLog is not available.');
+      }
+      const provisioned = await this.targetPort.provisionFreshLog({ space: target.space });
+      const { space: resolvedSpace } = target;
+      const { spreadsheetId: provisionedId, created: provisionedCreated } = provisioned;
+      targetSpace = resolvedSpace;
+      targetSpreadsheetId = provisionedId;
+      createdNewLog = provisionedCreated;
+    } else if (target.status === 'ready') {
+      if (
+        expectedWarningManifest.targetSpreadsheetId !== null &&
+        expectedWarningManifest.targetSpreadsheetId !== target.spreadsheetId
+      ) {
+        throw new Error(
+          `Stale dry-run manifest: targetSpreadsheetId mismatch (manifest "${expectedWarningManifest.targetSpreadsheetId}", resolved "${target.spreadsheetId}"). Re-run dry-run.`
+        );
+      }
+      const { space: resolvedSpace, spreadsheetId: resolvedId } = target;
+      targetSpace = resolvedSpace;
+      targetSpreadsheetId = resolvedId;
+    } else {
+      throw new Error(target.message);
+    }
+
+    if (!this.targetPort.writeLogBatch) {
+      throw new Error('DocumentLogTargetPort.writeLogBatch is not available.');
+    }
+
+    const transformed = transformInspectedRows(inspection.rows, plan);
+    const items = transformed.includedRows.map((row) => {
+      const data: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(row.fields)) {
+        if (v !== null) {
+          data[k] = v;
+        }
+      }
+      return {
+        document: {
+          type: plan.documentTypeKey,
+          space: targetSpace,
+          data,
+        },
+        ...(row.link !== null ? { fileUri: row.link } : {}),
+      };
+    });
+
+    const writeResult = await this.targetPort.writeLogBatch({
+      documentTypeKey: plan.documentTypeKey,
+      space: targetSpace,
+      selectedLogId: targetSpreadsheetId,
+      items,
+      allowNonEmpty: false,
+    });
+
+    const verification = await this.verifyWithResolvedTarget({
+      documentTypeKey: plan.documentTypeKey,
+      space: targetSpace,
+      spreadsheetId: targetSpreadsheetId,
+      expectedWarningManifest: {
+        ...expectedWarningManifest,
+        targetSpreadsheetId,
+      },
+      expectedRowCount: writeResult.writtenRows,
+    });
+
+    return {
+      status: verification.status === 'passed' ? 'applied' : 'failed_verification',
+      planDigest,
+      spreadsheetId: writeResult.spreadsheetId,
+      sheetName: writeResult.sheetName,
+      createdNewLog,
+      writtenRows: writeResult.writtenRows,
+      groupCount: writeResult.groupCount,
+      verification,
+    };
+  }
+
+  async verify(request: VerifyMigrationRequest): Promise<VerifyMigrationResult> {
+    const { spaceNameOrId: spaceQuery } = request;
+    if (!spaceQuery) {
+      throw new Error('Cannot verify migration: target DocumentSpace is not specified.');
+    }
+
+    const selectedLogId =
+      request.selectedLogId ?? request.expectedWarningManifest.targetSpreadsheetId ?? undefined;
+    const target = await this.targetPort.resolveSpaceAndLog({
+      spaceNameOrId: spaceQuery,
+      documentTypeKey: request.documentTypeKey,
+      ...(selectedLogId !== undefined ? { selectedLogId } : {}),
+    });
+
+    if (target.status === 'ambiguous') {
+      throw new Error(
+        `Ambiguous target DocumentLogs in space "${target.space.name}". Pass explicit --log-id.`
+      );
+    }
+    if (target.status !== 'ready') {
+      throw new Error(target.message);
+    }
+
+    return await this.verifyWithResolvedTarget({
+      documentTypeKey: request.documentTypeKey,
+      space: target.space,
+      spreadsheetId: target.spreadsheetId,
+      expectedWarningManifest: request.expectedWarningManifest,
+      ...(request.expectedRowCount !== undefined ? { expectedRowCount: request.expectedRowCount } : {}),
+    });
+  }
+
+  private async verifyWithResolvedTarget(params: {
+    documentTypeKey: string;
+    space: TargetSpaceSummary;
+    spreadsheetId: string;
+    expectedWarningManifest: ExpectedWarningManifest;
+    expectedRowCount?: number | undefined;
+  }): Promise<VerifyMigrationResult> {
+    if (!this.targetPort.verifyLiveHydration) {
+      throw new Error('DocumentLogTargetPort.verifyLiveHydration is not available.');
+    }
+
+    const live = await this.targetPort.verifyLiveHydration({
+      documentTypeKey: params.documentTypeKey,
+      space: params.space,
+      selectedLogId: params.spreadsheetId,
+    });
+
+    const unmatchedExpected: ExpectedPartialHydrationWarning[] = [
+      ...params.expectedWarningManifest.expectedWarnings,
+    ];
+    const unexpectedWarnings: RowHydrationWarningSummary[] = [];
+
+    for (const actual of live.warnings) {
+      const actualField = actual.field ?? '';
+      const matchIdx = unmatchedExpected.findIndex(
+        (exp) =>
+          (exp.field === actualField || actualField === '') &&
+          exp.message === actual.message
+      );
+      if (matchIdx !== -1) {
+        unmatchedExpected.splice(matchIdx, 1);
+      } else {
+        unexpectedWarnings.push(actual);
+      }
+    }
+
+    const rowCountMismatch =
+      params.expectedRowCount !== undefined && live.entriesCount < params.expectedRowCount;
+    const passed =
+      live.optionTableErrors.length === 0 &&
+      unexpectedWarnings.length === 0 &&
+      !rowCountMismatch;
+
+    const readStatus = live.warnings.length > 0 ? 'partial_hydration' : 'ready';
+    const summaryParts: string[] = [
+      `Verified ${live.entriesCount} hydrated row(s) on "${live.sheetName}" (${live.spreadsheetId}).`,
+    ];
+    if (unexpectedWarnings.length > 0) {
+      summaryParts.push(`${unexpectedWarnings.length} unexpected hydration warning(s).`);
+    }
+    if (live.optionTableErrors.length > 0) {
+      summaryParts.push(`${live.optionTableErrors.length} _Config option table error(s).`);
+    }
+    if (rowCountMismatch) {
+      summaryParts.push(
+        `Expected at least ${params.expectedRowCount} row(s), read ${live.entriesCount}.`
+      );
+    }
+
+    return {
+      status: passed ? 'passed' : 'failed',
+      spreadsheetId: live.spreadsheetId,
+      sheetName: live.sheetName,
+      readStatus,
+      entryCount: live.entriesCount,
+      actualWarnings: live.warnings,
+      unexpectedWarnings,
+      missingExpectedWarnings: unmatchedExpected,
+      optionTableErrors: live.optionTableErrors,
+      summaryMessage: summaryParts.join(' '),
     };
   }
 }

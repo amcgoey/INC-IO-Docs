@@ -1006,3 +1006,345 @@ describe('LogMigrationService.dryRun', () => {
     expect(dryRun.diff.toRemoveCount).toBe(0);
   });
 });
+
+describe('LogMigrationService.apply & verify (Ticket #399)', () => {
+  const readyTarget = {
+    status: 'ready' as const,
+    space: {
+      id: 'space-26e35',
+      typeId: 'projects',
+      name: '26E35 Project',
+      abstractStorageId: 'drive-26e35',
+    },
+    spreadsheetId: 'target-log-1',
+    logName: '26E35 Project Document Log',
+    optionTables: {
+      statuses: [{ key: 'Open', properties: { key: 'Open' } }],
+      actions: [{ key: 'REC', name: 'Received', properties: { key: 'REC', name: 'Received', suffix: '', order: '1' } }],
+      contacts: [{ key: 'INC', name: 'INC Architecture', properties: { key: 'INC', name: 'INC Architecture' } }],
+    },
+  };
+
+  const archSchemaSnapshot = {
+    documentTypeKey: 'submittal-arch',
+    fields: [
+      { key: 'status', name: 'Status', required: true, options: { source: 'statuses', key: 'key' } },
+      { key: 'section', name: 'Section', required: true },
+      { key: 'number', name: 'Number', required: true },
+      { key: 'revision', name: 'Revision', required: true },
+      { key: 'title', name: 'Title', required: true },
+      { key: 'date', name: 'Date', required: true },
+      { key: 'contact', name: 'Contact', required: true, options: { source: 'contacts', key: 'key', allowUserInput: true } },
+      { key: 'action', name: 'Action', required: true, options: { source: 'actions', key: 'key', name: 'name' } },
+    ],
+    identity: {
+      idGroup: '{{section}}-{{number}}',
+      idDocument: '{{section}}-{{number}}-{{revision}}',
+      id: '{{section}}-{{number}}-{{revision}}-{{date}}-{{action.order}}-{{contact.key}}',
+    },
+    grouping: {
+      groupBy: 'idGroup',
+      sortBy: 'id',
+      groupSortOrder: 'asc' as const,
+      rowSortOrder: 'asc' as const,
+      duplicatePolicy: 'insert',
+    },
+  };
+
+  function makeApplyFixture(overrides?: {
+    target?: typeof readyTarget | { status: 'missing_log'; space: typeof readyTarget.space; expectedFolderPath: string; message: string } | { status: 'ambiguous'; space: typeof readyTarget.space; candidates: Array<{ id: string; name: string; url: string }>; message: string };
+  }) {
+    const target = overrides?.target ?? readyTarget;
+    const inspection = {
+      documentTypeKey: 'submittal-arch',
+      legacySpreadsheetId: 'legacy-arch-1',
+      primarySheetName: 'Log',
+      headers: { mapped: {}, ignored: [], unmapped: [] },
+      skippedBlankOrErrorRows: 0,
+      rows: [
+        {
+          rowNumber: 3,
+          fields: {
+            status: 'Open',
+            section: '071200',
+            number: '001',
+            revision: '0',
+            title: 'Waterproofing',
+            date: '260115',
+            contact: 'INC',
+            action: 'REC',
+          },
+          link: 'https://drive.google.com/file/d/pdf-1',
+        },
+      ],
+      deviations: { statuses: [], actions: [] },
+      target,
+      warnings: [],
+      draftPlan: {
+        version: 1 as const,
+        documentTypeKey: 'submittal-arch',
+        legacySpreadsheetId: 'legacy-arch-1',
+        legacyTabName: 'Log',
+        targetSpaceId: 'space-26e35',
+        ...(target.status === 'ready' ? { targetSpreadsheetId: target.spreadsheetId } : {}),
+        columnMappings: {},
+        statusMappings: { Open: 'Open' },
+        actionMappings: { REC: 'REC' },
+        contactCandidates: ['INC'],
+        optionMappings: {},
+        rowCount: 1,
+      },
+    };
+    return inspection;
+  }
+
+  it('rejects apply when dry-run manifest is stale (planDigest, targetSpreadsheetId, targetMode, or blocked status)', async () => {
+    const inspection = makeApplyFixture();
+    const targetPort: DocumentLogTargetPort = {
+      resolveSpaceAndLog: vi.fn().mockResolvedValue(readyTarget),
+      loadAliasDictionaries: vi.fn().mockResolvedValue({}),
+      loadDocumentTypeSchema: vi.fn().mockResolvedValue(archSchemaSnapshot),
+      readTargetLogEntries: vi.fn().mockResolvedValue([]),
+      writeLogBatch: vi.fn(),
+      verifyLiveHydration: vi.fn(),
+    };
+    const service = new LogMigrationService({ readSpreadsheetGrid: vi.fn() }, targetPort);
+    const { plan } = await service.plan({
+      inspection,
+      basePlan: inspection.draftPlan,
+      refinements: { targetMode: 'fresh' },
+    });
+    const dryRun = await service.dryRun({ plan, inspection });
+    expect(dryRun.status).toBe('passed');
+
+    // 1. Stale planDigest
+    await expect(
+      service.apply({
+        plan: { ...plan, presets: ['some-new-preset'] },
+        inspection,
+        expectedWarningManifest: dryRun.manifest,
+        dryRunStatus: dryRun.status,
+      })
+    ).rejects.toThrow(/planDigest/i);
+
+    // 2. Target spreadsheet ID mismatch
+    await expect(
+      service.apply({
+        plan,
+        inspection,
+        expectedWarningManifest: { ...dryRun.manifest, targetSpreadsheetId: 'other-log' },
+        dryRunStatus: dryRun.status,
+      })
+    ).rejects.toThrow(/targetSpreadsheetId/i);
+
+    // 3. Target mode mismatch
+    await expect(
+      service.apply({
+        plan,
+        inspection,
+        expectedWarningManifest: { ...dryRun.manifest, targetMode: 'merge' },
+        dryRunStatus: dryRun.status,
+      })
+    ).rejects.toThrow(/targetMode/i);
+
+    // 4. Blocked dry-run status
+    await expect(
+      service.apply({
+        plan,
+        inspection,
+        expectedWarningManifest: dryRun.manifest,
+        dryRunStatus: 'blocked',
+      })
+    ).rejects.toThrow(/blocked/i);
+
+    expect(targetPort.writeLogBatch).not.toHaveBeenCalled();
+  });
+
+  it('provisions a fresh DocumentLog via copyLog when missing and targetMode is create, bulk-writes rows, and runs immediate live verify', async () => {
+    const missingTarget = {
+      status: 'missing_log' as const,
+      space: readyTarget.space,
+      expectedFolderPath: '3 Submittals',
+      message: 'No DocumentLog found',
+    };
+    const inspection = makeApplyFixture({ target: missingTarget });
+
+    const provisionFreshLog = vi.fn().mockResolvedValue({
+      created: true,
+      spreadsheetId: 'created-log-99',
+      logName: '26E35 Project Document Log',
+    });
+    const writeLogBatch = vi.fn().mockResolvedValue({
+      spreadsheetId: 'created-log-99',
+      sheetName: 'Submittal Arch',
+      writtenRows: 1,
+      groupCount: 1,
+    });
+    const verifyLiveHydration = vi.fn().mockResolvedValue({
+      spreadsheetId: 'created-log-99',
+      sheetName: 'Submittal Arch',
+      entriesCount: 1,
+      warnings: [],
+      optionTableErrors: [],
+    });
+
+    const targetPort: DocumentLogTargetPort = {
+      resolveSpaceAndLog: vi.fn().mockResolvedValue(missingTarget),
+      loadAliasDictionaries: vi.fn().mockResolvedValue({}),
+      loadDocumentTypeSchema: vi.fn().mockResolvedValue(archSchemaSnapshot),
+      provisionFreshLog,
+      writeLogBatch,
+      verifyLiveHydration,
+    };
+    const service = new LogMigrationService({ readSpreadsheetGrid: vi.fn() }, targetPort);
+    const { plan } = await service.plan({
+      inspection,
+      basePlan: inspection.draftPlan,
+      refinements: {
+        targetMode: 'create',
+        configOptions: readyTarget.optionTables,
+      },
+    });
+    const dryRun = await service.dryRun({ plan, inspection });
+    expect(dryRun.status).toBe('passed');
+
+    const applyResult = await service.apply({
+      plan,
+      inspection,
+      expectedWarningManifest: dryRun.manifest,
+      dryRunStatus: dryRun.status,
+    });
+
+    expect(provisionFreshLog).toHaveBeenCalledTimes(1);
+    expect(writeLogBatch).toHaveBeenCalledTimes(1);
+    expect(writeLogBatch.mock.calls[0]?.[0]?.selectedLogId).toBe('created-log-99');
+    expect(writeLogBatch.mock.calls[0]?.[0]?.allowNonEmpty).toBe(false);
+    expect(verifyLiveHydration).toHaveBeenCalledTimes(1);
+    expect(applyResult.status).toBe('applied');
+    expect(applyResult.createdNewLog).toBe(true);
+    expect(applyResult.spreadsheetId).toBe('created-log-99');
+    expect(applyResult.verification.status).toBe('passed');
+  });
+
+  it('requires explicit --log-id and never calls provisionFreshLog (copyLog) when space is ambiguous', async () => {
+    const ambiguousTarget = {
+      status: 'ambiguous' as const,
+      space: readyTarget.space,
+      candidates: [
+        { id: 'log-a', name: 'Log A', url: 'https://docs.google.com/spreadsheets/d/log-a' },
+        { id: 'log-b', name: 'Log B', url: 'https://docs.google.com/spreadsheets/d/log-b' },
+      ],
+      message: 'Multiple DocumentLogs found',
+    };
+    const inspection = makeApplyFixture({ target: ambiguousTarget });
+    const provisionFreshLog = vi.fn();
+    const writeLogBatch = vi.fn();
+
+    const targetPort: DocumentLogTargetPort = {
+      resolveSpaceAndLog: vi.fn().mockResolvedValue(ambiguousTarget),
+      loadAliasDictionaries: vi.fn().mockResolvedValue({}),
+      loadDocumentTypeSchema: vi.fn().mockResolvedValue(archSchemaSnapshot),
+      provisionFreshLog,
+      writeLogBatch,
+    };
+
+    const service = new LogMigrationService({ readSpreadsheetGrid: vi.fn() }, targetPort);
+    const { plan, planDigest } = await service.plan({
+      inspection,
+      basePlan: inspection.draftPlan,
+      refinements: { targetMode: 'create' },
+    });
+
+    await expect(
+      service.apply({
+        plan,
+        inspection,
+        expectedWarningManifest: {
+          version: 1,
+          documentTypeKey: 'submittal-arch',
+          planDigest,
+          targetSpreadsheetId: null,
+          targetMode: 'create',
+          configWriteMode: 'replace',
+          expectedReadStatus: 'ready',
+          expectedWarnings: [],
+        },
+        dryRunStatus: 'passed',
+      })
+    ).rejects.toThrow(/--log-id|ambiguous/i);
+
+    expect(provisionFreshLog).not.toHaveBeenCalled();
+    expect(writeLogBatch).not.toHaveBeenCalled();
+  });
+
+  it('fails verify when live hydration returns an unexpected warning not in expected-warnings.manifest.json, and passes when warnings match manifest', async () => {
+    const verifyLiveHydration = vi
+      .fn()
+      .mockResolvedValueOnce({
+        spreadsheetId: 'target-log-1',
+        sheetName: 'Submittal Arch',
+        entriesCount: 1,
+        warnings: [
+          { rowNumber: 6, field: 'title', message: 'Field "title" (Title) is required.' },
+        ],
+        optionTableErrors: [],
+      })
+      .mockResolvedValueOnce({
+        spreadsheetId: 'target-log-1',
+        sheetName: 'Submittal Arch',
+        entriesCount: 1,
+        warnings: [
+          { rowNumber: 6, field: 'title', message: 'Field "title" (Title) is required.' },
+          { rowNumber: 6, field: 'action', message: 'value "BAD" is not a valid option in "actions"' },
+        ],
+        optionTableErrors: [],
+      });
+
+    const targetPort: DocumentLogTargetPort = {
+      resolveSpaceAndLog: vi.fn().mockResolvedValue(readyTarget),
+      loadAliasDictionaries: vi.fn().mockResolvedValue({}),
+      verifyLiveHydration,
+    };
+    const service = new LogMigrationService({ readSpreadsheetGrid: vi.fn() }, targetPort);
+
+    const manifest = {
+      version: 1 as const,
+      documentTypeKey: 'submittal-arch',
+      planDigest: 'abc',
+      targetSpreadsheetId: 'target-log-1',
+      targetMode: 'fresh' as const,
+      configWriteMode: 'replace' as const,
+      expectedReadStatus: 'partial_hydration' as const,
+      expectedWarnings: [
+        {
+          rowNumber: 3,
+          idGroup: '071200-001',
+          identityId: '071200-001-0-260115-1-INC',
+          field: 'title',
+          message: 'Field "title" (Title) is required.',
+        },
+      ],
+    };
+
+    const passRes = await service.verify({
+      documentTypeKey: 'submittal-arch',
+      spaceNameOrId: 'space-26e35',
+      selectedLogId: 'target-log-1',
+      expectedWarningManifest: manifest,
+      expectedRowCount: 1,
+    });
+    expect(passRes.status).toBe('passed');
+    expect(passRes.unexpectedWarnings).toEqual([]);
+
+    const failRes = await service.verify({
+      documentTypeKey: 'submittal-arch',
+      spaceNameOrId: 'space-26e35',
+      selectedLogId: 'target-log-1',
+      expectedWarningManifest: manifest,
+      expectedRowCount: 1,
+    });
+    expect(failRes.status).toBe('failed');
+    expect(failRes.unexpectedWarnings).toHaveLength(1);
+    expect(failRes.unexpectedWarnings[0]?.field).toBe('action');
+  });
+});

@@ -28,6 +28,9 @@ import type {
   SheetsConfigProvider,
   SheetsOperationOptions,
   SheetsRetryOptions,
+  WriteGroupedListBatchRequest,
+  WriteGroupedListBatchResult,
+  WriteGroupedListBatchRow,
   WriteNamedRangeRequest,
 } from './types';
 import {
@@ -218,6 +221,26 @@ function matchesMarkerInAnchorOrStatus(
     return true;
   }
   return false;
+}
+
+function isDividerMarkerRow(
+  row: CellValue[],
+  marker: string,
+  statusColIndex: number | undefined
+): boolean {
+  if (matchesMarkerInAnchorOrStatus(row, marker, statusColIndex)) {
+    return true;
+  }
+  let hasMarker = false;
+  for (const cell of row) {
+    if (isCellEmpty(cell)) continue;
+    if (cell === marker || (typeof cell === 'string' && cell.trim() === marker)) {
+      hasMarker = true;
+    } else {
+      return false;
+    }
+  }
+  return hasMarker;
 }
 
 function isBlankRow(row: CellValue[]): boolean {
@@ -662,7 +685,7 @@ function parsePositiveTable(
     let kind: PositiveRowKind;
     let rowValues: RowRecord = {};
 
-    if (matchesMarkerInAnchorOrStatus(rawRow, target.groupDividerMarker, statusColIndex)) {
+    if (isDividerMarkerRow(rawRow, target.groupDividerMarker, statusColIndex)) {
       kind = 'divider';
     } else if (isBlankRow(rawRow)) {
       kind = 'blank';
@@ -821,6 +844,68 @@ function makeUpdateCellsForRuns(
   }));
 }
 
+/**
+ * Emits contiguous multi-row `updateCells` blocks by merging consecutive rows
+ * that share the exact same `(startColumnIndex, endColumnIndex)` column runs.
+ */
+function makeContiguousMultiRowUpdateCells(
+  sheetId: number,
+  rowEntries: ReadonlyArray<{ absRowIndex: number; runs: WritableColumnRun[] }>
+): sheets_v4.Schema$Request[] {
+  const requests: sheets_v4.Schema$Request[] = [];
+  let i = 0;
+  while (i < rowEntries.length) {
+    const first = rowEntries[i]!;
+    if (first.runs.length === 0) {
+      i++;
+      continue;
+    }
+    const signature = first.runs
+      .map((r) => `${r.startColumnIndex}:${r.endColumnIndex}`)
+      .join(',');
+
+    let endIdx = i + 1;
+    while (endIdx < rowEntries.length) {
+      const next = rowEntries[endIdx]!;
+      const prev = rowEntries[endIdx - 1]!;
+      if (next.absRowIndex !== prev.absRowIndex + 1) {
+        break;
+      }
+      const nextSig = next.runs
+        .map((r) => `${r.startColumnIndex}:${r.endColumnIndex}`)
+        .join(',');
+      if (nextSig !== signature) {
+        break;
+      }
+      endIdx++;
+    }
+
+    const startAbsRow = first.absRowIndex;
+    const endAbsRow = rowEntries[endIdx - 1]!.absRowIndex + 1;
+    for (let runIdx = 0; runIdx < first.runs.length; runIdx++) {
+      const runTemplate = first.runs[runIdx]!;
+      requests.push({
+        updateCells: {
+          range: {
+            sheetId,
+            startRowIndex: startAbsRow,
+            endRowIndex: endAbsRow,
+            startColumnIndex: runTemplate.startColumnIndex,
+            endColumnIndex: runTemplate.endColumnIndex,
+          },
+          rows: rowEntries.slice(i, endIdx).map((entry) => ({
+            values: entry.runs[runIdx]!.cells,
+          })),
+          fields: 'userEnteredValue',
+        },
+      });
+    }
+
+    i = endIdx;
+  }
+  return requests;
+}
+
 function planEmptyLogMutation(params: {
   sheetId: number;
   parsed: ParsedPositiveTable;
@@ -860,15 +945,14 @@ function planEmptyLogMutation(params: {
   }
 
   if (keepRow.kind === 'divider') {
-    if (keepRow.rawRow[0] === target.groupDividerMarker) {
-      extraClearRelCols.push(0);
-    }
-    const statusColIndex = parsed.columnIndexMap.get('Status');
-    if (
-      statusColIndex !== undefined &&
-      keepRow.rawRow[statusColIndex] === target.groupDividerMarker
-    ) {
-      extraClearRelCols.push(statusColIndex);
+    for (let colIdx = 0; colIdx < keepRow.rawRow.length; colIdx++) {
+      const cell = keepRow.rawRow[colIdx];
+      if (
+        cell === target.groupDividerMarker ||
+        (typeof cell === 'string' && cell.trim() === target.groupDividerMarker)
+      ) {
+        extraClearRelCols.push(colIdx);
+      }
     }
   }
 
@@ -2554,6 +2638,83 @@ export class GoogleSheetsClient implements SheetsClient {
     return requests;
   }
 
+  private async prepareOptionWritesAndPreloadLog(params: {
+    target: PositiveTableTarget;
+    optionWrites?: readonly OptionTableWriteTarget[] | undefined;
+    templateSpreadsheetId?: string | undefined;
+  }): Promise<{
+    optionRequests: sheets_v4.Schema$Request[];
+    preloadedLog?: {
+      resolvedRange: {
+        sheetId: number;
+        sheetTitle: string;
+        gridRange: sheets_v4.Schema$GridRange;
+      };
+      values: CellValue[][];
+    };
+  }> {
+    const activeOptionWrites = (params.optionWrites ?? []).filter((w) => w.items.length > 0);
+    if (activeOptionWrites.length === 0) {
+      return { optionRequests: [] };
+    }
+
+    const spreadsheet = await this.getSpreadsheetMetadata(params.target.spreadsheetId);
+    const logResolved = this.findNamedRange(spreadsheet, params.target);
+    const logA1 = gridRangeToA1(logResolved.sheetTitle, logResolved.gridRange);
+
+    const resolvedOptionMeta = activeOptionWrites.map((optTarget) => {
+      try {
+        const found = this.findNamedRange(spreadsheet, {
+          spreadsheetId: params.target.spreadsheetId,
+          sheetName: optTarget.sheetName,
+          rangeName: optTarget.rangeName,
+        });
+        return {
+          target: optTarget,
+          sheetId: found.sheetId,
+          sheetTitle: found.sheetTitle,
+          gridRange: found.gridRange,
+          a1Range: gridRangeToA1(found.sheetTitle, found.gridRange),
+        };
+      } catch (error) {
+        if (error instanceof GoogleSheetsApiError) {
+          throw new GoogleSheetsOptionTableConfigError(error.message, {
+            cause: error,
+            statusCode: error.statusCode,
+          });
+        }
+        throw error;
+      }
+    });
+
+    const batchValueRanges = await this.readBatchValues(
+      params.target.spreadsheetId,
+      [logA1, ...resolvedOptionMeta.map((m) => m.a1Range)],
+      'FORMATTED_VALUE'
+    );
+
+    const preloadedLog = {
+      resolvedRange: logResolved,
+      values: (batchValueRanges[0]?.values as CellValue[][] | undefined) ?? [],
+    };
+
+    const optionRequests = await this.planOptionWriteRequests({
+      spreadsheet,
+      spreadsheetId: params.target.spreadsheetId,
+      optionWrites: activeOptionWrites,
+      resolvedTargets: resolvedOptionMeta.map((meta, idx) => ({
+        target: meta.target,
+        sheetId: meta.sheetId,
+        sheetTitle: meta.sheetTitle,
+        gridRange: meta.gridRange,
+        values: (batchValueRanges[1 + idx]?.values as CellValue[][] | undefined) ?? [],
+      })),
+      templateSpreadsheetId: params.templateSpreadsheetId,
+    });
+
+    return { optionRequests, preloadedLog };
+  }
+
   /**
    * Inserts a row atomically inside a positive-terminated table under per-spreadsheet lock.
    */
@@ -2561,74 +2722,11 @@ export class GoogleSheetsClient implements SheetsClient {
     request: InsertPositiveGroupedRowRequest
   ): Promise<InsertGroupedRowResult> {
     return await this.lock.acquire(request.target.spreadsheetId, async () => {
-      const activeOptionWrites = (request.optionWrites ?? []).filter((w) => w.items.length > 0);
-      let optionRequests: sheets_v4.Schema$Request[] = [];
-      let preloadedLog:
-        | {
-            resolvedRange: {
-              sheetId: number;
-              sheetTitle: string;
-              gridRange: sheets_v4.Schema$GridRange;
-            };
-            values: CellValue[][];
-          }
-        | undefined;
-
-      if (activeOptionWrites.length > 0) {
-        const spreadsheet = await this.getSpreadsheetMetadata(request.target.spreadsheetId);
-        const logResolved = this.findNamedRange(spreadsheet, request.target);
-        const logA1 = gridRangeToA1(logResolved.sheetTitle, logResolved.gridRange);
-
-        const resolvedOptionMeta = activeOptionWrites.map((optTarget) => {
-          try {
-            const found = this.findNamedRange(spreadsheet, {
-              spreadsheetId: request.target.spreadsheetId,
-              sheetName: optTarget.sheetName,
-              rangeName: optTarget.rangeName,
-            });
-            return {
-              target: optTarget,
-              sheetId: found.sheetId,
-              sheetTitle: found.sheetTitle,
-              gridRange: found.gridRange,
-              a1Range: gridRangeToA1(found.sheetTitle, found.gridRange),
-            };
-          } catch (error) {
-            if (error instanceof GoogleSheetsApiError) {
-              throw new GoogleSheetsOptionTableConfigError(error.message, {
-                cause: error,
-                statusCode: error.statusCode,
-              });
-            }
-            throw error;
-          }
-        });
-
-        const batchValueRanges = await this.readBatchValues(
-          request.target.spreadsheetId,
-          [logA1, ...resolvedOptionMeta.map((m) => m.a1Range)],
-          'FORMATTED_VALUE'
-        );
-
-        preloadedLog = {
-          resolvedRange: logResolved,
-          values: (batchValueRanges[0]?.values as CellValue[][] | undefined) ?? [],
-        };
-
-        optionRequests = await this.planOptionWriteRequests({
-          spreadsheet,
-          spreadsheetId: request.target.spreadsheetId,
-          optionWrites: activeOptionWrites,
-          resolvedTargets: resolvedOptionMeta.map((meta, idx) => ({
-            target: meta.target,
-            sheetId: meta.sheetId,
-            sheetTitle: meta.sheetTitle,
-            gridRange: meta.gridRange,
-            values: (batchValueRanges[1 + idx]?.values as CellValue[][] | undefined) ?? [],
-          })),
-          templateSpreadsheetId: request.templateSpreadsheetId,
-        });
-      }
+      const { optionRequests, preloadedLog } = await this.prepareOptionWritesAndPreloadLog({
+        target: request.target,
+        optionWrites: request.optionWrites,
+        templateSpreadsheetId: request.templateSpreadsheetId,
+      });
 
       const { sheetId, rangeStartRowIndex, rangeStartColumnIndex, parsed, formulaColumns } =
         await this.loadParsedPositiveTable(request.target, undefined, preloadedLog);
@@ -2713,6 +2811,151 @@ export class GoogleSheetsClient implements SheetsClient {
         rowNumber,
         action,
         ...(sheetId !== undefined ? { sheetId } : {}),
+      };
+    });
+  }
+
+  /**
+   * Atomically writes a sorted, grouped batch of rows into a fresh (or empty) positive-terminated table
+   * under `SHARED_SPREADSHEET_LOCK`, emitting contiguous multi-row `updateCells` blocks and `"---"` dividers.
+   */
+  async writeGroupedListBatch(
+    request: WriteGroupedListBatchRequest
+  ): Promise<WriteGroupedListBatchResult> {
+    return await this.lock.acquire(request.target.spreadsheetId, async () => {
+      const { optionRequests, preloadedLog } = await this.prepareOptionWritesAndPreloadLog({
+        target: request.target,
+        optionWrites: request.optionWrites,
+        templateSpreadsheetId: request.templateSpreadsheetId,
+      });
+
+      const { sheetId, rangeStartRowIndex, rangeStartColumnIndex, parsed, formulaColumns } =
+        await this.loadParsedPositiveTable(request.target, undefined, preloadedLog);
+
+      const protectedColumns = new Set([
+        ...formulaColumns,
+        ...(request.readOnlyColumns ?? []),
+      ]);
+      const dataRows = parsed.betweenRows.filter((row) => row.kind === 'data');
+      if (dataRows.length > 0 && !request.allowNonEmpty) {
+        throw new GoogleSheetsApiError(
+          `Target table "${request.target.rangeName}" on sheet "${request.target.sheetName}" already contains ${dataRows.length} data row(s).`
+        );
+      }
+
+      if (request.rows.length === 0) {
+        if (optionRequests.length > 0) {
+          await this.executeWithRetry(() =>
+            this.sheetsApi.spreadsheets.batchUpdate({
+              spreadsheetId: request.target.spreadsheetId,
+              requestBody: { requests: optionRequests },
+            })
+          );
+        }
+        return {
+          writtenRows: 0,
+          groupCount: 0,
+          ...(sheetId !== undefined ? { sheetId } : {}),
+        };
+      }
+
+      const groupSortOrder = request.groupSortOrder ?? 'asc';
+      const rowSortOrder = request.rowSortOrder ?? 'asc';
+      const groupedMap = new Map<string, WriteGroupedListBatchRow[]>();
+      for (const row of request.rows) {
+        const list = groupedMap.get(row.targetKeys.groupKey);
+        if (list) {
+          list.push(row);
+        } else {
+          groupedMap.set(row.targetKeys.groupKey, [row]);
+        }
+      }
+
+      const sortedGroupKeys = Array.from(groupedMap.keys()).sort((a, b) =>
+        compareSortKeys(a, b, groupSortOrder)
+      );
+      const groups = sortedGroupKeys.map((groupKey) => ({
+        groupKey,
+        rows: groupedMap
+          .get(groupKey)!
+          .slice()
+          .sort((a, b) => compareSortKeys(a.targetKeys.sortKey, b.targetKeys.sortKey, rowSortOrder)),
+      }));
+
+      const totalDataRows = request.rows.length;
+      const totalDividerRows = Math.max(0, groups.length - 1);
+      const totalTargetRows = totalDataRows + totalDividerRows;
+
+      const emptyPlan = planEmptyLogMutation({
+        sheetId,
+        parsed,
+        rangeStartRowIndex,
+        target: request.target,
+      });
+
+      const structuralRequests: sheets_v4.Schema$Request[] = [...emptyPlan.structuralRequests];
+      if (totalTargetRows > 1) {
+        structuralRequests.push(
+          makeInsertRowRequest(sheetId, emptyPlan.targetAbsRowIndex + 1, totalTargetRows - 1, true)
+        );
+      }
+
+      const rowUpdateEntries: Array<{ absRowIndex: number; runs: WritableColumnRun[] }> = [];
+      const dividerRequests: sheets_v4.Schema$Request[] = [];
+      let currentAbsRow = emptyPlan.targetAbsRowIndex;
+
+      for (let groupIdx = 0; groupIdx < groups.length; groupIdx++) {
+        if (groupIdx > 0) {
+          dividerRequests.push(
+            makeDividerUpdateRequest(
+              sheetId,
+              currentAbsRow,
+              rangeStartColumnIndex,
+              request.target.groupDividerMarker
+            )
+          );
+          currentAbsRow++;
+        }
+
+        const group = groups[groupIdx]!;
+        for (const row of group.rows) {
+          const isFirstTargetRow = currentAbsRow === emptyPlan.targetAbsRowIndex;
+          const runs = buildWritableRuns({
+            rowData: row.rowData,
+            columnIndexMap: parsed.columnIndexMap,
+            protectedColumns,
+            rangeStartColumnIndex,
+            target: request.target,
+            ...(isFirstTargetRow && emptyPlan.extraClearRelCols.length > 0
+              ? { extraClearRelCols: emptyPlan.extraClearRelCols }
+              : {}),
+          });
+          rowUpdateEntries.push({ absRowIndex: currentAbsRow, runs });
+          currentAbsRow++;
+        }
+      }
+
+      const cellRequests = [
+        ...makeContiguousMultiRowUpdateCells(sheetId, rowUpdateEntries),
+        ...dividerRequests,
+      ];
+
+      const requests = [...optionRequests, ...structuralRequests, ...cellRequests];
+      if (requests.length > 0) {
+        await this.executeWithRetry(() =>
+          this.sheetsApi.spreadsheets.batchUpdate({
+            spreadsheetId: request.target.spreadsheetId,
+            requestBody: { requests },
+          })
+        );
+      }
+
+      return {
+        writtenRows: totalDataRows,
+        groupCount: groups.length,
+        ...(sheetId !== undefined ? { sheetId } : {}),
+        firstRowNumber: emptyPlan.targetAbsRowIndex + 1,
+        lastRowNumber: emptyPlan.targetAbsRowIndex + totalTargetRows,
       };
     });
   }
