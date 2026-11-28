@@ -1500,4 +1500,127 @@ describe('LogMigrationService.apply & verify (Ticket #399)', () => {
       ])
     );
   });
+
+  it('apply forwards writeMode replace-tab and allowNonEmpty: true, and rejects mismatched targetMode override', async () => {
+    const inspection = makeApplyFixture({ target: readyTarget });
+    const writeLogBatch = vi.fn().mockResolvedValue({
+      spreadsheetId: readyTarget.spreadsheetId,
+      sheetName: 'Submittal Arch',
+      writtenRows: 1,
+      groupCount: 1,
+    });
+    const targetPort: DocumentLogTargetPort = {
+      resolveSpaceAndLog: vi.fn().mockResolvedValue(readyTarget),
+      loadAliasDictionaries: vi.fn().mockResolvedValue({ contacts: {}, vendors: {}, specs: {} }),
+      loadDocumentTypeSchema: vi.fn().mockResolvedValue(archSchemaSnapshot),
+      readTargetLogEntries: vi.fn().mockResolvedValue([
+        { rowNumber: 6, idGroup: '03 30 00-001-0', identityId: '03 30 00-001-0-260110-INC' },
+      ]),
+      writeLogBatch,
+      verifyLiveHydration: vi.fn().mockResolvedValue({
+        spreadsheetId: readyTarget.spreadsheetId,
+        sheetName: 'Submittal Arch',
+        entriesCount: 1,
+        warnings: [],
+        optionTableErrors: [],
+      }),
+    };
+
+    const service = new LogMigrationService({ readSpreadsheetGrid: vi.fn() }, targetPort);
+    const { plan } = await service.plan({
+      inspection,
+      basePlan: inspection.draftPlan,
+      refinements: { targetMode: 'replace-tab' },
+    });
+    const dryRunRes = await service.dryRun({ plan, inspection });
+    expect(dryRunRes.status).toBe('passed');
+
+    // Freshness gate rejects mismatched --mode
+    await expect(
+      service.apply({
+        plan,
+        inspection,
+        expectedWarningManifest: dryRunRes.manifest,
+        dryRunStatus: dryRunRes.status,
+        targetMode: 'merge',
+      })
+    ).rejects.toThrow(/targetMode/i);
+    expect(writeLogBatch).not.toHaveBeenCalled();
+
+    const applyRes = await service.apply({
+      plan,
+      inspection,
+      expectedWarningManifest: dryRunRes.manifest,
+      dryRunStatus: dryRunRes.status,
+      targetMode: 'replace-tab',
+    });
+
+    expect(applyRes.status).toBe('applied');
+    expect(writeLogBatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        writeMode: 'replace-tab',
+        allowNonEmpty: true,
+      })
+    );
+  });
+
+  it('apply on merge defaults configWriteMode to additive, forwards writeMode merge, and surfaces skippedRows/skippedIdentityIds', async () => {
+    const inspection = makeApplyFixture({ target: readyTarget });
+    const writeLogBatch = vi.fn().mockResolvedValue({
+      spreadsheetId: readyTarget.spreadsheetId,
+      sheetName: 'Submittal Arch',
+      writtenRows: 0,
+      skippedRows: 1,
+      skippedIdentityIds: ['03 30 00-001-0-260115-INC'],
+      groupCount: 0,
+    });
+    const targetPort: DocumentLogTargetPort = {
+      resolveSpaceAndLog: vi.fn().mockResolvedValue(readyTarget),
+      loadAliasDictionaries: vi.fn().mockResolvedValue({ contacts: {}, vendors: {}, specs: {} }),
+      loadDocumentTypeSchema: vi.fn().mockResolvedValue(archSchemaSnapshot),
+      readTargetLogEntries: vi.fn().mockResolvedValue([
+        { rowNumber: 6, idGroup: '03 30 00-001-0', identityId: '03 30 00-001-0-260115-INC' },
+      ]),
+      writeLogBatch,
+      verifyLiveHydration: vi.fn().mockResolvedValue({
+        spreadsheetId: readyTarget.spreadsheetId,
+        sheetName: 'Submittal Arch',
+        entriesCount: 1,
+        warnings: [],
+        optionTableErrors: [],
+      }),
+    };
+
+    const service = new LogMigrationService({ readSpreadsheetGrid: vi.fn() }, targetPort);
+    const { plan } = await service.plan({
+      inspection,
+      basePlan: inspection.draftPlan,
+      refinements: { targetMode: 'merge' },
+    });
+    expect(plan.configWriteMode).toBe('additive');
+
+    const dryRunRes = await service.dryRun({ plan, inspection });
+    expect(dryRunRes.status).toBe('passed');
+
+    const applyRes = await service.apply({
+      plan,
+      inspection,
+      expectedWarningManifest: dryRunRes.manifest,
+      dryRunStatus: dryRunRes.status,
+      targetMode: 'merge',
+    });
+
+    expect(applyRes.status).toBe('applied');
+    expect(applyRes.skippedRows).toBe(1);
+    expect(applyRes.skippedIdentityIds).toEqual(['03 30 00-001-0-260115-INC']);
+    expect(writeLogBatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        writeMode: 'merge',
+        allowNonEmpty: true,
+        optionWrites: expect.arrayContaining([
+          expect.objectContaining({ mode: 'additive' }),
+        ]),
+      })
+    );
+  });
 });

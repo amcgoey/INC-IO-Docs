@@ -491,6 +491,7 @@ export interface ApplyMigrationRequest {
   inspection: InspectMigrationResult;
   expectedWarningManifest: ExpectedWarningManifest;
   dryRunStatus?: 'passed' | 'blocked' | undefined;
+  targetMode?: TargetWriteMode | undefined;
   spaceNameOrId?: string | undefined;
   selectedLogId?: string | undefined;
 }
@@ -502,6 +503,8 @@ export interface ApplyMigrationResult {
   sheetName: string;
   createdNewLog: boolean;
   writtenRows: number;
+  skippedRows?: number | undefined;
+  skippedIdentityIds?: string[] | undefined;
   groupCount: number;
   verification: VerifyMigrationResult;
 }
@@ -552,6 +555,7 @@ export interface DocumentLogTargetPort {
       fileUri?: string | undefined;
     }>;
     allowNonEmpty?: boolean | undefined;
+    writeMode?: 'fresh' | 'replace-tab' | 'merge' | undefined;
     optionWrites?: Array<{
       sourceKey: string;
       mode: ConfigWriteMode;
@@ -561,6 +565,8 @@ export interface DocumentLogTargetPort {
     spreadsheetId: string;
     sheetName: string;
     writtenRows: number;
+    skippedRows?: number | undefined;
+    skippedIdentityIds?: string[] | undefined;
     groupCount: number;
   }>;
   verifyLiveHydration?(request: {

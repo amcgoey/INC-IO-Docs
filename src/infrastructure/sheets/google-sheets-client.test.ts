@@ -5352,4 +5352,287 @@ describe('GoogleSheetsClient', () => {
       expect(sleepMock).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('writeGroupedListBatch replace-tab and merge modes (Ticket #401)', () => {
+    const bulkTarget: PositiveTableTarget = {
+      spreadsheetId: 'sheet-abc-123',
+      sheetName: 'Log_Submittal_Arch',
+      rangeName: 'Log_Submittal_Arch!LogEntries',
+      extentMarker: '<--->',
+      groupDividerMarker: '---',
+    };
+
+    const bulkHeaders = ['Submittal No', 'Revision', 'Identity Id', 'Action', 'Link', 'Status'];
+
+    function createBulkSeededState(betweenRows: SimRow[]): SimSheetState {
+      const grid: SimRow[] = [
+        { style: 'title', cells: [toSimCell('Document Log')] }, // Row 1 (idx 0)
+        { style: 'spacer', cells: [] }, // Row 2 (idx 1)
+        { style: 'header', cells: bulkHeaders.map(toSimCell) }, // Row 3 (idx 2)
+        {
+          style: 'formula',
+          cells: [
+            toSimCell(''),
+            toSimCell(''),
+            { kind: 'formula', value: '=ARRAYFORMULA(...)', formattedValue: '' },
+            toSimCell(''),
+            toSimCell(''),
+            toSimCell(''),
+          ],
+        }, // Row 4 (idx 3)
+        { style: 'anchor', cells: bulkHeaders.map(() => toSimCell('<--->')) }, // Row 5 (idx 4)
+        ...betweenRows,
+        { style: 'anchor', cells: bulkHeaders.map(() => toSimCell('<--->')) }, // bottomAnchor
+      ];
+      return {
+        sheetId: 55,
+        title: 'Log_Submittal_Arch',
+        grid,
+        namedRange: {
+          name: 'Log_Submittal_Arch!LogEntries',
+          startRowIndex: 2,
+          endRowIndex: grid.length,
+          startColumnIndex: 0,
+          endColumnIndex: bulkHeaders.length,
+        },
+      };
+    }
+
+    it('writeMode replace-tab resets existing data rows and dividers to a single formatted placeholder row before bulk-writing sorted/grouped rows', async () => {
+      const state = createBulkSeededState([
+        {
+          style: 'existing-data-1',
+          cells: [toSimCell('01 00 00'), toSimCell('R0'), toSimCell(''), toSimCell('OLD_ACT'), toSimCell('https://old.example'), toSimCell('CLOSED')],
+        },
+        {
+          style: 'divider',
+          cells: [toSimCell('---')],
+        },
+        {
+          style: 'existing-data-2',
+          cells: [toSimCell('02 00 00'), toSimCell('R0'), toSimCell(''), toSimCell('OLD_ACT2'), toSimCell(''), toSimCell('OPEN')],
+        },
+      ]);
+      wireSimulator(state);
+
+      const client = new GoogleSheetsClient({
+        sheets: mockSheetsApi as unknown as sheets_v4.Sheets,
+      });
+
+      const result = await client.writeGroupedListBatch({
+        target: bulkTarget,
+        writeMode: 'replace-tab',
+        groupSortOrder: 'asc',
+        rowSortOrder: 'asc',
+        readOnlyColumns: ['Identity Id'],
+        rows: [
+          {
+            targetKeys: { groupKey: '09 29 00 R0', sortKey: '260201|ARC' },
+            rowData: {
+              'Submittal No': '09 29 00',
+              Revision: 'R0',
+              Action: 'APP',
+              Status: 'OPEN',
+            },
+          },
+        ],
+      });
+
+      expect(result.writtenRows).toBe(1);
+      expect(result.groupCount).toBe(1);
+      expect(mockSheetsApi.spreadsheets.batchUpdate).toHaveBeenCalledTimes(1);
+
+      // Should have: <---> (4), 09 29 00 (5), <---> (6) — old data & stale Link cleared!
+      expect(state.grid).toHaveLength(7);
+      expect(state.grid[4]?.cells.map((c) => c.value)).toEqual(bulkHeaders.map(() => '<--->'));
+      expect(state.grid[5]?.cells[0]?.value).toBe('09 29 00');
+      expect(state.grid[5]?.cells[3]?.value).toBe('APP');
+      expect(state.grid[5]?.cells[4]?.value ?? '').toBe(''); // stale Link from kept data row cleared!
+      expect(state.grid[5]?.cells[5]?.value).toBe('OPEN');
+      expect(state.grid[6]?.cells.map((c) => c.value)).toEqual(bulkHeaders.map(() => '<--->'));
+      expect(state.grid[3]?.cells[2]?.value).toBe('=ARRAYFORMULA(...)');
+    });
+
+    it('writeMode replace-tab with 0 rows resets existing data rows down to a single formatted blank placeholder row', async () => {
+      const state = createBulkSeededState([
+        {
+          style: 'existing-data-1',
+          cells: [toSimCell('01 00 00'), toSimCell('R0'), toSimCell(''), toSimCell('OLD_ACT'), toSimCell(''), toSimCell('CLOSED')],
+        },
+        {
+          style: 'divider',
+          cells: [toSimCell('---')],
+        },
+        {
+          style: 'existing-data-2',
+          cells: [toSimCell('02 00 00'), toSimCell('R0'), toSimCell(''), toSimCell('OLD_ACT2'), toSimCell(''), toSimCell('OPEN')],
+        },
+      ]);
+      wireSimulator(state);
+
+      const client = new GoogleSheetsClient({
+        sheets: mockSheetsApi as unknown as sheets_v4.Sheets,
+      });
+
+      const result = await client.writeGroupedListBatch({
+        target: bulkTarget,
+        writeMode: 'replace-tab',
+        readOnlyColumns: ['Identity Id'],
+        rows: [],
+      });
+
+      expect(result.writtenRows).toBe(0);
+      expect(result.groupCount).toBe(0);
+      expect(state.grid).toHaveLength(7);
+      expect(state.grid[4]?.cells.map((c) => c.value)).toEqual(bulkHeaders.map(() => '<--->'));
+      expect(state.grid[5]?.style).toBe('existing-data-1'); // single kept formatted placeholder row
+      expect(state.grid[5]?.cells.map((c) => c.value ?? '')).toEqual(['', '', '', '', '', '']);
+      expect(state.grid[6]?.cells.map((c) => c.value)).toEqual(bulkHeaders.map(() => '<--->'));
+    });
+
+    it('writeMode merge preserves existing target rows and inserts new rows into existing and new groups in sorted/grouped order', async () => {
+      const state = createBulkSeededState([
+        {
+          style: 'existing-03-row',
+          cells: [toSimCell('03 30 00'), toSimCell('R0'), toSimCell('03 30 00-R0-260110-CON'), toSimCell('REC'), toSimCell(''), toSimCell('OPEN')],
+        },
+        {
+          style: 'divider',
+          cells: [toSimCell('---')],
+        },
+        {
+          style: 'existing-09-row',
+          cells: [toSimCell('09 29 00'), toSimCell('R0'), toSimCell('09 29 00-R0-260201-ARC'), toSimCell('APP'), toSimCell(''), toSimCell('CLOSED')],
+        },
+      ]);
+      wireSimulator(state);
+
+      const client = new GoogleSheetsClient({
+        sheets: mockSheetsApi as unknown as sheets_v4.Sheets,
+      });
+
+      const result = await client.writeGroupedListBatch({
+        target: bulkTarget,
+        writeMode: 'merge',
+        groupSortOrder: 'asc',
+        rowSortOrder: 'asc',
+        readOnlyColumns: ['Identity Id'],
+        rowKeyExtractor: (row) => {
+          const subNo = String(row['Submittal No'] ?? '').trim();
+          const rev = String(row['Revision'] ?? '').trim();
+          const id = String(row['Identity Id'] ?? '').trim();
+          if (!subNo) return null;
+          const parts = id.split('-');
+          const sortKey = parts.length >= 4 ? `${parts[2]}|${parts[3]}` : id;
+          return { groupKey: `${subNo} ${rev}`, sortKey };
+        },
+        rows: [
+          // New group before 03 30 00 R0
+          {
+            targetKeys: { groupKey: '01 10 00 R0', sortKey: '260101|ARC' },
+            rowData: { 'Submittal No': '01 10 00', Revision: 'R0', Action: 'APP', Status: 'OPEN' },
+          },
+          // Inside existing group 03 30 00 R0, before 260110|CON
+          {
+            targetKeys: { groupKey: '03 30 00 R0', sortKey: '260105|ARC' },
+            rowData: { 'Submittal No': '03 30 00', Revision: 'R0', Action: 'APP', Status: 'OPEN' },
+          },
+          // New group between 03 30 00 R0 and 09 29 00 R0
+          {
+            targetKeys: { groupKey: '05 12 00 R0', sortKey: '260120|STR' },
+            rowData: { 'Submittal No': '05 12 00', Revision: 'R0', Action: 'REC', Status: 'OPEN' },
+          },
+          // New group after 09 29 00 R0
+          {
+            targetKeys: { groupKey: '11 00 00 R0', sortKey: '260301|MEC' },
+            rowData: { 'Submittal No': '11 00 00', Revision: 'R0', Action: 'APP', Status: 'CLOSED' },
+          },
+        ],
+      });
+
+      expect(result.writtenRows).toBe(4);
+      expect(result.groupCount).toBe(4);
+      expect(mockSheetsApi.spreadsheets.batchUpdate).toHaveBeenCalledTimes(1);
+
+      // Expected sheet rows between <---> (idx 4) and <---> (idx 14):
+      // 5: 01 10 00 (new)
+      // 6: ---
+      // 7: 03 30 00 (new, 260105|ARC)
+      // 8: 03 30 00 (existing-03-row preserved!)
+      // 9: ---
+      // 10: 05 12 00 (new)
+      // 11: ---
+      // 12: 09 29 00 (existing-09-row preserved!)
+      // 13: ---
+      // 14: 11 00 00 (new)
+      expect(state.grid).toHaveLength(16);
+      expect(state.grid[5]?.cells[0]?.value).toBe('01 10 00');
+      expect(state.grid[6]?.cells[0]?.value).toBe('---');
+      expect(state.grid[7]?.cells[0]?.value).toBe('03 30 00');
+      expect(state.grid[7]?.cells[3]?.value).toBe('APP');
+      expect(state.grid[8]?.style).toBe('existing-03-row');
+      expect(state.grid[8]?.cells[2]?.value).toBe('03 30 00-R0-260110-CON');
+      expect(state.grid[9]?.cells[0]?.value).toBe('---');
+      expect(state.grid[10]?.cells[0]?.value).toBe('05 12 00');
+      expect(state.grid[11]?.cells[0]?.value).toBe('---');
+      expect(state.grid[12]?.style).toBe('existing-09-row');
+      expect(state.grid[12]?.cells[2]?.value).toBe('09 29 00-R0-260201-ARC');
+      expect(state.grid[13]?.cells[0]?.value).toBe('---');
+      expect(state.grid[14]?.cells[0]?.value).toBe('11 00 00');
+      expect(state.grid[15]?.cells.map((c) => c.value)).toEqual(bulkHeaders.map(() => '<--->'));
+    });
+
+    it('writeMode merge on an empty table writes sorted/grouped rows via empty-log path', async () => {
+      const state = createBulkSeededState([{ style: 'blank', cells: [] }]);
+      wireSimulator(state);
+
+      const client = new GoogleSheetsClient({
+        sheets: mockSheetsApi as unknown as sheets_v4.Sheets,
+      });
+
+      const result = await client.writeGroupedListBatch({
+        target: bulkTarget,
+        writeMode: 'merge',
+        readOnlyColumns: ['Identity Id'],
+        rowKeyExtractor: () => null,
+        rows: [
+          {
+            targetKeys: { groupKey: '03 30 00 R0', sortKey: '260110|STR' },
+            rowData: { 'Submittal No': '03 30 00', Revision: 'R0', Action: 'APP', Status: 'OPEN' },
+          },
+        ],
+      });
+
+      expect(result.writtenRows).toBe(1);
+      expect(result.groupCount).toBe(1);
+      expect(state.grid[5]?.cells[0]?.value).toBe('03 30 00');
+    });
+
+    it('writeMode merge throws if existing data rows are present without rowKeyExtractor', async () => {
+      const state = createBulkSeededState([
+        {
+          style: 'existing-03-row',
+          cells: [toSimCell('03 30 00'), toSimCell('R0'), toSimCell('id1'), toSimCell('REC'), toSimCell(''), toSimCell('OPEN')],
+        },
+      ]);
+      wireSimulator(state);
+
+      const client = new GoogleSheetsClient({
+        sheets: mockSheetsApi as unknown as sheets_v4.Sheets,
+      });
+
+      await expect(
+        client.writeGroupedListBatch({
+          target: bulkTarget,
+          writeMode: 'merge',
+          rows: [
+            {
+              targetKeys: { groupKey: '09 29 00 R0', sortKey: '260201|ARC' },
+              rowData: { 'Submittal No': '09 29 00', Revision: 'R0', Status: 'OPEN' },
+            },
+          ],
+        })
+      ).rejects.toThrow(/rowKeyExtractor/i);
+    });
+  });
 });

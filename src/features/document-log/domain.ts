@@ -24,6 +24,8 @@ import {
   type LogOptionWriteTarget,
   type LogResolutionCandidate,
   type LogResolutionResult,
+  type LogRowKey,
+  type LogRowValues,
   type LogSchemaRegistryPort,
   type LogStoragePort,
   type LogTargetDocumentOptionTuple,
@@ -1950,6 +1952,94 @@ export class DocumentLogService implements DocumentLogPort, DocumentLogBulkAdmin
 
     const readOnlyColumnsSet = new Set<string>();
     const rows: WriteLogRowsBatchItem[] = [];
+    const writeMode = request.writeMode ?? (request.allowNonEmpty ? 'replace-tab' : 'fresh');
+    const allowNonEmpty =
+      request.allowNonEmpty ?? (writeMode === 'replace-tab' || writeMode === 'merge');
+
+    const existingIdentityIds = new Set<string>();
+    const skippedIdentityIds: string[] = [];
+    let rowKeyExtractor: ((row: LogRowValues) => LogRowKey | null) | undefined;
+
+    if (writeMode === 'merge') {
+      const readRes = await this.logStorage.readRows({
+        target: {
+          spreadsheetId,
+          sheetName: logSchema.target.sheetName,
+          rangeName: logSchema.target.rangeName,
+          extentMarker: logSchema.target.extentMarker,
+          groupDividerMarker: logSchema.target.groupDividerMarker,
+        },
+      });
+      const hydrate = buildLogRowHydrator({
+        documentTypeKey: request.documentTypeKey,
+        logSchema,
+        targetSchema,
+        templateEvaluator: this.templateEvaluator,
+        dynamicOptions,
+      });
+      const existingEntries = readRes.rows.map((r) => hydrate(r).entry);
+
+      if (optionWrites.length > 0 && logSchema.optionBindings) {
+        for (const ow of optionWrites) {
+          if (ow.mode !== 'replace') {
+            continue;
+          }
+          const matchedSourceKey = Object.entries(logSchema.optionBindings).find(
+            ([, binding]) => binding.sheetName === ow.sheetName && binding.rangeName === ow.rangeName
+          )?.[0];
+          if (!matchedSourceKey) {
+            continue;
+          }
+          const validKeys = new Set(
+            ow.items.map((item) => item.key.trim().toLowerCase()).filter((k) => k.length > 0)
+          );
+          for (const field of targetSchema.fields) {
+            if (field.options?.source !== matchedSourceKey) {
+              continue;
+            }
+            const keyProp = field.options.key ?? 'key';
+            for (const existingEntry of existingEntries) {
+              const rawVal = existingEntry.document.data[field.key];
+              if (rawVal === undefined || rawVal === null) {
+                continue;
+              }
+              let refKey = '';
+              if (typeof rawVal === 'string') {
+                refKey = rawVal.trim();
+              } else if (typeof rawVal === 'object') {
+                const record = rawVal as Record<string, unknown>;
+                const nested = record[keyProp] ?? record.key;
+                if (typeof nested === 'string') {
+                  refKey = nested.trim();
+                }
+              }
+              if (refKey.length > 0 && !validKeys.has(refKey.toLowerCase())) {
+                throw new DocumentLogConfigurationError(
+                  `Cannot replace "${matchedSourceKey}" on merge: retained target row ${existingEntry.rowNumber} references "${refKey}" in field "${field.key}", which would be orphaned.`
+                );
+              }
+            }
+          }
+        }
+      }
+
+      for (const existingEntry of existingEntries) {
+        const existingId = existingEntry.document.id?.trim();
+        if (existingId && existingId.length > 0) {
+          existingIdentityIds.add(existingId);
+        }
+      }
+
+      rowKeyExtractor = buildRowKeyExtractor({
+        logSchema,
+        targetSchema,
+        templateEvaluator: this.templateEvaluator,
+        dynamicOptions: effectiveDynamicOptions,
+      });
+    }
+
+    const identityIdTemplate =
+      typeof targetSchema.identity?.id === 'string' ? targetSchema.identity.id : undefined;
 
     for (let idx = 0; idx < request.items.length; idx++) {
       const item = request.items[idx]!;
@@ -1958,6 +2048,18 @@ export class DocumentLogService implements DocumentLogPort, DocumentLogBulkAdmin
         targetSchema,
         effectiveDynamicOptions
       );
+
+      if (writeMode === 'merge') {
+        const candidateId =
+          identityIdTemplate !== undefined
+            ? this.templateEvaluator.evaluate(identityIdTemplate, enrichedData).trim()
+            : (item.document.id?.trim() ?? '');
+        if (candidateId.length > 0 && existingIdentityIds.has(candidateId)) {
+          skippedIdentityIds.push(candidateId);
+          continue;
+        }
+      }
+
       const { rowData, readOnlyColumns } = mapDocumentToLogRow({
         document: item.document,
         logSchema,
@@ -2000,10 +2102,12 @@ export class DocumentLogService implements DocumentLogPort, DocumentLogBulkAdmin
         groupDividerMarker: logSchema.target.groupDividerMarker,
       },
       rows,
+      writeMode,
+      ...(rowKeyExtractor !== undefined ? { rowKeyExtractor } : {}),
       groupSortOrder: logSchema.grouping.groupSortOrder,
       rowSortOrder: logSchema.grouping.rowSortOrder,
       ...(readOnlyColumns.length > 0 ? { readOnlyColumns } : {}),
-      ...(request.allowNonEmpty !== undefined ? { allowNonEmpty: request.allowNonEmpty } : {}),
+      allowNonEmpty,
       ...(optionWrites.length > 0 ? { optionWrites } : {}),
       ...(templateSpreadsheetId !== undefined ? { templateSpreadsheetId } : {}),
     });
@@ -2015,6 +2119,7 @@ export class DocumentLogService implements DocumentLogPort, DocumentLogBulkAdmin
       sheetName: logSchema.target.sheetName,
       ...(batchResult.sheetId !== undefined ? { sheetId: batchResult.sheetId } : {}),
       writtenRows: batchResult.writtenRows,
+      ...(writeMode === 'merge' ? { skippedRows: skippedIdentityIds.length, skippedIdentityIds } : {}),
       groupCount: batchResult.groupCount,
       ...(batchResult.firstRowNumber !== undefined
         ? { firstRowNumber: batchResult.firstRowNumber }

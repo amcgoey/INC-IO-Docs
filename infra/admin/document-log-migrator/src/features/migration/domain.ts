@@ -1112,6 +1112,12 @@ export class LogMigrationService implements LogMigrationPort {
       );
     }
 
+    if (request.targetMode !== undefined && request.targetMode !== expectedWarningManifest.targetMode) {
+      throw new Error(
+        `Stale dry-run manifest: targetMode mismatch (requested "${request.targetMode}", manifest "${expectedWarningManifest.targetMode}"). Re-run dry-run.`
+      );
+    }
+
     const explicitLogId = request.selectedLogId ?? plan.targetSpreadsheetId;
     if (plan.targetMode === 'create') {
       if (expectedWarningManifest.targetSpreadsheetId !== null) {
@@ -1241,12 +1247,17 @@ export class LogMigrationService implements LogMigrationPort {
       };
     });
 
+    const writeMode: 'fresh' | 'replace-tab' | 'merge' =
+      plan.targetMode === 'create' ? 'fresh' : plan.targetMode;
+    const allowNonEmpty = writeMode === 'replace-tab' || writeMode === 'merge';
+
     const writeResult = await this.targetPort.writeLogBatch({
       documentTypeKey: plan.documentTypeKey,
       space: targetSpace,
       selectedLogId: targetSpreadsheetId,
       items,
-      allowNonEmpty: false,
+      writeMode,
+      allowNonEmpty,
       ...(optionWrites.length > 0 ? { optionWrites } : {}),
     });
 
@@ -1268,6 +1279,10 @@ export class LogMigrationService implements LogMigrationPort {
       sheetName: writeResult.sheetName,
       createdNewLog,
       writtenRows: writeResult.writtenRows,
+      ...(writeResult.skippedRows !== undefined ? { skippedRows: writeResult.skippedRows } : {}),
+      ...(writeResult.skippedIdentityIds !== undefined
+        ? { skippedIdentityIds: writeResult.skippedIdentityIds }
+        : {}),
       groupCount: writeResult.groupCount,
       verification,
     };

@@ -125,6 +125,8 @@ export interface WriteGroupedListBatchRow {
 export interface WriteGroupedListBatchRequest {
   target: PositiveTableTarget;
   rows: readonly WriteGroupedListBatchRow[];
+  writeMode?: 'fresh' | 'replace-tab' | 'merge' | undefined;
+  rowKeyExtractor?: ((row: RowRecord) => RowKey | null) | undefined;
   groupSortOrder?: 'asc' | 'desc' | undefined;
   rowSortOrder?: 'asc' | 'desc' | undefined;
   readOnlyColumns?: string[] | undefined;
