@@ -1,4 +1,6 @@
 import * as path from 'node:path';
+import { Type, type Static, type TSchema } from '@sinclair/typebox';
+import { Value } from '@sinclair/typebox/value';
 import { AppManifestProvider } from '../../../../../src/infrastructure/manifest/app-manifest-provider';
 import { GoogleDriveClient } from '../../../../../src/infrastructure/drive/drive-client';
 import { GoogleSheetsClient } from '../../../../../src/infrastructure/sheets/google-sheets-client';
@@ -10,6 +12,34 @@ import { LegacySheetsReaderAdapter } from '../features/migration/adapters/legacy
 import { DocumentLogTargetAdapter } from '../features/migration/adapters/document-log-target.adapter';
 import { createAdcAuth } from '../infrastructure/adc-auth';
 import { loadAliasDictionariesFromManifest } from '../infrastructure/alias-dictionary';
+
+export const ManifestSpaceTypesSliceSchema = Type.Object({
+  DocumentSpaceTypes: Type.Optional(
+    Type.Array(
+      Type.Object({
+        id: Type.Optional(Type.String()),
+      })
+    )
+  ),
+});
+
+export const ManifestAliasesSliceSchema = Type.Object({
+  aliases: Type.Optional(Type.Record(Type.String(), Type.String())),
+});
+
+export function validateManifestSlice<T extends TSchema>(
+  raw: unknown,
+  schema: T,
+  sliceName: string
+): Static<T> {
+  if (!Value.Check(schema, raw)) {
+    const errors = [...Value.Errors(schema, raw)]
+      .map((e) => `${e.path}: ${e.message}`)
+      .join(', ');
+    throw new Error(`Invalid manifest ${sliceName}: ${errors}`);
+  }
+  return raw;
+}
 
 export interface MigrationCliWiringOptions {
   manifestPath?: string | undefined;
@@ -53,9 +83,11 @@ export function createMigrationCliWiring(
   const spaceLookup = {
     async findSpace(spaceNameOrId: string): Promise<TargetSpaceSummary | undefined> {
       await spaceWiring.documentSpaceService.initialize();
-      const manifest = (await manifestProvider.getRawManifest()) as {
-        DocumentSpaceTypes?: Array<{ id?: string }>;
-      };
+      const manifest = validateManifestSlice(
+        await manifestProvider.getRawManifest(),
+        ManifestSpaceTypesSliceSchema,
+        'DocumentSpaceTypes'
+      );
       const spaceTypes = manifest.DocumentSpaceTypes ?? [];
       const queryLower = spaceNameOrId.trim().toLowerCase();
 
@@ -88,9 +120,11 @@ export function createMigrationCliWiring(
     spaceLookup,
     logWiring.documentLogService,
     async (sourceKeys) => {
-      const manifest = (await manifestProvider.getRawManifest()) as {
-        aliases?: Record<string, string>;
-      };
+      const manifest = validateManifestSlice(
+        await manifestProvider.getRawManifest(),
+        ManifestAliasesSliceSchema,
+        'aliases'
+      );
       return loadAliasDictionariesFromManifest(manifestPath, manifest.aliases, sourceKeys);
     },
     logWiring.logSchemaRegistry,
