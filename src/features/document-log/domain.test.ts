@@ -1864,6 +1864,71 @@ describe('DocumentLogService', () => {
         })
       );
     });
+
+    it('computes distinct contact-suffixed targetKeys and preserves chronological + contact tie-break ordering for same-day multi-consultant referrals', async () => {
+      const insertRow = vi.fn().mockResolvedValue({ rowNumber: 7, action: 'inserted' });
+      const archWithContactSchema: LogTargetDocumentSchema = {
+        ...targetSchema,
+        options: {
+          ...targetSchema.options,
+          actions: [
+            { key: 'REC', name: 'Received', order: '1' },
+            { key: 'REF', name: 'Referred', order: '2' },
+          ],
+          contacts: [
+            { key: 'PST', name: 'Structural Engineer' },
+            { key: 'SME', name: 'MEP Engineer' },
+            { key: 'LMD', name: 'Lighting Designer' },
+          ],
+        },
+        identity: {
+          idGroup: '{{section}}-{{number}}',
+          idDocument: '{{section}}-{{number}}-{{revision}}',
+          id: '{{section}}-{{number}}-{{revision}}-{{date}}-{{action.order}}-{{contact.key}}',
+        },
+      };
+
+      const { service } = createService({
+        storage: { insertRow },
+        registry: {
+          getTargetSchema: vi.fn().mockReturnValue(archWithContactSchema),
+        },
+      });
+
+      const referrals = ['PST', 'SME', 'LMD'];
+      for (const contact of referrals) {
+        await service.writeLog({
+          document: {
+            type: 'submittal-arch',
+            data: {
+              status: 'Open',
+              section: '071200',
+              number: '001',
+              revision: '0',
+              title: 'Waterproofing',
+              date: '260205',
+              contact,
+              action: 'REF',
+            },
+          },
+          selectedLogId: 'log-multi-ref',
+        });
+      }
+
+      const sortKeys = insertRow.mock.calls.map(
+        (call) => (call[0] as { targetKeys: { sortKey: string } }).targetKeys.sortKey
+      );
+      expect(sortKeys).toEqual([
+        '071200-001-0-260205-2-PST',
+        '071200-001-0-260205-2-SME',
+        '071200-001-0-260205-2-LMD',
+      ]);
+      expect([...sortKeys].sort()).toEqual([
+        '071200-001-0-260205-2-LMD',
+        '071200-001-0-260205-2-PST',
+        '071200-001-0-260205-2-SME',
+      ]);
+    });
   });
 
   describe('requiresDocumentLog and queryUiContext', () => {
