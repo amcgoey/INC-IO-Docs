@@ -95,3 +95,23 @@ export async function writeDryRunScratchArtifacts(params: {
   ]);
   return { reportPath, manifestPath };
 }
+
+export async function writeApplyScratchArtifact(params: {
+  workspaceDir: string;
+  applyResult: unknown;
+}): Promise<{ applyResultPath: string }> {
+  await fs.mkdir(params.workspaceDir, { recursive: true });
+  const applyResultPath = path.join(params.workspaceDir, 'apply-result.json');
+  await fs.writeFile(applyResultPath, JSON.stringify(params.applyResult, null, 2) + '\n', 'utf-8');
+  return { applyResultPath };
+}
+
+export async function writeVerifyScratchArtifact(params: {
+  workspaceDir: string;
+  verifyResult: unknown;
+}): Promise<{ verifyResultPath: string }> {
+  await fs.mkdir(params.workspaceDir, { recursive: true });
+  const verifyResultPath = path.join(params.workspaceDir, 'verify-result.json');
+  await fs.writeFile(verifyResultPath, JSON.stringify(params.verifyResult, null, 2) + '\n', 'utf-8');
+  return { verifyResultPath };
+}

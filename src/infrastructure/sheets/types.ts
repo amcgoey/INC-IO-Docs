@@ -110,6 +110,30 @@ export interface InsertPositiveGroupedRowRequest {
   templateSpreadsheetId?: string | undefined;
 }
 
+export interface WriteGroupedListBatchRow {
+  rowData: Record<string, SheetCellInput>;
+  targetKeys: RowKey;
+}
+
+export interface WriteGroupedListBatchRequest {
+  target: PositiveTableTarget;
+  rows: readonly WriteGroupedListBatchRow[];
+  groupSortOrder?: 'asc' | 'desc' | undefined;
+  rowSortOrder?: 'asc' | 'desc' | undefined;
+  readOnlyColumns?: string[] | undefined;
+  allowNonEmpty?: boolean | undefined;
+  optionWrites?: readonly OptionTableWriteTarget[] | undefined;
+  templateSpreadsheetId?: string | undefined;
+}
+
+export interface WriteGroupedListBatchResult {
+  writtenRows: number;
+  groupCount: number;
+  sheetId?: number | undefined;
+  firstRowNumber?: number | undefined;
+  lastRowNumber?: number | undefined;
+}
+
 export const ReadNamedRangeRequestSchema = NamedRangeTargetSchema;
 export type ReadNamedRangeRequest = Static<typeof ReadNamedRangeRequestSchema>;
 
@@ -215,6 +239,9 @@ export type ReadGridResult = Static<typeof ReadGridResultSchema>;
 export interface SheetsClient {
   readTable(request: ReadPositiveTableRequest): Promise<PositiveTableReadResult>;
   insertIntoGroupedList(request: InsertPositiveGroupedRowRequest): Promise<InsertGroupedRowResult>;
+  writeGroupedListBatch?(
+    request: WriteGroupedListBatchRequest
+  ): Promise<WriteGroupedListBatchResult>;
   readNamedRange(request: ReadNamedRangeRequest): Promise<CellValue[][]>;
   readNamedRangesBatch?(
     request: ReadNamedRangesBatchRequest,

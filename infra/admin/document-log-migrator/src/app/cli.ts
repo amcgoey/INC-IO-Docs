@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import type {
   ConfigWriteMode,
   DraftMigrationPlan,
+  ExpectedWarningManifest,
   InspectMigrationResult,
   MigrationPlan,
   MigrationPlanRefinements,
@@ -12,9 +13,11 @@ import {
   fileExists,
   readJsonFile,
   resolveProjectWorkspaceDir,
+  writeApplyScratchArtifact,
   writeDryRunScratchArtifacts,
   writeInspectScratchArtifacts,
   writePlanScratchArtifact,
+  writeVerifyScratchArtifact,
 } from '../infrastructure/scratch-workspace';
 
 type ParsedCliArgs =
@@ -39,7 +42,7 @@ type ParsedCliArgs =
       scratchRootDir: string;
     }
   | {
-      command: 'dry-run';
+      command: 'dry-run' | 'apply' | 'verify';
       workspaceDir?: string | undefined;
       projectSlug?: string | undefined;
       spaceNameOrId?: string | undefined;
@@ -166,7 +169,7 @@ function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     };
   }
 
-  if (command === 'dry-run') {
+  if (command === 'dry-run' || command === 'apply' || command === 'verify') {
     let workspaceDir: string | undefined;
     let projectSlug: string | undefined;
     let spaceNameOrId: string | undefined;
@@ -217,7 +220,7 @@ function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   }
 
   throw new Error(
-    `Unsupported or missing command "${command ?? ''}". Supported commands: inspect, plan, dry-run.`
+    `Unsupported or missing command "${command ?? ''}". Supported commands: inspect, plan, dry-run, apply, verify.`
   );
 }
 
@@ -326,6 +329,82 @@ export async function runMigratorCli(argv: readonly string[]): Promise<void> {
   }
 
   const plan = await readJsonFile<MigrationPlan>(path.join(workspaceDir, 'plan.json'));
+
+  if (args.command === 'apply') {
+    const expectedWarningManifest = await readJsonFile<ExpectedWarningManifest>(
+      path.join(workspaceDir, 'expected-warnings.manifest.json')
+    );
+    const applyResult = await logMigrationPort.apply({
+      plan,
+      inspection,
+      expectedWarningManifest,
+      ...(args.spaceNameOrId !== undefined ? { spaceNameOrId: args.spaceNameOrId } : {}),
+      ...(args.selectedLogId !== undefined ? { selectedLogId: args.selectedLogId } : {}),
+    });
+
+    const artifacts = await writeApplyScratchArtifact({
+      workspaceDir,
+      applyResult,
+    });
+
+    if (applyResult.status !== 'applied') {
+      process.exitCode = 1;
+    }
+
+    console.log(
+      JSON.stringify(
+        {
+          ...applyResult,
+          artifacts,
+        },
+        null,
+        2
+      )
+    );
+    return;
+  }
+
+  if (args.command === 'verify') {
+    const expectedWarningManifest = await readJsonFile<ExpectedWarningManifest>(
+      path.join(workspaceDir, 'expected-warnings.manifest.json')
+    );
+    const verifyResult = await logMigrationPort.verify({
+      documentTypeKey: plan.documentTypeKey,
+      spaceNameOrId:
+        args.spaceNameOrId ??
+        plan.targetSpaceId ??
+        (inspection.target.status !== 'missing_space' && inspection.target.status !== 'error'
+          ? inspection.target.space.id
+          : undefined),
+      selectedLogId:
+        args.selectedLogId ??
+        expectedWarningManifest.targetSpreadsheetId ??
+        plan.targetSpreadsheetId,
+      expectedWarningManifest,
+    });
+
+    const artifacts = await writeVerifyScratchArtifact({
+      workspaceDir,
+      verifyResult,
+    });
+
+    if (verifyResult.status !== 'passed') {
+      process.exitCode = 1;
+    }
+
+    console.log(
+      JSON.stringify(
+        {
+          ...verifyResult,
+          artifacts,
+        },
+        null,
+        2
+      )
+    );
+    return;
+  }
+
   const dryRun = await logMigrationPort.dryRun({
     plan,
     inspection,

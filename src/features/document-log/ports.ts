@@ -622,8 +622,33 @@ export const ReadNamedRangeEntrySchema = Type.Union([
 ]);
 export type ReadNamedRangeEntry = Static<typeof ReadNamedRangeEntrySchema>;
 
+export interface WriteLogRowsBatchItem {
+  rowData: Record<string, LogCellInput>;
+  targetKeys: LogRowKey;
+}
+
+export interface WriteLogRowsBatchRequest {
+  target: LogStorageTarget;
+  rows: readonly WriteLogRowsBatchItem[];
+  groupSortOrder?: DocumentLogSortOrder | undefined;
+  rowSortOrder?: DocumentLogSortOrder | undefined;
+  readOnlyColumns?: string[] | undefined;
+  allowNonEmpty?: boolean | undefined;
+  optionWrites?: readonly LogOptionWriteTarget[] | undefined;
+  templateSpreadsheetId?: string | undefined;
+}
+
+export interface WriteLogRowsBatchResult {
+  writtenRows: number;
+  groupCount: number;
+  sheetId?: number | undefined;
+  firstRowNumber?: number | undefined;
+  lastRowNumber?: number | undefined;
+}
+
 export interface LogStoragePort {
   insertRow(request: InsertLogRowRequest): Promise<InsertLogRowResult>;
+  writeRowsBatch?(request: WriteLogRowsBatchRequest): Promise<WriteLogRowsBatchResult>;
   readRows(request: ReadLogRowsRequest): Promise<ReadLogRowsResult>;
   readNamedRanges?(
     request: ReadNamedRangesRequest,
@@ -800,4 +825,43 @@ export interface DocumentLogPort {
     options?: DocumentLogOperationOptions
   ): Promise<ReadOptionTablesResult>;
   writeLog(request: WriteDocumentLogRequest): Promise<WriteDocumentLogResult>;
+}
+
+// --- Segregated Bulk Admin Driving Port ---
+
+export const WriteDocumentLogBatchItemSchema = Type.Object({
+  document: DocumentLogDocumentSchema,
+  fileUri: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+});
+export type WriteDocumentLogBatchItem = Static<typeof WriteDocumentLogBatchItemSchema>;
+
+export const WriteDocumentLogBatchRequestSchema = Type.Object({
+  documentTypeKey: Type.String({ minLength: 1 }),
+  space: DocumentLogSpaceSchema,
+  selectedLogId: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+  items: Type.Array(WriteDocumentLogBatchItemSchema),
+  allowNonEmpty: Type.Optional(Type.Union([Type.Boolean(), Type.Undefined()])),
+  optionWrites: Type.Optional(
+    Type.Union([Type.Array(LogOptionWriteTargetSchema), Type.Undefined()])
+  ),
+});
+export type WriteDocumentLogBatchRequest = Static<typeof WriteDocumentLogBatchRequestSchema>;
+
+export const WriteDocumentLogBatchResultSchema = Type.Object({
+  spreadsheetId: Type.String({ minLength: 1 }),
+  sheetName: Type.String({ minLength: 1 }),
+  sheetId: Type.Optional(Type.Union([Type.Number(), Type.Undefined()])),
+  writtenRows: Type.Number(),
+  groupCount: Type.Number(),
+  firstRowNumber: Type.Optional(Type.Union([Type.Number(), Type.Undefined()])),
+  lastRowNumber: Type.Optional(Type.Union([Type.Number(), Type.Undefined()])),
+});
+export type WriteDocumentLogBatchResult = Static<typeof WriteDocumentLogBatchResultSchema>;
+
+/**
+ * Segregated administrative port for bulk DocumentLog writes.
+ * Kept strictly off runtime `DocumentLogPort`.
+ */
+export interface DocumentLogBulkAdminPort {
+  writeLogBatch(request: WriteDocumentLogBatchRequest): Promise<WriteDocumentLogBatchResult>;
 }

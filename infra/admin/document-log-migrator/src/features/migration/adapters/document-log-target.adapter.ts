@@ -1,4 +1,5 @@
 import type {
+  DocumentLogBulkAdminPort,
   DocumentLogPort,
   DocumentLogSpace,
   LogResolutionResult,
@@ -8,6 +9,7 @@ import type {
 import type {
   DocumentLogTargetPort,
   DocumentTypeSchemaSnapshot,
+  RowHydrationWarningSummary,
   TargetLogEntrySummary,
   TargetLogResolution,
   TargetOptionTuple,
@@ -19,7 +21,7 @@ export interface TargetSpaceLookupPort {
 }
 
 export type TargetDocumentLogPort = Pick<DocumentLogPort, 'resolveLog' | 'readOptionTables'> &
-  Partial<Pick<DocumentLogPort, 'readLog'>>;
+  Partial<Pick<DocumentLogPort, 'readLog' | 'copyLog'>>;
 
 export type TargetLogSchemaRegistryPort = Pick<
   LogSchemaRegistryPort,
@@ -39,7 +41,8 @@ export class DocumentLogTargetAdapter implements DocumentLogTargetPort {
     private readonly spaceLookup: TargetSpaceLookupPort,
     private readonly documentLogPort: TargetDocumentLogPort,
     private readonly aliasLoader: AliasDictionaryLoader,
-    private readonly schemaRegistry?: TargetLogSchemaRegistryPort | undefined
+    private readonly schemaRegistry?: TargetLogSchemaRegistryPort | undefined,
+    private readonly bulkAdminPort?: DocumentLogBulkAdminPort | undefined
   ) {}
 
   async resolveSpaceAndLog(request: {
@@ -233,5 +236,145 @@ export class DocumentLogTargetAdapter implements DocumentLogTargetPort {
       identityId: entry.document.id ?? null,
       idGroup: entry.document.idGroup ?? null,
     }));
+  }
+
+  async provisionFreshLog(request: {
+    space: TargetSpaceSummary;
+  }): Promise<{ created: boolean; spreadsheetId: string; logName: string }> {
+    if (!this.documentLogPort.copyLog) {
+      throw new Error('DocumentLogPort.copyLog is not available.');
+    }
+    const res = await this.documentLogPort.copyLog({
+      id: request.space.id,
+      typeId: request.space.typeId,
+      name: request.space.name,
+      abstractStorageId: request.space.abstractStorageId,
+    });
+    return {
+      created: res.created,
+      spreadsheetId: res.candidate.id,
+      logName: res.candidate.name,
+    };
+  }
+
+  async writeLogBatch(request: {
+    documentTypeKey: string;
+    space: TargetSpaceSummary;
+    selectedLogId: string;
+    items: Array<{
+      document: {
+        type: string;
+        space: TargetSpaceSummary;
+        data: Record<string, unknown>;
+      };
+      fileUri?: string | undefined;
+    }>;
+    allowNonEmpty?: boolean | undefined;
+  }): Promise<{
+    spreadsheetId: string;
+    sheetName: string;
+    writtenRows: number;
+    groupCount: number;
+  }> {
+    if (!this.bulkAdminPort) {
+      throw new Error('DocumentLogBulkAdminPort is not wired.');
+    }
+    const res = await this.bulkAdminPort.writeLogBatch({
+      documentTypeKey: request.documentTypeKey,
+      space: {
+        id: request.space.id,
+        typeId: request.space.typeId,
+        name: request.space.name,
+        abstractStorageId: request.space.abstractStorageId,
+      },
+      selectedLogId: request.selectedLogId,
+      items: request.items.map((item) => ({
+        document: {
+          type: item.document.type,
+          space: {
+            id: item.document.space.id,
+            typeId: item.document.space.typeId,
+            name: item.document.space.name,
+            abstractStorageId: item.document.space.abstractStorageId,
+          },
+          data: item.document.data,
+        },
+        ...(item.fileUri !== undefined ? { fileUri: item.fileUri } : {}),
+      })),
+      ...(request.allowNonEmpty !== undefined ? { allowNonEmpty: request.allowNonEmpty } : {}),
+    });
+    return {
+      spreadsheetId: res.spreadsheetId,
+      sheetName: res.sheetName,
+      writtenRows: res.writtenRows,
+      groupCount: res.groupCount,
+    };
+  }
+
+  async verifyLiveHydration(request: {
+    documentTypeKey: string;
+    space: TargetSpaceSummary;
+    selectedLogId: string;
+  }): Promise<{
+    spreadsheetId: string;
+    sheetName: string;
+    entriesCount: number;
+    warnings: RowHydrationWarningSummary[];
+    optionTableErrors: Array<{ sourceKey: string; errorMessage: string }>;
+  }> {
+    if (!this.documentLogPort.readOptionTables) {
+      throw new Error('DocumentLogPort.readOptionTables is not available.');
+    }
+    if (!this.documentLogPort.readLog) {
+      throw new Error('DocumentLogPort.readLog is not available.');
+    }
+
+    const logSpace: DocumentLogSpace = {
+      id: request.space.id,
+      typeId: request.space.typeId,
+      name: request.space.name,
+      abstractStorageId: request.space.abstractStorageId,
+    };
+
+    const optionResult = await this.documentLogPort.readOptionTables({
+      documentTypeKey: request.documentTypeKey,
+      space: logSpace,
+      selectedLogId: request.selectedLogId,
+    });
+
+    const optionTableErrors: Array<{ sourceKey: string; errorMessage: string }> = [];
+    if (optionResult.status === 'ready') {
+      for (const [sourceKey, tableRes] of Object.entries(optionResult.tables)) {
+        if (tableRes.status === 'config_error') {
+          optionTableErrors.push({
+            sourceKey,
+            errorMessage: tableRes.errorMessage,
+          });
+        }
+      }
+    } else {
+      optionTableErrors.push({
+        sourceKey: '*',
+        errorMessage: `readOptionTables returned status "${optionResult.status}".`,
+      });
+    }
+
+    const readResult = await this.documentLogPort.readLog({
+      documentTypeKey: request.documentTypeKey,
+      space: logSpace,
+      selectedLogId: request.selectedLogId,
+    });
+
+    return {
+      spreadsheetId: readResult.spreadsheetId,
+      sheetName: readResult.sheetName,
+      entriesCount: readResult.entries.length,
+      warnings: readResult.warnings.map((w) => ({
+        rowNumber: w.rowNumber,
+        ...(w.field !== undefined ? { field: w.field } : {}),
+        message: w.message,
+      })),
+      optionTableErrors,
+    };
   }
 }
