@@ -637,6 +637,8 @@ export interface WriteLogRowsBatchItem {
 export interface WriteLogRowsBatchRequest {
   target: LogStorageTarget;
   rows: readonly WriteLogRowsBatchItem[];
+  writeMode?: 'fresh' | 'replace-tab' | 'merge' | undefined;
+  rowKeyExtractor?: ((row: LogRowValues) => LogRowKey | null) | undefined;
   groupSortOrder?: DocumentLogSortOrder | undefined;
   rowSortOrder?: DocumentLogSortOrder | undefined;
   readOnlyColumns?: string[] | undefined;
@@ -842,11 +844,19 @@ export const WriteDocumentLogBatchItemSchema = Type.Object({
 });
 export type WriteDocumentLogBatchItem = Static<typeof WriteDocumentLogBatchItemSchema>;
 
+export const WriteDocumentLogBatchModeSchema = Type.Union([
+  Type.Literal('fresh'),
+  Type.Literal('replace-tab'),
+  Type.Literal('merge'),
+]);
+export type WriteDocumentLogBatchMode = Static<typeof WriteDocumentLogBatchModeSchema>;
+
 export const WriteDocumentLogBatchRequestSchema = Type.Object({
   documentTypeKey: Type.String({ minLength: 1 }),
   space: DocumentLogSpaceSchema,
   selectedLogId: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
   items: Type.Array(WriteDocumentLogBatchItemSchema),
+  writeMode: Type.Optional(Type.Union([WriteDocumentLogBatchModeSchema, Type.Undefined()])),
   allowNonEmpty: Type.Optional(Type.Union([Type.Boolean(), Type.Undefined()])),
   optionWrites: Type.Optional(
     Type.Union([Type.Array(LogOptionWriteTargetSchema), Type.Undefined()])
@@ -859,6 +869,8 @@ export const WriteDocumentLogBatchResultSchema = Type.Object({
   sheetName: Type.String({ minLength: 1 }),
   sheetId: Type.Optional(Type.Union([Type.Number(), Type.Undefined()])),
   writtenRows: Type.Number(),
+  skippedRows: Type.Optional(Type.Union([Type.Number(), Type.Undefined()])),
+  skippedIdentityIds: Type.Optional(Type.Union([Type.Array(Type.String()), Type.Undefined()])),
   groupCount: Type.Number(),
   firstRowNumber: Type.Optional(Type.Union([Type.Number(), Type.Undefined()])),
   lastRowNumber: Type.Optional(Type.Union([Type.Number(), Type.Undefined()])),

@@ -47,11 +47,14 @@ type ParsedCliArgs =
       projectSlug?: string | undefined;
       spaceNameOrId?: string | undefined;
       selectedLogId?: string | undefined;
+      targetMode?: TargetWriteMode | undefined;
       manifestPath?: string | undefined;
       scratchRootDir: string;
     };
 
-function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
+const VALID_TARGET_MODES: readonly TargetWriteMode[] = ['create', 'fresh', 'replace-tab', 'merge'];
+
+export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   const [command, ...rest] = argv;
   const defaultScratchRootDir = path.resolve(process.cwd(), 'scratch/document-log-migrator');
 
@@ -174,6 +177,7 @@ function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     let projectSlug: string | undefined;
     let spaceNameOrId: string | undefined;
     let selectedLogId: string | undefined;
+    let targetMode: TargetWriteMode | undefined;
     let manifestPath: string | undefined;
     let scratchRootDir = defaultScratchRootDir;
 
@@ -197,6 +201,14 @@ function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
         case '--log-id':
           selectedLogId = value;
           break;
+        case '--mode':
+          if (!VALID_TARGET_MODES.includes(value as TargetWriteMode)) {
+            throw new Error(
+              `Invalid --mode "${value}". Expected one of: ${VALID_TARGET_MODES.join(', ')}.`
+            );
+          }
+          targetMode = value as TargetWriteMode;
+          break;
         case '--manifest':
           manifestPath = path.resolve(value);
           break;
@@ -214,6 +226,7 @@ function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
       ...(projectSlug !== undefined ? { projectSlug } : {}),
       ...(spaceNameOrId !== undefined ? { spaceNameOrId } : {}),
       ...(selectedLogId !== undefined ? { selectedLogId } : {}),
+      ...(targetMode !== undefined ? { targetMode } : {}),
       ...(manifestPath !== undefined ? { manifestPath } : {}),
       scratchRootDir,
     };
@@ -338,6 +351,7 @@ export async function runMigratorCli(argv: readonly string[]): Promise<void> {
       plan,
       inspection,
       expectedWarningManifest,
+      ...(args.targetMode !== undefined ? { targetMode: args.targetMode } : {}),
       ...(args.spaceNameOrId !== undefined ? { spaceNameOrId: args.spaceNameOrId } : {}),
       ...(args.selectedLogId !== undefined ? { selectedLogId: args.selectedLogId } : {}),
     });

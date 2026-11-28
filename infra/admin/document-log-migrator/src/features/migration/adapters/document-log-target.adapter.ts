@@ -273,6 +273,7 @@ export class DocumentLogTargetAdapter implements DocumentLogTargetPort {
       fileUri?: string | undefined;
     }>;
     allowNonEmpty?: boolean | undefined;
+    writeMode?: 'fresh' | 'replace-tab' | 'merge' | undefined;
     optionWrites?: Array<{
       sourceKey: string;
       mode: ConfigWriteMode;
@@ -282,6 +283,8 @@ export class DocumentLogTargetAdapter implements DocumentLogTargetPort {
     spreadsheetId: string;
     sheetName: string;
     writtenRows: number;
+    skippedRows?: number | undefined;
+    skippedIdentityIds?: string[] | undefined;
     groupCount: number;
   }> {
     if (!this.bulkAdminPort) {
@@ -347,12 +350,17 @@ export class DocumentLogTargetAdapter implements DocumentLogTargetPort {
         ...(item.fileUri !== undefined ? { fileUri: item.fileUri } : {}),
       })),
       ...(request.allowNonEmpty !== undefined ? { allowNonEmpty: request.allowNonEmpty } : {}),
+      ...(request.writeMode !== undefined ? { writeMode: request.writeMode } : {}),
       ...(mappedOptionWrites !== undefined ? { optionWrites: mappedOptionWrites } : {}),
     });
     return {
       spreadsheetId: res.spreadsheetId,
       sheetName: res.sheetName,
       writtenRows: res.writtenRows,
+      ...(res.skippedRows !== undefined ? { skippedRows: res.skippedRows } : {}),
+      ...(res.skippedIdentityIds !== undefined
+        ? { skippedIdentityIds: res.skippedIdentityIds }
+        : {}),
       groupCount: res.groupCount,
     };
   }

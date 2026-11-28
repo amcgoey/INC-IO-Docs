@@ -311,4 +311,50 @@ describe('DocumentLogTargetAdapter', () => {
       })
     );
   });
+
+  it('forwards writeMode and returns skippedRows and skippedIdentityIds from bulkAdminPort.writeLogBatch', async () => {
+    const bulkAdminPort = {
+      writeLogBatch: vi.fn().mockResolvedValue({
+        spreadsheetId: 'log-1',
+        sheetName: 'Log_Submittal_Arch',
+        writtenRows: 2,
+        skippedRows: 1,
+        skippedIdentityIds: ['03 30 00-001-0-260115-INC'],
+        groupCount: 1,
+      }),
+    };
+
+    const adapter = new DocumentLogTargetAdapter(
+      {
+        findSpace: vi.fn(),
+      },
+      {
+        resolveLog: vi.fn(),
+        copyLog: vi.fn(),
+        readOptionTables: vi.fn(),
+        readLog: vi.fn(),
+      },
+      vi.fn(),
+      undefined,
+      bulkAdminPort
+    );
+
+    const res = await adapter.writeLogBatch({
+      documentTypeKey: 'submittal-arch',
+      space,
+      selectedLogId: 'log-1',
+      items: [],
+      writeMode: 'merge',
+      allowNonEmpty: true,
+    });
+
+    expect(bulkAdminPort.writeLogBatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        writeMode: 'merge',
+        allowNonEmpty: true,
+      })
+    );
+    expect(res.skippedRows).toBe(1);
+    expect(res.skippedIdentityIds).toEqual(['03 30 00-001-0-260115-INC']);
+  });
 });

@@ -353,6 +353,10 @@ function createSheetsStorageAdapter(sheetsClient: SheetsClient): LogStoragePort 
                   rowData: r.rowData,
                   targetKeys: r.targetKeys,
                 })),
+                ...(request.writeMode !== undefined ? { writeMode: request.writeMode } : {}),
+                ...(request.rowKeyExtractor !== undefined
+                  ? { rowKeyExtractor: request.rowKeyExtractor }
+                  : {}),
                 ...(request.groupSortOrder !== undefined
                   ? { groupSortOrder: request.groupSortOrder }
                   : {}),
