@@ -2874,7 +2874,7 @@ export class GoogleSheetsClient implements SheetsClient {
         const oldStart = plan.validationRange.gridRange.startRowIndex ?? plan.absTerminatorRowIndex;
         const oldEnd = plan.validationRange.gridRange.endRowIndex;
         const terminatorOffset =
-          plan.hasExistingDataRow && oldEnd !== undefined
+          plan.hasExistingDataRow && oldEnd !== undefined && oldEnd !== null
             ? Math.max(0, oldEnd - plan.absTerminatorRowIndex)
             : 0;
         requests.push({
