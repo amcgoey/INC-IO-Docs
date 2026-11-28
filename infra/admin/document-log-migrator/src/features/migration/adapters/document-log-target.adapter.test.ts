@@ -67,6 +67,103 @@ describe('DocumentLogTargetAdapter', () => {
     expect(aliases.contacts?.INC).toEqual(['@inc.nyc']);
   });
 
+  it('initializes schemaRegistry before calling documentLogPort.resolveLog in resolveSpaceAndLog', async () => {
+    const callOrder: string[] = [];
+    const spaceLookup: TargetSpaceLookupPort = {
+      findSpace: vi.fn().mockResolvedValue(space),
+    };
+    const logPort: TargetDocumentLogPort = {
+      resolveLog: vi.fn().mockImplementation(async () => {
+        callOrder.push('resolveLog');
+        return {
+          status: 'missing',
+          expectedFolderPath: '1 Admin',
+        };
+      }),
+      readOptionTables: vi.fn(),
+    };
+    const schemaRegistry = {
+      initialize: vi.fn().mockImplementation(async () => {
+        callOrder.push('initialize');
+      }),
+      getDocumentLogSchema: vi.fn(),
+      getTargetSchema: vi.fn(),
+    };
+
+    const adapter = new DocumentLogTargetAdapter(
+      spaceLookup,
+      logPort,
+      vi.fn(),
+      schemaRegistry
+    );
+
+    const res = await adapter.resolveSpaceAndLog({
+      spaceNameOrId: '26E35',
+      documentTypeKey: 'submittal-arch',
+    });
+
+    expect(res.status).toBe('missing_log');
+    expect(callOrder).toEqual(['initialize', 'resolveLog']);
+    expect(schemaRegistry.initialize).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves flat option tuple properties (e.g., folder, suffix, order) returned by parseOptionTableEntry', async () => {
+    const spaceLookup: TargetSpaceLookupPort = {
+      findSpace: vi.fn().mockResolvedValue(space),
+    };
+    const logPort: TargetDocumentLogPort = {
+      resolveLog: vi.fn().mockResolvedValue({
+        status: 'resolved',
+        candidate: {
+          id: 'log-1',
+          name: '26E35 Project Document Log',
+          webViewLink: 'https://docs.google.com/spreadsheets/d/log-1',
+        },
+        candidates: [
+          {
+            id: 'log-1',
+            name: '26E35 Project Document Log',
+            webViewLink: 'https://docs.google.com/spreadsheets/d/log-1',
+          },
+        ],
+      }),
+      readOptionTables: vi.fn().mockResolvedValue({
+        status: 'ready',
+        spreadsheetId: 'log-1',
+        tables: {
+          actions: {
+            status: 'ready',
+            tuples: [{ key: 'REC', name: 'Received', suffix: '', order: '1' }],
+          },
+          csiDivisions: {
+            status: 'ready',
+            tuples: [{ key: '01', folder: '01 General' }],
+          },
+        },
+      }),
+    };
+
+    const adapter = new DocumentLogTargetAdapter(spaceLookup, logPort, vi.fn());
+    const res = await adapter.resolveSpaceAndLog({
+      spaceNameOrId: '26E35',
+      documentTypeKey: 'submittal-arch',
+    });
+
+    expect(res.status).toBe('ready');
+    if (res.status === 'ready') {
+      expect(res.optionTables.actions[0]?.properties).toEqual({
+        key: 'REC',
+        name: 'Received',
+        suffix: '',
+        order: '1',
+      });
+      expect(res.optionTables.csiDivisions[0]?.properties).toEqual({
+        key: '01',
+        folder: '01 General',
+      });
+    }
+  });
+
   it('surfaces ambiguous DocumentSpace with 2+ logs', async () => {
     const spaceLookup: TargetSpaceLookupPort = {
       findSpace: vi.fn().mockResolvedValue(space),

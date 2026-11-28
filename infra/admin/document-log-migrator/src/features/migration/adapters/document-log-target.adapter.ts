@@ -47,6 +47,12 @@ export class DocumentLogTargetAdapter implements DocumentLogTargetPort {
     private readonly bulkAdminPort?: DocumentLogBulkAdminPort | undefined
   ) {}
 
+  private async ensureSchemaRegistryInitialized(): Promise<void> {
+    if (this.schemaRegistry) {
+      await this.schemaRegistry.initialize();
+    }
+  }
+
   async resolveSpaceAndLog(request: {
     spaceNameOrId: string;
     documentTypeKey: string;
@@ -59,6 +65,8 @@ export class DocumentLogTargetAdapter implements DocumentLogTargetPort {
         message: `DocumentSpace "${request.spaceNameOrId}" not found.`,
       };
     }
+
+    await this.ensureSchemaRegistryInitialized();
 
     const logSpace: DocumentLogSpace = {
       id: space.id,
@@ -126,13 +134,32 @@ export class DocumentLogTargetAdapter implements DocumentLogTargetPort {
     const optionTables: Record<string, TargetOptionTuple[]> = {};
     for (const [sourceKey, tableRes] of Object.entries(optionResult.tables)) {
       if (tableRes.status === 'ready') {
-        optionTables[sourceKey] = tableRes.tuples.map((t) => ({
-          key: t.key ?? '',
-          ...(t.name !== undefined ? { name: t.name } : {}),
-          properties: Object.fromEntries(
-            Object.entries(t.properties ?? {}).map(([k, v]) => [k, String(v ?? '')])
-          ),
-        }));
+        optionTables[sourceKey] = tableRes.tuples.map((t) => {
+          const record = t as Record<string, unknown>;
+          const nestedProps =
+            record.properties &&
+            typeof record.properties === 'object' &&
+            !Array.isArray(record.properties)
+              ? (record.properties as Record<string, unknown>)
+              : {};
+          const flatProps: Record<string, string> = {};
+          for (const [k, v] of Object.entries(nestedProps)) {
+            if (v !== undefined && v !== null) {
+              flatProps[k] = String(v);
+            }
+          }
+          for (const [k, v] of Object.entries(record)) {
+            if (k === 'properties' || k === 'aliases' || v === undefined || v === null) {
+              continue;
+            }
+            flatProps[k] = String(v);
+          }
+          return {
+            key: typeof t.key === 'string' ? t.key : '',
+            ...(typeof t.name === 'string' ? { name: t.name } : {}),
+            properties: flatProps,
+          };
+        });
       } else {
         optionTables[sourceKey] = [];
       }
@@ -159,7 +186,7 @@ export class DocumentLogTargetAdapter implements DocumentLogTargetPort {
     if (!this.schemaRegistry) {
       return undefined;
     }
-    await this.schemaRegistry.initialize();
+    await this.ensureSchemaRegistryInitialized();
     const logSchema = this.schemaRegistry.getDocumentLogSchema(documentTypeKey);
     const targetSchema = this.schemaRegistry.getTargetSchema(documentTypeKey);
     if (!logSchema || !targetSchema) {
@@ -223,6 +250,7 @@ export class DocumentLogTargetAdapter implements DocumentLogTargetPort {
     if (!this.documentLogPort.readLog) {
       throw new Error('DocumentLogPort.readLog is not available.');
     }
+    await this.ensureSchemaRegistryInitialized();
     const result = await this.documentLogPort.readLog({
       documentTypeKey: request.documentTypeKey,
       space: {
@@ -247,6 +275,7 @@ export class DocumentLogTargetAdapter implements DocumentLogTargetPort {
     if (!this.documentLogPort.copyLog) {
       throw new Error('DocumentLogPort.copyLog is not available.');
     }
+    await this.ensureSchemaRegistryInitialized();
     const res = await this.documentLogPort.copyLog({
       id: request.space.id,
       typeId: request.space.typeId,
@@ -291,9 +320,10 @@ export class DocumentLogTargetAdapter implements DocumentLogTargetPort {
       throw new Error('DocumentLogBulkAdminPort is not wired.');
     }
 
+    await this.ensureSchemaRegistryInitialized();
+
     let mappedOptionWrites: LogOptionWriteTarget[] | undefined;
     if (request.optionWrites && request.optionWrites.length > 0 && this.schemaRegistry) {
-      await this.schemaRegistry.initialize();
       const logSchema = this.schemaRegistry.getDocumentLogSchema(request.documentTypeKey);
       const optionBindings = logSchema?.optionBindings;
       if (optionBindings) {
@@ -382,6 +412,8 @@ export class DocumentLogTargetAdapter implements DocumentLogTargetPort {
     if (!this.documentLogPort.readLog) {
       throw new Error('DocumentLogPort.readLog is not available.');
     }
+
+    await this.ensureSchemaRegistryInitialized();
 
     const logSpace: DocumentLogSpace = {
       id: request.space.id,

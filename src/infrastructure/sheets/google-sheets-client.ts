@@ -2872,6 +2872,11 @@ export class GoogleSheetsClient implements SheetsClient {
       if (plan.validationRange) {
         const valNr = plan.validationRange.namedRange;
         const oldStart = plan.validationRange.gridRange.startRowIndex ?? plan.absTerminatorRowIndex;
+        const oldEnd = plan.validationRange.gridRange.endRowIndex;
+        const terminatorOffset =
+          plan.hasExistingDataRow && oldEnd !== undefined
+            ? Math.max(0, oldEnd - plan.absTerminatorRowIndex)
+            : 0;
         requests.push({
           updateNamedRange: {
             namedRange: {
@@ -2881,7 +2886,7 @@ export class GoogleSheetsClient implements SheetsClient {
                 ...plan.validationRange.gridRange,
                 sheetId: plan.validationRange.sheetId,
                 startRowIndex: oldStart,
-                endRowIndex: postWriteEndRowIndex,
+                endRowIndex: postWriteEndRowIndex + terminatorOffset,
               },
             },
             fields: 'range',

@@ -4971,6 +4971,47 @@ describe('GoogleSheetsClient', () => {
       // Side-by-side Statuses untouched
       expect(configGrid[3][0].value).toBe('---');
     });
+
+    it('preserves Validation_* terminator offset when validationRangeName originally includes the --- terminator row', async () => {
+      const sim = createBaseMultiRangeSim();
+      // In base sim, Statuses has Open (row 1), Closed (row 2), --- (row 3) at col 0.
+      // Update Validation_Submittal_Arch_Statuses to initially cover rows 1..4 (including --- at row 3).
+      const valStatusesNr = sim.namedRanges.find(
+        (nr) => nr.name === 'Validation_Submittal_Arch_Statuses'
+      )!;
+      valStatusesNr.range.endRowIndex = 4;
+      const api = createMultiSheetApi(sim);
+      const client = new GoogleSheetsClient({ sheets: api });
+
+      await client.writeGroupedListBatch({
+        target: {
+          spreadsheetId: sim.spreadsheetId,
+          sheetName: 'Submittal Arch',
+          rangeName: 'Log_Submittal_Arch',
+          extentMarker: '<--->',
+          groupDividerMarker: '---',
+        },
+        rows: [],
+        optionWrites: [
+          {
+            sheetName: '_Config Submittal Arch',
+            rangeName: 'Options_Submittal_Arch_Statuses',
+            validationRangeName: 'Validation_Submittal_Arch_Statuses',
+            endMarker: '---',
+            columns: { Status: 'key' },
+            mode: 'replace',
+            items: [
+              { key: 'Open', values: { key: 'Open' } },
+              { key: 'Closed', values: { key: 'Closed' } },
+              { key: 'Waiting', values: { key: 'Waiting' } },
+            ],
+          },
+        ],
+      });
+
+      // 3 data rows (rows 1..3) + 1 terminator row (row 4) => endRowIndex 5
+      expect(valStatusesNr.range).toMatchObject({ startRowIndex: 1, endRowIndex: 5 });
+    });
   });
 
   describe('readGrid (Ticket #396)', () => {
