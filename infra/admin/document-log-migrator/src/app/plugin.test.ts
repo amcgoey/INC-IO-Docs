@@ -49,10 +49,10 @@ describe('document-log-migrator workspace plugin bundle', () => {
     expect(typeof manifest['description']).toBe('string');
   });
 
-  it('has co-located CONTEXT.md glossary', () => {
-    const contextPath = path.join(REPO_ROOT, 'infra/admin/document-log-migrator/CONTEXT.md');
-    expect(fs.existsSync(contextPath)).toBe(true);
-    expect(fs.readFileSync(contextPath, 'utf-8').trim().length).toBeGreaterThan(0);
+  it('has co-located GLOSSARY.md glossary', () => {
+    const glossaryPath = path.join(REPO_ROOT, 'infra/admin/document-log-migrator/GLOSSARY.md');
+    expect(fs.existsSync(glossaryPath)).toBe(true);
+    expect(fs.readFileSync(glossaryPath, 'utf-8').trim().length).toBeGreaterThan(0);
   });
 
   it('enforces invocation gates and valid relative links across all three skills', () => {

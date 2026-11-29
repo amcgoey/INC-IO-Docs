@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "inc-io-docs",
+  "displayName": "INC-IO Docs",
+  "version": "0.1.0",
+  "description": "Project-specific workflows for GCP setup and Google Workspace Add-on sidebar prototyping.",
+  "suggestedPrompts": [
+    "Walk me through setting up a new GCP project and Workspace Add-on listing using /gcp-setup-wizard",
+    "Prototype a Google Workspace Add-on sidebar card layout and UiProcessManager state flow"
+  ]
+}

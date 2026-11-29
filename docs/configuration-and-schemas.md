@@ -1,8 +1,8 @@
 # Configuration & Schema Guide
 
-Technical reference for configuring the runtime [`Manifest`](../assets/manifest.json) and authoring [`DocumentType`](../CONTEXT.md) JSON schemas in `assets/document-types/`.
+Technical reference for configuring the runtime [`Manifest`](../assets/manifest.json) and authoring [`DocumentType`](../GLOSSARY.md) JSON schemas in `assets/document-types/`.
 
-> **Domain Glossary (`CONTEXT.md`)**: Use canonical vocabulary from [`CONTEXT.md`](../CONTEXT.md) when naming fields, spaces, workflows, or activities.
+> **Domain Glossary (`GLOSSARY.md`)**: Use canonical vocabulary from [`GLOSSARY.md`](../GLOSSARY.md) when naming fields, spaces, workflows, or activities.
 
 ---
 

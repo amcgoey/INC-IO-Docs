@@ -3,7 +3,7 @@ name: migrate-inspect
 description: Inspect a LegacySpreadsheet for a DocumentType (submittal-arch, submittal-ffe) and target DocumentSpace, producing inspection.json and migration-plan.draft.json before planning. Use when starting a DocumentLog migration, auditing legacy tabs/headers/deviations, or diagnosing ambiguous target logs.
 ---
 
-Read [`infra/admin/document-log-migrator/CONTEXT.md`](../../../../../infra/admin/document-log-migrator/CONTEXT.md) and root [`CONTEXT.md`](../../../../../CONTEXT.md) before interpreting outputs.
+Read [`infra/admin/document-log-migrator/GLOSSARY.md`](../../../../../infra/admin/document-log-migrator/GLOSSARY.md) and root [`GLOSSARY.md`](../../../../../GLOSSARY.md) before interpreting outputs.
 
 ## Inputs
 

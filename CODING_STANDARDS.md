@@ -11,7 +11,7 @@ The structure balances **Locality** (feature-first) with **Leverage** (shared, d
 - `docs/`: Project documentation, architectural decision records (ADRs), and agent-specific guidelines (`docs/agents/`).
 - `infra/`: Partitioned between standalone infrastructure and domain-coupled admin CLIs ([ADR 0026](docs/adr/0026-admin-cli-zone-and-workspace-plugin-precedent.md)):
   - `infra/*.ts`, `infra/*.ps1`, `infra/pulumi/`: Pure GCP/CI/branding scripts and IaC with no core domain coupling.
-  - `infra/admin/<tool>/`: Domain-coupled Hexagonal TypeScript admin CLIs (`src/features/**/domain.ts`, `ports.ts`, `adapters/`, `src/infrastructure/`, `src/app/cli.ts` + per-feature `*.wiring.ts`) with a co-located `CONTEXT.md` glossary (`infra/admin/<tool>/CONTEXT.md`).
+  - `infra/admin/<tool>/`: Domain-coupled Hexagonal TypeScript admin CLIs (`src/features/**/domain.ts`, `ports.ts`, `adapters/`, `src/infrastructure/`, `src/app/cli.ts` + per-feature `*.wiring.ts`) with a co-located `GLOSSARY.md` (`infra/admin/<tool>/GLOSSARY.md`).
 - `lessons/`: Learning materials, tutorials, or guides.
 - `scratch/`: Temporary workspace. Agents should write all temporary files (ticket drafts, subagent exchanges, etc.) here.
 - `src/features/`: Contains self-contained feature slices (e.g. `document/`).
@@ -32,7 +32,7 @@ The structure balances **Locality** (feature-first) with **Leverage** (shared, d
      - *`ports.ts`*: Use for Data Transfer Objects (DTOs) strictly tied to a specific port interface (e.g., a pure read model) that carry no domain invariants.
    - **Infrastructure Schemas**: Infrastructure modules must define their own local Typebox schemas to validate external boundaries (e.g., API payloads, raw config files). They must **never** import feature schemas.
    - **Wiring**: `src/app/` is responsible for mapping the validated infrastructure schemas into the feature's schemas.
-3. **Testing**: Follow the four-tier layout, seam placement, and concurrency rules in [Testing](#testing) and [ADR 0025](docs/adr/0025-test-tier-isolation-live-tracer-bullets-and-retry-seams.md).
+3. **Testing**: Follow the four-tier layout, seam placement, and isolation rules in [`docs/agents/testing.md`](docs/agents/testing.md) and [ADR 0025](docs/adr/0025-test-tier-isolation-live-tracer-bullets-and-retry-seams.md).
 4. **Verification**: A change is not complete until `npm run typecheck` and `npm run lint` pass cleanly.
 5. **Read Patterns (Fast-Track vs Guarded):** Route reads based on their need for business logic.
    - **Fast-Track Read**: Route pure data queries directly from a driving adapter to a driven port. Bypass the domain core entirely to keep `domain.ts` strictly focused on business invariants.
@@ -51,25 +51,3 @@ The structure balances **Locality** (feature-first) with **Leverage** (shared, d
    - **Production boundary**: `tsconfig.build.json` compiles only `src/**/*.ts`, and `.dockerignore` excludes `infra` and `.agents`. Keep core `src/` free of `infra/` imports (enforced by `no-infra-imports-in-src` in `semgrep.yml`).
    - **Semgrep enforcement**: `semgrep.yml` narrows `hex-infrastructure-injection` and `unit-test-colocation` exclusions to `**/infra/pulumi/**` and enforces `hex-domain-purity`, `hex-infrastructure-injection`, `hex-infrastructure-purity`, and `no-monolithic-wiring` (including `**/src/app/cli.ts`) across `infra/admin/`.
    - **Test & dead-code coverage**: `vitest.config.mts` includes `infra/admin/**/*.test.ts` in `offlineAppProjectConfig` (`npm test` and `npm run test:all`), and `knip.ts` tracks `infra/admin/*/src/app/cli.ts` (`entry`), `infra/admin/*/src/**/*.ts` (`project`), and `infra/admin/**/*.test.ts` (`vitest.entry`).
-
-## Testing
-
-Use `Vitest` across four isolated test tiers (see `package.json` for script definitions and [ADR 0025](docs/adr/0025-test-tier-isolation-live-tracer-bullets-and-retry-seams.md) for rationale):
-
-- **Tiers & Runner Isolation**:
-  - **Offline App & Integration (`test`)**: Fast, deterministic unit (including `infra/admin/**/*.test.ts`), integration, contract validation, and offline E2E suites configured in `vitest.config.mts` (isolating `test/live/`, `test/infra/`, and `test/infra-workflow.test.ts` so local `.env` credentials remain inert and workers make zero live network calls).
-  - **Infrastructure (`test:infra`)**: Bootstrap script (`test/infra/`) and infrastructure workflow (`test/infra-workflow.test.ts`) suites configured in `vitest.infra.config.mts`, plus Pulumi (`infra/pulumi/`) suites.
-  - **Full Offline CI Gate (`test:all`)**: Unified Vitest projects configuration (`vitest.all.config.mts`) running the `infra` and `app` projects in one Vitest process pool (scheduling `infra` first to overlap with `app`), followed by Pulumi (`infra/pulumi/`) suites.
-  - **Sequential Live Google API (`test:live`, `test:live:<scope>`)**: Opt-in sequential suites targeting real Google Workspace APIs through `LiveTestHarness`.
-- **Directory Placement**:
-  - `src/**/*.test.ts` and `infra/admin/**/*.test.ts`: Co-located unit tests mocking driven ports.
-  - `test/*.test.ts` (other than `test/infra-workflow.test.ts`), `test/e2e/`, `test/validation/`: Cross-feature integration, offline E2E, and contract validation suites testing real adapters against `nock` or `MultiSpreadsheetSim`.
-  - `test/infra/` and `test/infra-workflow.test.ts`: Infrastructure bootstrap and workflow suites (alongside `infra/pulumi/` for Pulumi unit tests).
-  - `test/live/*.live.test.ts`: Live Google tracer-bullet suites.
-- **Live Tracer Bullets vs. Offline Seams**:
-  - Cover combinatorial matrices, edge cases, `DocumentSpaceType` logic, and error mapping in offline seam tests (`nock` and `MultiSpreadsheetSim`).
-  - Keep `test/live/*.live.test.ts` focused on minimal real-API contract tracer bullets via `LiveTestHarness` within a `<= 50` Google Sheets read budget per suite (respecting the `60 ReadRequestsPerMinutePerUser` quota), using pre-seeded `INC` contacts on non-writeback `DocumentLog` checks and isolating `_Config`-mutating tests onto dedicated copies.
-- **Concurrency & Fixture Isolation**:
-  - Split large `nock` or fake-timer integration suites across separate files for safe cross-file worker parallelism.
-  - Run tests sequentially inside any file that mutates global `nock` interceptors or fake timers (avoid `it.concurrent` there), restore `vi.useRealTimers()` in teardown, and cache `PDFDocument` fixture bytes at module scope.
-  - Use bounded `it.concurrent` with per-test local shims cleaned up in `try/finally` blocks for CLI-spawning bootstrap tests in `test/infra/`.

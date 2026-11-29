@@ -64,7 +64,7 @@ Provide the **`SourceFile`** inputs from your active Google Workspace host and s
 
 The core rules engine validates input payloads against a declarative `DocumentType`, resolves dynamic `LookupField` tuples, evaluates logic-less Handlebars templates for `CalculatedField`s and `Identity` properties, and emits serializable `Activity` instructions executed by driven infrastructure adapters. Ephemeral credentials (such as caller OAuth tokens) travel exclusively through an `ExecutionContext` side-channel injected at the composition root, keeping domain payloads and `Activity` objects strictly serializable and credential-free.
 
-> **Domain Glossary (`CONTEXT.md`)**: Read [`CONTEXT.md`](CONTEXT.md) when naming domain models, introducing or modifying a port or TypeBox schema, or checking avoided synonyms.
+> **Domain Glossary (`GLOSSARY.md`)**: Read [`GLOSSARY.md`](GLOSSARY.md) when naming domain models, introducing or modifying a port or TypeBox schema, or checking avoided synonyms.
 
 ### Canonical Domain Glossary (24 Terms)
 

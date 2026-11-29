@@ -1,8 +1,8 @@
 # Deployment & Release Architecture Guide
 
-Operational and architectural reference for provisioning isolated Google Cloud Platform (`GCP`) environments, converging Pulumi Infrastructure as Code, generating deterministic [`Workspace Addon`](../CONTEXT.md) manifests and branding assets, publishing the Private (`PRIVATE_DOMAIN_ONLY`) Google Workspace Marketplace listing, and operating the `v0.5.0` CI/CD release pipeline.
+Operational and architectural reference for provisioning isolated Google Cloud Platform (`GCP`) environments, converging Pulumi Infrastructure as Code, generating deterministic [`Workspace Addon`](../GLOSSARY.md) manifests and branding assets, publishing the Private (`PRIVATE_DOMAIN_ONLY`) Google Workspace Marketplace listing, and operating the `v0.5.0` CI/CD release pipeline.
 
-> **Domain Glossary (`CONTEXT.md`)**: Use canonical vocabulary from [`CONTEXT.md`](../CONTEXT.md) when referring to the `Workspace Addon`, runtime `Manifest`, or `AppConfiguration`.
+> **Domain Glossary (`GLOSSARY.md`)**: Use canonical vocabulary from [`GLOSSARY.md`](../GLOSSARY.md) when referring to the `Workspace Addon`, runtime `Manifest`, or `AppConfiguration`.
 
 ---
 
