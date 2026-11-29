@@ -1,4 +1,4 @@
-import type { UiViewSection, UiViewWidget } from '../domain';
+import type { UiViewButton, UiViewSection, UiViewWidget } from '../domain';
 import type { DocumentLogPanelContext, DocumentLogPanelEntry } from '../ports';
 import { PRIMARY_ACTION_BUTTON_COLOR, escapeCardHtml } from './common';
 
@@ -9,6 +9,27 @@ export interface DocumentLogSectionOptions {
   sectionHeader?: string | undefined;
   maxWidgets?: number | undefined;
   actionParameters?: Record<string, unknown> | undefined;
+}
+
+function toOptionalActionParameters(
+  actionParameters: Record<string, unknown> | undefined
+): Record<string, unknown> | undefined {
+  return actionParameters !== undefined && Object.keys(actionParameters).length > 0
+    ? actionParameters
+    : undefined;
+}
+
+function buildCheckHistoryButton(
+  actionParameters: Record<string, unknown> | undefined
+): UiViewButton {
+  const params = toOptionalActionParameters(actionParameters);
+  return {
+    text: 'Check History',
+    onClick: {
+      action: 'onFormChange',
+      ...(params !== undefined ? { parameters: params } : {}),
+    },
+  };
 }
 
 function buildOpenLinkButton(text: string, url: string) {
@@ -72,13 +93,15 @@ function appendReadStateAndHistoryWidgets(params: {
   context: DocumentLogPanelContext;
   widgets: UiViewWidget[];
   maxWidgets: number | undefined;
+  actionParameters: Record<string, unknown> | undefined;
 }): { renderedHistoryRows: number; uncollapsibleCount: number } {
-  const { context, widgets, maxWidgets } = params;
+  const { context, widgets, maxWidgets, actionParameters } = params;
   if (context.readStatus === undefined) {
     return { renderedHistoryRows: 0, uncollapsibleCount: 0 };
   }
 
   const plainIdGroup = context.idGroup?.trim() || undefined;
+  const checkHistoryButton = buildCheckHistoryButton(actionParameters);
 
   if (context.readStatus === 'idle_incomplete_id') {
     const missingFields = (context.missingIdFields ?? [])
@@ -86,9 +109,15 @@ function appendReadStateAndHistoryWidgets(params: {
       .filter((field) => field.length > 0);
     const guidance =
       missingFields.length > 0
-        ? `Enter ${missingFields.map((field) => `<b>${escapeCardHtml(field)}</b>`).join(', ')} to view prior Document Log history.`
-        : 'Enter required ID fields to view prior Document Log history.';
-    widgets.push({ textParagraph: { text: guidance } });
+        ? `Enter ${missingFields.map((field) => `<b>${escapeCardHtml(field)}</b>`).join(', ')} for history.`
+        : 'Enter ID fields for history.';
+    widgets.push({
+      decoratedText: {
+        text: guidance,
+        wrapText: true,
+        button: checkHistoryButton,
+      },
+    });
     return { renderedHistoryRows: 0, uncollapsibleCount: 0 };
   }
 
@@ -97,10 +126,12 @@ function appendReadStateAndHistoryWidgets(params: {
     const escapedErr = detail
       ? escapeCardHtml(detail)
       : 'Unable to load Document Log history right now.';
-    const idSuffix = plainIdGroup ? ` for <b>${escapeCardHtml(plainIdGroup)}</b>` : '';
+    const idSuffix = plainIdGroup ? ` for ${escapeCardHtml(plainIdGroup)}` : '';
     widgets.push({
-      textParagraph: {
-        text: `<font color="#b06000"><b>Document Log history unavailable${idSuffix}:</b></font> ${escapedErr}`,
+      decoratedText: {
+        text: `<font color="#b06000"><b>History unavailable${idSuffix}:</b></font> ${escapedErr}`,
+        wrapText: true,
+        button: checkHistoryButton,
       },
     });
     return { renderedHistoryRows: 0, uncollapsibleCount: 0 };
@@ -121,14 +152,26 @@ function appendReadStateAndHistoryWidgets(params: {
   const entries = context.entries ?? [];
   if (entries.length === 0) {
     widgets.push({
-      textParagraph: {
+      decoratedText: {
         text: plainIdGroup
-          ? `No prior Document Log entries found for <b>${escapeCardHtml(plainIdGroup)}</b>.`
-          : 'No prior Document Log entries found.',
+          ? `No history for <b>${escapeCardHtml(plainIdGroup)}</b>.`
+          : 'No prior history.',
+        wrapText: true,
+        button: checkHistoryButton,
       },
     });
     return { renderedHistoryRows: 0, uncollapsibleCount: 0 };
   }
+
+  widgets.push({
+    decoratedText: {
+      text: plainIdGroup
+        ? `History for <b>${escapeCardHtml(plainIdGroup)}</b>`
+        : 'Document Log history',
+      wrapText: true,
+      button: checkHistoryButton,
+    },
+  });
 
   const logFixedWidgets = widgets.length;
   let displayCount: number;
@@ -244,9 +287,7 @@ export function buildDocumentLogSection(
           ...(plainFolder !== undefined ? { bottomLabel: `Folder: ${plainFolder}` } : {}),
         },
       });
-      const hasActionParams =
-        options?.actionParameters !== undefined &&
-        Object.keys(options.actionParameters).length > 0;
+      const actionParams = toOptionalActionParameters(options?.actionParameters);
       widgets.push({
         buttonList: {
           buttons: [
@@ -255,7 +296,7 @@ export function buildDocumentLogSection(
               color: PRIMARY_ACTION_BUTTON_COLOR,
               onClick: {
                 action: 'copyDocumentLog',
-                ...(hasActionParams ? { parameters: options.actionParameters } : {}),
+                ...(actionParams !== undefined ? { parameters: actionParams } : {}),
               },
             },
           ],
@@ -280,6 +321,7 @@ export function buildDocumentLogSection(
         context,
         widgets,
         maxWidgets,
+        actionParameters: options?.actionParameters,
       });
       renderedHistoryRows = historyStats.renderedHistoryRows;
       uncollapsibleCount = historyStats.uncollapsibleCount;
@@ -288,10 +330,7 @@ export function buildDocumentLogSection(
 
     case 'ambiguous': {
       const candidateOptions = context.candidateOptions ?? [];
-      const onChangeParams =
-        options?.actionParameters && Object.keys(options.actionParameters).length > 0
-          ? options.actionParameters
-          : undefined;
+      const onChangeParams = toOptionalActionParameters(options?.actionParameters);
       if (candidateOptions.length > 0) {
         widgets.push({
           selectionInput: {
@@ -322,6 +361,7 @@ export function buildDocumentLogSection(
           context,
           widgets,
           maxWidgets,
+          actionParameters: options?.actionParameters,
         });
         renderedHistoryRows = historyStats.renderedHistoryRows;
         uncollapsibleCount = historyStats.uncollapsibleCount;

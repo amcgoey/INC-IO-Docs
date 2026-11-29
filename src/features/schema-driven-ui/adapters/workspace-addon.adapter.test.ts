@@ -1672,6 +1672,60 @@ describe('WorkspaceAddonAdapter', () => {
         action: 'onFormChange',
         parameters: expectedGmailParams,
       });
+      const gmailViewWithHistory = await gmailAdapter.composeView({
+        ...gmailCtx,
+        uiContext: {
+          'document-log': {
+            ...ambiguousPanel,
+            readStatus: 'idle_incomplete_id',
+            missingIdFields: ['Section', 'Number'],
+          },
+        },
+      });
+      const gmailLogSecWithHistory = gmailViewWithHistory.sections.find(
+        (s) => s.header === 'Document Log'
+      );
+      const gmailCheckHistoryBtn = gmailLogSecWithHistory?.widgets.find(
+        (w) => w.decoratedText?.button?.text === 'Check History'
+      )?.decoratedText?.button;
+      expect(gmailCheckHistoryBtn).toEqual({
+        text: 'Check History',
+        onClick: {
+          action: 'onFormChange',
+          parameters: expectedGmailParams,
+        },
+      });
+
+      const driveMinimalView = await new WorkspaceAddonAdapter().composeView({
+        viewId: WORKSPACE_ADDON_VIEW_ID,
+        selectionState: {
+          spaceTypes: [{ text: 'Projects', value: 'projects', selected: true }],
+          spaces: ['Harborview Hotel'],
+          documentTypes: [{ text: 'Submittal Arch', value: 'submittal-arch', selected: true }],
+          files: [{ text: 'submittal.pdf', value: 'file-1', selected: true }],
+        },
+        uiContext: {
+          'document-log': {
+            status: 'resolved',
+            spaceName: 'Harborview Hotel',
+            activeCandidate: {
+              name: 'Harborview Hotel Document Log',
+              url: 'https://docs.google.com/spreadsheets/d/log-1/edit',
+            },
+            readStatus: 'idle_incomplete_id',
+            missingIdFields: ['Section', 'Number'],
+          },
+        },
+      });
+      const driveMinimalLogSec = driveMinimalView.sections.find((s) => s.header === 'Document Log');
+      const driveCheckHistoryBtn = driveMinimalLogSec?.widgets.find(
+        (w) => w.decoratedText?.button?.text === 'Check History'
+      )?.decoratedText?.button;
+      expect(driveCheckHistoryBtn).toEqual({
+        text: 'Check History',
+        onClick: { action: 'onFormChange' },
+      });
+      expect('parameters' in (driveCheckHistoryBtn?.onClick ?? {})).toBe(false);
 
       const gmailProcessBtn = getProcessButton(gmailView);
       expect(gmailProcessBtn?.disabled).toBeUndefined();
@@ -1722,7 +1776,7 @@ describe('WorkspaceAddonAdapter', () => {
             },
           ],
         },
-        expectedLogWidgetCount: 3,
+        expectedLogWidgetCount: 4,
       },
       {
         label: 'ambiguous + readStatus: partial_hydration',
@@ -1747,7 +1801,7 @@ describe('WorkspaceAddonAdapter', () => {
             },
           ],
         },
-        expectedLogWidgetCount: 4,
+        expectedLogWidgetCount: 5,
       },
     ];
 
@@ -1802,11 +1856,11 @@ describe('WorkspaceAddonAdapter', () => {
         })),
       };
 
-      // Fixed widgets: Document Type (3) + File Selection (1) + Document Data (73 fields + 1 Process Document button = 74) + Admin (1) = 79
+      // Fixed widgets: Document Type (3) + File Selection (1) + Document Data (72 fields + 1 Process Document button = 73) + Admin (1) = 78
       const viewAtCap = await driveAdapter.composeView({
         ...buildBaseContext(WORKSPACE_ADDON_VIEW_ID, { 'document-log': panelWith21Entries }),
         documentSchema: {
-          fields: Array.from({ length: 73 }, (_, i) => ({
+          fields: Array.from({ length: 72 }, (_, i) => ({
             key: `field${i + 1}`,
             type: 'string',
           })),
@@ -1819,10 +1873,10 @@ describe('WorkspaceAddonAdapter', () => {
 
       const logSection = viewAtCap.sections.find((s) => s.header === 'Document Log');
       expect(logSection).toBeDefined();
-      expect(logSection?.widgets).toHaveLength(21);
+      expect(logSection?.widgets).toHaveLength(22);
       expect(logSection?.collapsible).toBe(true);
-      expect(logSection?.uncollapsibleWidgetsCount).toBe(1);
-      expect(logSection?.widgets[20].decoratedText).toEqual({
+      expect(logSection?.uncollapsibleWidgetsCount).toBe(2);
+      expect(logSection?.widgets[21].decoratedText).toEqual({
         text: 'Showing 19 of 21 entries',
         wrapText: true,
         button: {
@@ -1901,17 +1955,17 @@ describe('WorkspaceAddonAdapter', () => {
       const countTotalWidgets = (view: UiView): number =>
         view.sections.reduce((sum, section) => sum + section.widgets.length, 0);
 
-      it('accounts for Drive fixed widgets (Status + Document Type + File Selection + Document Data + Admin = 79) and preserves section order at 21 and 20 entries', async () => {
+      it('accounts for Drive fixed widgets (Status + Document Type + File Selection + Document Data + Admin = 78) and preserves section order at 21 and 20 entries', async () => {
         const driveAdapter = new WorkspaceAddonAdapter();
 
-        // Fixed: Status (2) + Document Type (3) + File Selection (1) + Document Data (71 fields + 1 Process = 72) + Admin (1) = 79 -> maxWidgets = 21
+        // Fixed: Status (2) + Document Type (3) + File Selection (1) + Document Data (70 fields + 1 Process = 71) + Admin (1) = 78 -> maxWidgets = 22
         const viewWith21Entries = await driveAdapter.composeView({
           ...buildBaseContext(WORKSPACE_ADDON_VIEW_ID, {
             'document-log': buildResolvedReadyPanel(21),
           }),
           statusMessages: ['Folder "Communications" was not found.'],
           validationErrors: ['Document title is required'],
-          documentSchema: { fields: buildStringFields(71) },
+          documentSchema: { fields: buildStringFields(70) },
         });
         assertValidUiView(viewWith21Entries);
 
@@ -1926,15 +1980,15 @@ describe('WorkspaceAddonAdapter', () => {
         expect(viewWith21Entries.sections[0].widgets).toHaveLength(2);
         expect(viewWith21Entries.sections[1].widgets).toHaveLength(3);
         expect(viewWith21Entries.sections[2].widgets).toHaveLength(1);
-        expect(viewWith21Entries.sections[4].widgets).toHaveLength(72);
+        expect(viewWith21Entries.sections[4].widgets).toHaveLength(71);
         expect(viewWith21Entries.sections[5].widgets).toHaveLength(1);
         expect(countTotalWidgets(viewWith21Entries)).toBe(100);
 
         const logWith21 = viewWith21Entries.sections[3];
-        expect(logWith21.widgets).toHaveLength(21);
+        expect(logWith21.widgets).toHaveLength(22);
         expect(logWith21.collapsible).toBe(true);
-        expect(logWith21.uncollapsibleWidgetsCount).toBe(1);
-        expect(logWith21.widgets[20].decoratedText).toEqual({
+        expect(logWith21.uncollapsibleWidgetsCount).toBe(2);
+        expect(logWith21.widgets[21].decoratedText).toEqual({
           text: 'Showing 19 of 21 entries',
           wrapText: true,
           button: {
@@ -1956,7 +2010,7 @@ describe('WorkspaceAddonAdapter', () => {
           }),
           statusMessages: ['Folder "Communications" was not found.'],
           validationErrors: ['Document title is required'],
-          documentSchema: { fields: buildStringFields(71) },
+          documentSchema: { fields: buildStringFields(70) },
         });
         assertValidUiView(viewWith20Entries);
 
@@ -1971,14 +2025,14 @@ describe('WorkspaceAddonAdapter', () => {
         expect(countTotalWidgets(viewWith20Entries)).toBe(100);
 
         const logWith20 = viewWith20Entries.sections[3];
-        expect(logWith20.widgets).toHaveLength(21);
+        expect(logWith20.widgets).toHaveLength(22);
         expect(logWith20.collapsible).toBe(true);
-        expect(logWith20.uncollapsibleWidgetsCount).toBe(1);
-        expect(logWith20.widgets[20].decoratedText?.text).toBe('<b>Revise &amp; Resubmit</b> 260220 (ARC)');
+        expect(logWith20.uncollapsibleWidgetsCount).toBe(2);
+        expect(logWith20.widgets[21].decoratedText?.text).toBe('<b>Revise &amp; Resubmit</b> 260220 (ARC)');
         expect(logWith20.widgets.some((w) => w.decoratedText?.text?.startsWith('Showing '))).toBe(false);
       });
 
-      it('accounts for Gmail fixed widgets including 4-widget File Selection (fixedWidgetCount = 79 and 100) and preserves section order', async () => {
+      it('accounts for Gmail fixed widgets including 4-widget File Selection (fixedWidgetCount = 78 and 100) and preserves section order', async () => {
         const gmailAdapter = new GmailWorkspaceAddonAdapter();
         const gmailSelectionState = {
           spaceTypes: [{ text: 'Projects', value: 'projects', selected: true }],
@@ -1992,13 +2046,13 @@ describe('WorkspaceAddonAdapter', () => {
           files: [{ text: 'submittal.pdf', value: 'file-1', selected: true }],
         };
 
-        // Fixed: Status (1) + Document Type (3) + File Selection (4) + Document Data (69 fields + 1 Process = 70) + Admin (1) = 79 -> maxWidgets = 21
+        // Fixed: Status (1) + Document Type (3) + File Selection (4) + Document Data (68 fields + 1 Process = 69) + Admin (1) = 78 -> maxWidgets = 22
         const viewAtCap = await gmailAdapter.composeView({
           viewId: GMAIL_WORKSPACE_ADDON_VIEW_ID,
           documentTypeKey: 'submittal-arch',
           statusMessages: ['Verify attachment selection before submitting.'],
           selectionState: gmailSelectionState,
-          documentSchema: { fields: buildStringFields(69) },
+          documentSchema: { fields: buildStringFields(68) },
           uiContext: { 'document-log': buildResolvedReadyPanel(21) },
         });
         assertValidUiView(viewAtCap);
@@ -2014,15 +2068,15 @@ describe('WorkspaceAddonAdapter', () => {
         expect(viewAtCap.sections[0].widgets).toHaveLength(1);
         expect(viewAtCap.sections[1].widgets).toHaveLength(3);
         expect(viewAtCap.sections[2].widgets).toHaveLength(4);
-        expect(viewAtCap.sections[4].widgets).toHaveLength(70);
+        expect(viewAtCap.sections[4].widgets).toHaveLength(69);
         expect(viewAtCap.sections[5].widgets).toHaveLength(1);
         expect(countTotalWidgets(viewAtCap)).toBe(100);
 
         const logAtCap = viewAtCap.sections[3];
-        expect(logAtCap.widgets).toHaveLength(21);
+        expect(logAtCap.widgets).toHaveLength(22);
         expect(logAtCap.collapsible).toBe(true);
-        expect(logAtCap.uncollapsibleWidgetsCount).toBe(1);
-        expect(logAtCap.widgets[20].decoratedText?.text).toBe('Showing 19 of 21 entries');
+        expect(logAtCap.uncollapsibleWidgetsCount).toBe(2);
+        expect(logAtCap.widgets[21].decoratedText?.text).toBe('Showing 19 of 21 entries');
 
         // Fixed = 100 (Status 1 + DocType 3 + FileSelection 4 + Document Data (90 fields + 1 Process = 91) + Admin 1 = 100) -> Document Log omitted
         const viewAtFixed100 = await gmailAdapter.composeView({
@@ -2061,10 +2115,10 @@ describe('WorkspaceAddonAdapter', () => {
 
         const logSection = view.sections.find((s) => s.header === 'Document Log');
         expect(logSection).toBeDefined();
-        expect(logSection?.widgets).toHaveLength(22);
+        expect(logSection?.widgets).toHaveLength(23);
         expect(logSection?.collapsible).toBe(true);
-        expect(logSection?.uncollapsibleWidgetsCount).toBe(1);
-        expect(logSection?.widgets[21].decoratedText).toEqual({
+        expect(logSection?.uncollapsibleWidgetsCount).toBe(2);
+        expect(logSection?.widgets[22].decoratedText).toEqual({
           text: 'Showing 20 of 25 entries',
           wrapText: true,
           button: {
@@ -2077,27 +2131,27 @@ describe('WorkspaceAddonAdapter', () => {
             },
           },
         });
-        expect(countTotalWidgets(view)).toBe(33);
+        expect(countTotalWidgets(view)).toBe(34);
       });
 
-      it('handles rawBudget === 1 (0 rows + overflow notice, non-collapsible) and rawBudget === 0 (active widget only, no overflow)', async () => {
+      it('handles rawBudget === 1 (0 rows + overflow notice, non-collapsible) and rawBudget === 0 (active + Check History widgets, no overflow)', async () => {
         const driveAdapter = new WorkspaceAddonAdapter();
 
-        // rawBudget === 1: Fixed = 3 + 1 + (92 + 1) + 1 = 98 -> maxWidgets = 2 -> logFixedWidgets = 1, rawBudget = 1
+        // rawBudget === 1: Fixed = 3 + 1 + (91 + 1) + 1 = 97 -> maxWidgets = 3 -> logFixedWidgets = 2, rawBudget = 1
         const viewRawBudget1 = await driveAdapter.composeView({
           ...buildBaseContext(WORKSPACE_ADDON_VIEW_ID, {
             'document-log': buildResolvedReadyPanel(5),
           }),
-          documentSchema: { fields: buildStringFields(92) },
+          documentSchema: { fields: buildStringFields(91) },
         });
         assertValidUiView(viewRawBudget1);
 
         const logBudget1 = viewRawBudget1.sections.find((s) => s.header === 'Document Log');
         expect(logBudget1).toBeDefined();
-        expect(logBudget1?.widgets).toHaveLength(2);
+        expect(logBudget1?.widgets).toHaveLength(3);
         expect('collapsible' in (logBudget1 ?? {})).toBe(false);
         expect('uncollapsibleWidgetsCount' in (logBudget1 ?? {})).toBe(false);
-        expect(logBudget1?.widgets[1].decoratedText).toEqual({
+        expect(logBudget1?.widgets[2].decoratedText).toEqual({
           text: 'Showing 0 of 5 entries',
           wrapText: true,
           button: {
@@ -2112,21 +2166,22 @@ describe('WorkspaceAddonAdapter', () => {
         });
         expect(countTotalWidgets(viewRawBudget1)).toBe(100);
 
-        // rawBudget === 0: Fixed = 3 + 1 + (93 + 1) + 1 = 99 -> maxWidgets = 1 -> logFixedWidgets = 1, rawBudget = 0
+        // rawBudget === 0: Fixed = 3 + 1 + (92 + 1) + 1 = 98 -> maxWidgets = 2 -> logFixedWidgets = 2, rawBudget = 0
         const viewRawBudget0 = await driveAdapter.composeView({
           ...buildBaseContext(WORKSPACE_ADDON_VIEW_ID, {
             'document-log': buildResolvedReadyPanel(5),
           }),
-          documentSchema: { fields: buildStringFields(93) },
+          documentSchema: { fields: buildStringFields(92) },
         });
         assertValidUiView(viewRawBudget0);
 
         const logBudget0 = viewRawBudget0.sections.find((s) => s.header === 'Document Log');
         expect(logBudget0).toBeDefined();
-        expect(logBudget0?.widgets).toHaveLength(1);
+        expect(logBudget0?.widgets).toHaveLength(2);
         expect('collapsible' in (logBudget0 ?? {})).toBe(false);
         expect('uncollapsibleWidgetsCount' in (logBudget0 ?? {})).toBe(false);
         expect(logBudget0?.widgets[0].decoratedText?.text).toBe('<b>Harborview Hotel Document Log</b>');
+        expect(logBudget0?.widgets[1].decoratedText?.button?.text).toBe('Check History');
         expect(countTotalWidgets(viewRawBudget0)).toBe(100);
       });
 
@@ -2240,23 +2295,23 @@ describe('WorkspaceAddonAdapter', () => {
         expect(getProcessButton(missingMax2)?.disabled).toBe(true);
       });
 
-      it('enforces ambiguous + partial_hydration overflow with uncollapsibleWidgetsCount: 3 at exact 100-widget cap and ample budget', async () => {
+      it('enforces ambiguous + partial_hydration overflow with uncollapsibleWidgetsCount: 4 at exact 100-widget cap and ample budget', async () => {
         const driveAdapter = new WorkspaceAddonAdapter();
 
-        // Exact 100-widget cap: Fixed = 3 + 1 + (71 fields + 1 Process = 72) + 1 = 77 -> maxWidgets = 23, logFixedWidgets = 3, rawBudget = 20
+        // Exact 100-widget cap: Fixed = 3 + 1 + (70 fields + 1 Process = 71) + 1 = 76 -> maxWidgets = 24, logFixedWidgets = 4, rawBudget = 20
         const viewAtCap = await driveAdapter.composeView({
           ...buildBaseContext(WORKSPACE_ADDON_VIEW_ID, {
             'document-log': buildAmbiguousPartialPanel(21),
           }),
-          documentSchema: { fields: buildStringFields(71) },
+          documentSchema: { fields: buildStringFields(70) },
         });
         assertValidUiView(viewAtCap);
 
         const logAtCap = viewAtCap.sections.find((s) => s.header === 'Document Log');
-        expect(logAtCap?.widgets).toHaveLength(23);
+        expect(logAtCap?.widgets).toHaveLength(24);
         expect(logAtCap?.collapsible).toBe(true);
-        expect(logAtCap?.uncollapsibleWidgetsCount).toBe(3);
-        expect(logAtCap?.widgets[22].decoratedText).toEqual({
+        expect(logAtCap?.uncollapsibleWidgetsCount).toBe(4);
+        expect(logAtCap?.widgets[23].decoratedText).toEqual({
           text: 'Showing 19 of 21 entries',
           wrapText: true,
           button: {
@@ -2271,7 +2326,7 @@ describe('WorkspaceAddonAdapter', () => {
         });
         expect(countTotalWidgets(viewAtCap)).toBe(100);
 
-        // Ample budget (5 fields -> fixedWidgetCount = 11) with 25 entries -> 3 fixed + 20 rows + 1 overflow = 24 widgets
+        // Ample budget (5 fields -> fixedWidgetCount = 11) with 25 entries -> 4 fixed + 20 rows + 1 overflow = 25 widgets
         const viewAmple = await driveAdapter.composeView({
           ...buildBaseContext(WORKSPACE_ADDON_VIEW_ID, {
             'document-log': buildAmbiguousPartialPanel(25),
@@ -2281,11 +2336,11 @@ describe('WorkspaceAddonAdapter', () => {
         assertValidUiView(viewAmple);
 
         const logAmple = viewAmple.sections.find((s) => s.header === 'Document Log');
-        expect(logAmple?.widgets).toHaveLength(24);
+        expect(logAmple?.widgets).toHaveLength(25);
         expect(logAmple?.collapsible).toBe(true);
-        expect(logAmple?.uncollapsibleWidgetsCount).toBe(3);
-        expect(logAmple?.widgets[23].decoratedText?.text).toBe('Showing 20 of 25 entries');
-        expect(countTotalWidgets(viewAmple)).toBe(35);
+        expect(logAmple?.uncollapsibleWidgetsCount).toBe(4);
+        expect(logAmple?.widgets[24].decoratedText?.text).toBe('Showing 20 of 25 entries');
+        expect(countTotalWidgets(viewAmple)).toBe(36);
       });
 
       it('enforces the 100-widget cap identically on the async displayNameResolver path (resolveAndBuildView)', async () => {
@@ -2294,12 +2349,12 @@ describe('WorkspaceAddonAdapter', () => {
             key === 'submittal-arch' ? 'Submittal Architectural (Resolved)' : undefined,
         });
 
-        // Fixed = Document Type (3) + File Selection (1) + Document Data (73 fields + 1 Process = 74) + Admin (1) = 79 -> maxWidgets = 21
+        // Fixed = Document Type (3) + File Selection (1) + Document Data (72 fields + 1 Process = 73) + Admin (1) = 78 -> maxWidgets = 22
         const view = await resolverAdapter.composeView({
           ...buildBaseContext(WORKSPACE_ADDON_VIEW_ID, {
             'document-log': buildResolvedReadyPanel(21),
           }),
-          documentSchema: { fields: buildStringFields(73) },
+          documentSchema: { fields: buildStringFields(72) },
         });
         assertValidUiView(view);
 
@@ -2309,10 +2364,10 @@ describe('WorkspaceAddonAdapter', () => {
         ]);
 
         const logSection = view.sections.find((s) => s.header === 'Document Log');
-        expect(logSection?.widgets).toHaveLength(21);
+        expect(logSection?.widgets).toHaveLength(22);
         expect(logSection?.collapsible).toBe(true);
-        expect(logSection?.uncollapsibleWidgetsCount).toBe(1);
-        expect(logSection?.widgets[20].decoratedText).toEqual({
+        expect(logSection?.uncollapsibleWidgetsCount).toBe(2);
+        expect(logSection?.widgets[21].decoratedText).toEqual({
           text: 'Showing 19 of 21 entries',
           wrapText: true,
           button: {

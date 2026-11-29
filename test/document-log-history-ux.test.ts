@@ -575,13 +575,13 @@ describe('Ticket #352 CQRS Integration: Collapsible idGroup History, Declarative
     expect(driveArchRes.statusCode).toBe(200);
     const driveArchCard = getCard(driveArchRes.payload, 'updateCard');
 
-    // Verify section & number have reactive onChange: true wired to /workspace/on-form-change
+    // Verify section & number do NOT have reactive onChangeAction (history is loaded via Check History or other card reloads)
     expect(
-      findTextInput(driveArchCard, getDocumentInfoWidgetName('section', 'submittal-arch'))?.onChangeAction?.function
-    ).toContain('/workspace/on-form-change');
+      findTextInput(driveArchCard, getDocumentInfoWidgetName('section', 'submittal-arch'))?.onChangeAction
+    ).toBeUndefined();
     expect(
-      findTextInput(driveArchCard, getDocumentInfoWidgetName('number', 'submittal-arch'))?.onChangeAction?.function
-    ).toContain('/workspace/on-form-change');
+      findTextInput(driveArchCard, getDocumentInfoWidgetName('number', 'submittal-arch'))?.onChangeAction
+    ).toBeUndefined();
 
     // 2. Gmail Submittal Arch onFormChange with untrimmed section/number
     mockSingleLogDriveDiscovery();
@@ -622,16 +622,17 @@ describe('Ticket #352 CQRS Integration: Collapsible idGroup History, Declarative
     for (const card of [driveArchCard, gmailArchCard]) {
       const logSec = findSection(card, 'Document Log')!;
       expect(logSec.collapsible).toBe(true);
-      expect(logSec.uncollapsibleWidgetsCount).toBe(1);
-      expect(logSec.widgets).toHaveLength(4); // 1 active bar + 3 newest-first history rows
+      expect(logSec.uncollapsibleWidgetsCount).toBe(2);
+      expect(logSec.widgets).toHaveLength(5); // 1 active bar + 1 history header + 3 newest-first history rows
 
       // Active bar escapes A & B Tower in text, keeps plain text in topLabel
       expect(logSec.widgets[0].decoratedText?.topLabel).toBe(`Active Document Log · ${SPACE_NAME}`);
       expect(logSec.widgets[0].decoratedText?.text).toBe('<b>A &amp; B Tower Document Log</b>');
       expect(getOpenLinkUrl(logSec.widgets[0].decoratedText)).toBe(LOG_PRIMARY_URL);
+      expect(logSec.widgets[1].decoratedText?.button?.text).toBe('Check History');
 
       // Row 0 (newest): Rev 1 NOC with Open button
-      const newest = logSec.widgets[1].decoratedText!;
+      const newest = logSec.widgets[2].decoratedText!;
       expect(newest.topLabel).toBe('Rev 1 • 071200-001 • Open');
       expect(newest.text).toBe('<b>No Objections As Corrected</b> 260224 (ARC)');
       expect(newest.wrapText).toBe(true);
@@ -640,14 +641,14 @@ describe('Ticket #352 CQRS Integration: Collapsible idGroup History, Declarative
       expect(getOpenLinkUrl(newest)).toBe('https://drive.google.com/file/d/fixture-arch-071200-001-1-noc/view');
 
       // Row 1 (middle): Rev 0 Revise & Resubmit -> HTML-escaped '&amp;' in text, unescaped plain labels
-      const middle = logSec.widgets[2].decoratedText!;
+      const middle = logSec.widgets[3].decoratedText!;
       expect(middle.topLabel).toBe('Rev 0 • 071200-001 • Open');
       expect(middle.text).toBe('<b>Revise &amp; Resubmit</b> 260212 (ARC)');
       expect(middle.bottomLabel).toBe('Pipe <2" at A & B Tower');
       expect(middle.button?.text).toBe('Open');
 
       // Row 2 (oldest): Rev 0 Received with NO fileUri -> trailing Open button omitted
-      const oldest = logSec.widgets[3].decoratedText!;
+      const oldest = logSec.widgets[4].decoratedText!;
       expect(oldest.text).toBe('<b>Received</b> 260204 (MB)');
       expect(oldest.button).toBeUndefined();
 
@@ -722,14 +723,15 @@ describe('Ticket #352 CQRS Integration: Collapsible idGroup History, Declarative
 
       const logSec = findSection(card, 'Document Log')!;
       expect(logSec.collapsible).toBe(true);
-      expect(logSec.uncollapsibleWidgetsCount).toBe(1);
-      expect(logSec.widgets).toHaveLength(4); // 1 active bar + 3 CG104 rows newest-first
+      expect(logSec.uncollapsibleWidgetsCount).toBe(2);
+      expect(logSec.widgets).toHaveLength(5); // 1 active bar + 1 history header + 3 CG104 rows newest-first
 
-      expect(logSec.widgets[1].decoratedText?.topLabel).toBe('Rev 1 • CG104 • Open');
-      expect(logSec.widgets[1].decoratedText?.text).toBe('<b>No Objections As Corrected</b> 260210 (ARC)');
-      expect(logSec.widgets[1].decoratedText?.bottomLabel).toBe('BED - KING — Keystone Casegoods');
-      expect(logSec.widgets[2].decoratedText?.text).toBe('<b>Revise &amp; Resubmit</b> 260128 (ARC)');
-      expect(logSec.widgets[3].decoratedText?.text).toBe('<b>Received</b> 260120 (HPG)');
+      expect(logSec.widgets[1].decoratedText?.button?.text).toBe('Check History');
+      expect(logSec.widgets[2].decoratedText?.topLabel).toBe('Rev 1 • CG104 • Open');
+      expect(logSec.widgets[2].decoratedText?.text).toBe('<b>No Objections As Corrected</b> 260210 (ARC)');
+      expect(logSec.widgets[2].decoratedText?.bottomLabel).toBe('BED - KING — Keystone Casegoods');
+      expect(logSec.widgets[3].decoratedText?.text).toBe('<b>Revise &amp; Resubmit</b> 260128 (ARC)');
+      expect(logSec.widgets[4].decoratedText?.text).toBe('<b>Received</b> 260120 (HPG)');
     }
 
     expect(nock.isDone()).toBe(true);
@@ -848,8 +850,9 @@ describe('Ticket #352 CQRS Integration: Collapsible idGroup History, Declarative
     const card1 = getCard(step1.payload, 'updateCard');
     const sec1 = findSection(card1, 'Document Log')!;
     expect(sec1.collapsible).toBe(true);
-    expect(sec1.uncollapsibleWidgetsCount).toBe(2);
-    expect(sec1.widgets[2].decoratedText?.bottomLabel).toBe('Primary Spreadsheet Entry');
+    expect(sec1.uncollapsibleWidgetsCount).toBe(3);
+    expect(sec1.widgets[2].decoratedText?.button?.text).toBe('Check History');
+    expect(sec1.widgets[3].decoratedText?.bottomLabel).toBe('Primary Spreadsheet Entry');
     expect(getOpenLinkUrl(sec1.widgets[1].decoratedText)).toBe(LOG_PRIMARY_URL);
 
     // Step 2 (Gmail): switch SelectDocumentLog -> LOG_ALT_ID reloads history from LOG_ALT_ID
@@ -890,12 +893,13 @@ describe('Ticket #352 CQRS Integration: Collapsible idGroup History, Declarative
     const card2 = getCard(step2.payload, 'updateCard');
     const sec2 = findSection(card2, 'Document Log')!;
     expect(sec2.collapsible).toBe(true);
-    expect(sec2.uncollapsibleWidgetsCount).toBe(2);
+    expect(sec2.uncollapsibleWidgetsCount).toBe(3);
     expect(getOpenLinkUrl(sec2.widgets[1].decoratedText)).toBe(LOG_ALT_URL);
-    expect(sec2.widgets[2].decoratedText?.topLabel).toBe('Rev 2 • 071200-001 • Closed');
-    expect(sec2.widgets[2].decoratedText?.text).toBe('<b>No Exceptions Taken</b> 260228 (ARC)');
-    expect(sec2.widgets[2].decoratedText?.bottomLabel).toBe('Alternate Spreadsheet Entry');
-    expect(getOpenLinkUrl(sec2.widgets[2].decoratedText)).toBe('https://drive.google.com/file/d/alt-entry/view');
+    expect(sec2.widgets[2].decoratedText?.button?.text).toBe('Check History');
+    expect(sec2.widgets[3].decoratedText?.topLabel).toBe('Rev 2 • 071200-001 • Closed');
+    expect(sec2.widgets[3].decoratedText?.text).toBe('<b>No Exceptions Taken</b> 260228 (ARC)');
+    expect(sec2.widgets[3].decoratedText?.bottomLabel).toBe('Alternate Spreadsheet Entry');
+    expect(getOpenLinkUrl(sec2.widgets[3].decoratedText)).toBe('https://drive.google.com/file/d/alt-entry/view');
     expect(nock.isDone()).toBe(true);
   });
 
@@ -928,7 +932,8 @@ describe('Ticket #352 CQRS Integration: Collapsible idGroup History, Declarative
     const driveLogSec = findSection(driveCard, 'Document Log')!;
     expect(driveLogSec.collapsible).toBeUndefined();
     expect(driveLogSec.uncollapsibleWidgetsCount).toBeUndefined();
-    expect(driveLogSec.widgets[1].textParagraph?.text).toContain('<b>Number</b>');
+    expect(driveLogSec.widgets[1].decoratedText?.text).toContain('<b>Number</b>');
+    expect(driveLogSec.widgets[1].decoratedText?.button?.text).toBe('Check History');
 
     mockSingleLogDriveDiscovery();
     const gmailIncomplete = await app.server.inject({
@@ -958,7 +963,8 @@ describe('Ticket #352 CQRS Integration: Collapsible idGroup History, Declarative
     const gmailLogSec = findSection(gmailCard, 'Document Log')!;
     expect(gmailLogSec.collapsible).toBeUndefined();
     expect(gmailLogSec.uncollapsibleWidgetsCount).toBeUndefined();
-    expect(gmailLogSec.widgets[1].textParagraph?.text).toContain('<b>Spec Tag</b>');
+    expect(gmailLogSec.widgets[1].decoratedText?.text).toContain('<b>Spec Tag</b>');
+    expect(gmailLogSec.widgets[1].decoratedText?.button?.text).toBe('Check History');
     expect(nock.isDone()).toBe(true);
   });
 
@@ -1004,17 +1010,18 @@ describe('Ticket #352 CQRS Integration: Collapsible idGroup History, Declarative
     const resolvedCard = getCard(resolvedPartialRes.payload, 'updateCard');
     const resolvedLogSec = findSection(resolvedCard, 'Document Log')!;
     expect(resolvedLogSec.collapsible).toBe(true);
-    expect(resolvedLogSec.uncollapsibleWidgetsCount).toBe(2); // active bar + warning banner
-    expect(resolvedLogSec.widgets).toHaveLength(4); // active bar + warning + 2 matched partial rows
+    expect(resolvedLogSec.uncollapsibleWidgetsCount).toBe(3); // active bar + warning banner + history header
+    expect(resolvedLogSec.widgets).toHaveLength(5); // active bar + warning + history header + 2 matched partial rows
     expect(resolvedLogSec.widgets[1].textParagraph?.text).toContain('Partial read (2 warnings)');
     expect(resolvedLogSec.widgets[1].textParagraph?.text).not.toContain('7120'); // unrelated row warning excluded!
+    expect(resolvedLogSec.widgets[2].decoratedText?.button?.text).toBe('Check History');
 
     // Newest matched row: missingRequiredDate (no Open button)
-    expect(resolvedLogSec.widgets[2].decoratedText?.text).toBe('<b>Referred</b>  (PST)');
-    expect(resolvedLogSec.widgets[2].decoratedText?.button).toBeUndefined();
+    expect(resolvedLogSec.widgets[3].decoratedText?.text).toBe('<b>Referred</b>  (PST)');
+    expect(resolvedLogSec.widgets[3].decoratedText?.button).toBeUndefined();
     // Second matched row: unknownActionAndRawUrl ("Approved" visible via fallback lookup tuple, raw URL Open button!)
-    expect(resolvedLogSec.widgets[3].decoratedText?.text).toBe('<b>Approved</b> 260226 (ARC)');
-    expect(getOpenLinkUrl(resolvedLogSec.widgets[3].decoratedText)).toBe(
+    expect(resolvedLogSec.widgets[4].decoratedText?.text).toBe('<b>Approved</b> 260226 (ARC)');
+    expect(getOpenLinkUrl(resolvedLogSec.widgets[4].decoratedText)).toBe(
       'https://drive.google.com/file/d/fixture-arch-raw-url/view'
     );
     expect(findProcessButton(resolvedCard)?.disabled).not.toBe(true);
@@ -1090,11 +1097,12 @@ describe('Ticket #352 CQRS Integration: Collapsible idGroup History, Declarative
     const ambigCard = getCard(ambigPartialRes.payload, 'updateCard');
     const ambigLogSec = findSection(ambigCard, 'Document Log')!;
     expect(ambigLogSec.collapsible).toBe(true);
-    expect(ambigLogSec.uncollapsibleWidgetsCount).toBe(3); // dropdown + active bar + warning banner
+    expect(ambigLogSec.uncollapsibleWidgetsCount).toBe(4); // dropdown + active bar + warning banner + history header
     // statuses is a restricted _Config option source (#359), so "In Review" warns alongside missing required vendor
     expect(ambigLogSec.widgets[2].textParagraph?.text).toContain('Partial read (2 warnings)');
-    expect(ambigLogSec.widgets[3].decoratedText?.topLabel).toBe('Rev 0 • LT108 • In Review');
-    expect(ambigLogSec.widgets[3].decoratedText?.bottomLabel).toBe('SCONCE —');
+    expect(ambigLogSec.widgets[3].decoratedText?.button?.text).toBe('Check History');
+    expect(ambigLogSec.widgets[4].decoratedText?.topLabel).toBe('Rev 0 • LT108 • In Review');
+    expect(ambigLogSec.widgets[4].decoratedText?.bottomLabel).toBe('SCONCE —');
     expect(findProcessButton(ambigCard)?.disabled).not.toBe(true);
     expect(nock.isDone()).toBe(true);
   });
@@ -1139,8 +1147,9 @@ describe('Ticket #352 CQRS Integration: Collapsible idGroup History, Declarative
     const errLogSec = findSection(errCard, 'Document Log')!;
     expect(errLogSec.collapsible).toBeUndefined();
     expect(errLogSec.uncollapsibleWidgetsCount).toBeUndefined();
-    expect(errLogSec.widgets[1].textParagraph?.text).toContain('Document Log history unavailable');
-    expect(errLogSec.widgets[1].textParagraph?.text).toContain('Log_Submittal_Arch');
+    expect(errLogSec.widgets[1].decoratedText?.text).toContain('History unavailable');
+    expect(errLogSec.widgets[1].decoratedText?.text).toContain('Log_Submittal_Arch');
+    expect(errLogSec.widgets[1].decoratedText?.button?.text).toBe('Check History');
     expect(JSON.stringify(errCard)).not.toContain('GoogleSheetsNamedRangeNotFoundError');
     expect(findProcessButton(errCard)?.disabled).not.toBe(true);
     expect(
@@ -1184,8 +1193,9 @@ describe('Ticket #352 CQRS Integration: Collapsible idGroup History, Declarative
     const gmailErrSec = findSection(gmailErrCard, 'Document Log')!;
     expect(gmailErrSec.collapsible).toBeUndefined();
     expect(gmailErrSec.uncollapsibleWidgetsCount).toBeUndefined();
-    expect(gmailErrSec.widgets[1].textParagraph?.text).toContain('Document Log history unavailable');
-    expect(gmailErrSec.widgets[1].textParagraph?.text).toContain('&lt;503&gt;');
+    expect(gmailErrSec.widgets[1].decoratedText?.text).toContain('History unavailable');
+    expect(gmailErrSec.widgets[1].decoratedText?.text).toContain('&lt;503&gt;');
+    expect(gmailErrSec.widgets[1].decoratedText?.button?.text).toBe('Check History');
     expect(JSON.stringify(gmailErrCard)).not.toContain('GoogleSheetsApiError');
     expect(findProcessButton(gmailErrCard)?.disabled).not.toBe(true);
 
@@ -1225,8 +1235,9 @@ describe('Ticket #352 CQRS Integration: Collapsible idGroup History, Declarative
     const emptyLogSec = findSection(emptyCard, 'Document Log')!;
     expect(emptyLogSec.collapsible).toBeUndefined();
     expect(emptyLogSec.uncollapsibleWidgetsCount).toBeUndefined();
-    expect(emptyLogSec.widgets[1].textParagraph?.text).toContain('099999-001');
-    expect(emptyLogSec.widgets[1].textParagraph?.text).toContain('No prior Document Log entries found');
+    expect(emptyLogSec.widgets[1].decoratedText?.text).toContain('099999-001');
+    expect(emptyLogSec.widgets[1].decoratedText?.text).toContain('No history for');
+    expect(emptyLogSec.widgets[1].decoratedText?.button?.text).toBe('Check History');
     expect(findProcessButton(emptyCard)?.disabled).not.toBe(true);
 
     // 2. 22 entries -> capped at 20 history rows + 1 overflow notice with Open Log button, total widgets <= 100
@@ -1284,13 +1295,211 @@ describe('Ticket #352 CQRS Integration: Collapsible idGroup History, Declarative
 
     const capLogSec = findSection(capCard, 'Document Log')!;
     expect(capLogSec.collapsible).toBe(true);
-    expect(capLogSec.uncollapsibleWidgetsCount).toBe(1);
-    expect(capLogSec.widgets).toHaveLength(22); // 1 active bar + 20 rows + 1 overflow notice
-    expect(capLogSec.widgets[1].decoratedText?.topLabel).toBe('Rev 21 • 071200-001 • Open');
-    const overflow = capLogSec.widgets[21].decoratedText!;
+    expect(capLogSec.uncollapsibleWidgetsCount).toBe(2);
+    expect(capLogSec.widgets).toHaveLength(23); // 1 active bar + 1 history header + 20 rows + 1 overflow notice
+    expect(capLogSec.widgets[1].decoratedText?.button?.text).toBe('Check History');
+    expect(capLogSec.widgets[2].decoratedText?.topLabel).toBe('Rev 21 • 071200-001 • Open');
+    const overflow = capLogSec.widgets[22].decoratedText!;
     expect(overflow.text).toBe('Showing 20 of 22 entries');
     expect(overflow.button?.text).toBe('Open Log');
     expect(getOpenLinkUrl(overflow)).toBe(LOG_PRIMARY_URL);
+    expect(nock.isDone()).toBe(true);
+  }, 15000);
+
+  it('triggers on-demand history lookup when clicking Check History from idle_incomplete_id and read_error in Drive and Gmail', async () => {
+    const archRows = [
+      buildArchSheetRow({
+        documentData: {
+          status: 'Open',
+          section: '071200',
+          number: '001',
+          revision: '1',
+          title: 'Pipe <2" at A & B Tower',
+          date: '260224',
+          contact: 'ARC',
+          action: 'NOC',
+          notes: '',
+        },
+        actionName: 'No Objections As Corrected',
+        fileUri: 'https://drive.google.com/file/d/fixture-arch-071200-001-1-noc/view',
+      }),
+    ];
+
+    // 1. Drive: idle_incomplete_id -> click Check History with section/number filled -> ready
+    mockSingleLogDriveDiscovery();
+    const driveIdleRes = await app.server.inject({
+      method: 'POST',
+      url: '/workspace/on-form-change',
+      headers: { authorization: 'Bearer valid-jwt-token' },
+      payload: {
+        authorizationEventObject: { userOAuthToken: 'ya29.drive-token' },
+        drive: { selectedItems: [{ id: 'file-352', title: 'Draft.pdf' }] },
+        commonEventObject: {
+          hostApp: 'DRIVE',
+          parameters: { action: 'onFormChange', previousSpaceId: DRIVE_ID },
+          formInputs: {
+            SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
+            [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: [SPACE_NAME] } },
+            [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-arch'] } },
+            SelectFiles: { stringInputs: { value: ['file-352'] } },
+          },
+        },
+      },
+    });
+    expect(driveIdleRes.statusCode).toBe(200);
+    const driveIdleCard = getCard(driveIdleRes.payload, 'updateCard');
+    expect(
+      findTextInput(driveIdleCard, getDocumentInfoWidgetName('section', 'submittal-arch'))?.onChangeAction
+    ).toBeUndefined();
+    expect(
+      findTextInput(driveIdleCard, getDocumentInfoWidgetName('number', 'submittal-arch'))?.onChangeAction
+    ).toBeUndefined();
+
+    const driveCheckOnClick = findSection(driveIdleCard, 'Document Log')!
+      .widgets[1].decoratedText?.button?.onClick;
+    const driveCheckAction =
+      driveCheckOnClick && 'action' in driveCheckOnClick ? driveCheckOnClick.action : undefined;
+    expect(driveCheckAction?.function).toContain('/workspace/on-form-change');
+    expect(driveCheckAction?.parameters).toEqual(
+      expect.arrayContaining([
+        { key: 'action', value: 'onFormChange' },
+        { key: 'previousSpaceId', value: DRIVE_ID },
+      ])
+    );
+
+    mockSingleLogDriveDiscovery();
+    mockPositiveTableRead({
+      spreadsheetId: LOG_PRIMARY_ID,
+      sheetName: 'Submittal Arch',
+      rangeName: 'Log_Submittal_Arch',
+      headers: SAMPLE_FIXTURE.submittalArch.headers,
+      rows: archRows,
+    });
+    const driveParams = Object.fromEntries(
+      (driveCheckAction?.parameters ?? []).map((p) => [p.key, p.value])
+    );
+    const driveCheckedRes = await app.server.inject({
+      method: 'POST',
+      url: '/workspace/on-form-change',
+      headers: { authorization: 'Bearer valid-jwt-token' },
+      payload: {
+        authorizationEventObject: { userOAuthToken: 'ya29.drive-token' },
+        drive: { selectedItems: [{ id: 'file-352', title: 'Draft.pdf' }] },
+        commonEventObject: {
+          hostApp: 'DRIVE',
+          parameters: driveParams,
+          formInputs: {
+            SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
+            [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: [SPACE_NAME] } },
+            [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-arch'] } },
+            SelectFiles: { stringInputs: { value: ['file-352'] } },
+            [getDocumentInfoWidgetName('section', 'submittal-arch')]: { stringInputs: { value: ['071200'] } },
+            [getDocumentInfoWidgetName('number', 'submittal-arch')]: { stringInputs: { value: ['001'] } },
+          },
+        },
+      },
+    });
+    expect(driveCheckedRes.statusCode).toBe(200);
+    const driveCheckedLogSec = findSection(getCard(driveCheckedRes.payload, 'updateCard'), 'Document Log')!;
+    expect(driveCheckedLogSec.collapsible).toBe(true);
+    expect(driveCheckedLogSec.uncollapsibleWidgetsCount).toBe(2);
+    expect(driveCheckedLogSec.widgets[1].decoratedText?.button?.text).toBe('Check History');
+    expect(driveCheckedLogSec.widgets[2].decoratedText?.topLabel).toBe('Rev 1 • 071200-001 • Open');
+
+    // 2. Gmail: read_error -> click Check History -> retries and loads history while preserving Gmail/log params
+    mockSingleLogDriveDiscovery();
+    nock('https://sheets.googleapis.com')
+      .get(`/v4/spreadsheets/${LOG_PRIMARY_ID}`)
+      .query(true)
+      .times(8)
+      .optionally()
+      .reply(503, { error: { code: 503, message: 'Temporary error' } });
+
+    const gmailErrRes = await app.server.inject({
+      method: 'POST',
+      url: '/workspace/on-form-change',
+      headers: { authorization: 'Bearer valid-jwt-token' },
+      payload: {
+        hostApp: 'GMAIL',
+        gmail: { messageId: 'msg-352', threadId: 'th-352', accessToken: 'ya29.gmail-token' },
+        commonEventObject: {
+          hostApp: 'GMAIL',
+          parameters: {
+            action: 'onFormChange',
+            previousSpaceId: DRIVE_ID,
+            previousMessageId: 'msg-352',
+            previousSelectedLogId: LOG_PRIMARY_ID,
+          },
+          formInputs: {
+            SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
+            [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: [SPACE_NAME] } },
+            [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-arch'] } },
+            SelectEmailMessage: { stringInputs: { value: ['msg-352'] } },
+            SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
+            SelectAttachments: { stringInputs: { value: ['part-1'] } },
+            [getDocumentInfoWidgetName('section', 'submittal-arch')]: { stringInputs: { value: ['071200'] } },
+            [getDocumentInfoWidgetName('number', 'submittal-arch')]: { stringInputs: { value: ['001'] } },
+          },
+        },
+      },
+    });
+    expect(gmailErrRes.statusCode).toBe(200);
+    const gmailErrCard = getCard(gmailErrRes.payload, 'updateCard');
+    const gmailRetryOnClick = findSection(gmailErrCard, 'Document Log')!
+      .widgets[1].decoratedText?.button?.onClick;
+    const gmailRetryAction =
+      gmailRetryOnClick && 'action' in gmailRetryOnClick ? gmailRetryOnClick.action : undefined;
+    expect(gmailRetryAction?.function).toContain('/workspace/on-form-change');
+    expect(gmailRetryAction?.parameters).toEqual(
+      expect.arrayContaining([
+        { key: 'action', value: 'onFormChange' },
+        { key: 'previousSpaceId', value: DRIVE_ID },
+        { key: 'previousMessageId', value: 'msg-352' },
+      ])
+    );
+
+    mockSingleLogDriveDiscovery();
+    mockPositiveTableRead({
+      spreadsheetId: LOG_PRIMARY_ID,
+      sheetName: 'Submittal Arch',
+      rangeName: 'Log_Submittal_Arch',
+      headers: SAMPLE_FIXTURE.submittalArch.headers,
+      rows: archRows,
+    });
+    const gmailRetryParams = Object.fromEntries(
+      (gmailRetryAction?.parameters ?? []).map((p) => [p.key, p.value])
+    );
+    const gmailRecoveredRes = await app.server.inject({
+      method: 'POST',
+      url: '/workspace/on-form-change',
+      headers: { authorization: 'Bearer valid-jwt-token' },
+      payload: {
+        hostApp: 'GMAIL',
+        gmail: { messageId: 'msg-352', threadId: 'th-352', accessToken: 'ya29.gmail-token' },
+        commonEventObject: {
+          hostApp: 'GMAIL',
+          parameters: gmailRetryParams,
+          formInputs: {
+            SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
+            [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: [SPACE_NAME] } },
+            [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-arch'] } },
+            SelectEmailMessage: { stringInputs: { value: ['msg-352'] } },
+            SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
+            SelectAttachments: { stringInputs: { value: ['part-1'] } },
+            [getDocumentInfoWidgetName('section', 'submittal-arch')]: { stringInputs: { value: ['071200'] } },
+            [getDocumentInfoWidgetName('number', 'submittal-arch')]: { stringInputs: { value: ['001'] } },
+          },
+        },
+      },
+    });
+    expect(gmailRecoveredRes.statusCode).toBe(200);
+    const gmailRecoveredLogSec = findSection(
+      getCard(gmailRecoveredRes.payload, 'updateCard'),
+      'Document Log'
+    )!;
+    expect(gmailRecoveredLogSec.collapsible).toBe(true);
+    expect(gmailRecoveredLogSec.uncollapsibleWidgetsCount).toBe(2);
+    expect(gmailRecoveredLogSec.widgets[2].decoratedText?.topLabel).toBe('Rev 1 • 071200-001 • Open');
     expect(nock.isDone()).toBe(true);
   }, 15000);
 });

@@ -863,8 +863,9 @@ describe('Ticket #351 CQRS Integration: Multi-Candidate SelectDocumentLog Disamb
       expect(dropdown.items.map((item) => Boolean(item.selected))).toEqual([true, false, false]);
 
       const decoratedBars = logSection.widgets.filter((w) => w.decoratedText !== undefined);
-      expect(decoratedBars).toHaveLength(1);
+      expect(decoratedBars).toHaveLength(2);
       expect(getDecoratedTextOpenUrl(decoratedBars[0].decoratedText)).toBe(ADMIN_CUSTOM_LINK);
+      expect(decoratedBars[1].decoratedText?.button?.text).toBe('Check History');
     }
 
     // 4. Gmail dropdown switch to log-const via /workspace/on-form-change (updateCard)

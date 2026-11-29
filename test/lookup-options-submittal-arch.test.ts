@@ -1100,7 +1100,8 @@ describe('Ticket #359 Workspace Addon Seam: Copy Log Invalidation & SelectDocume
       expect(getDecoratedOpenUrl(log1Section?.widgets[1].decoratedText)).toBe(
         'https://docs.google.com/spreadsheets/d/log-1/edit'
       );
-      expect(log1Section?.widgets[2].decoratedText?.bottomLabel).toBe('Log 1 Prior Entry');
+      expect(log1Section?.widgets[2].decoratedText?.button?.text).toBe('Check History');
+      expect(log1Section?.widgets[3].decoratedText?.bottomLabel).toBe('Log 1 Prior Entry');
       expect(nock.isDone()).toBe(true);
 
       // 2. Switch SelectDocumentLog -> log-2: reloads log-2 _Config, flags Open as invalid in log-2 (1 warning), preserves all user inputs
@@ -1167,7 +1168,8 @@ describe('Ticket #359 Workspace Addon Seam: Copy Log Invalidation & SelectDocume
         'https://docs.google.com/spreadsheets/d/log-2/edit'
       );
       expect(findCardText(log2Card, 'Partial read (1 warning)')).toBeDefined();
-      expect(log2Section?.widgets[3].decoratedText?.bottomLabel).toBe('Log 2 Prior Entry');
+      expect(log2Section?.widgets[3].decoratedText?.button?.text).toBe('Check History');
+      expect(log2Section?.widgets[4].decoratedText?.bottomLabel).toBe('Log 2 Prior Entry');
 
       expect(findDocInfoTextInput(log2DocData, 'section')?.value).toBe('071200');
       expect(findDocInfoTextInput(log2DocData, 'number')?.value).toBe('001');

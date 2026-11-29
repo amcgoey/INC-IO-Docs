@@ -658,15 +658,15 @@ describe('DocumentType JSON files schema validation', () => {
       expect(logRegistry.getDocumentLogSchema('communication-project')).toBeUndefined();
       expect(logRegistry.getDocumentLogSchema('communication-proposal')).toBeUndefined();
 
-      // Verify reactive onChange: true rollout on submittal idGroup fields
+      // Verify reactive onChange: true rollout (removed from submittal-arch section/number; retained on submittal-ffe specTag)
       const docAdapter = new DocumentSchemaRegistryAdapter(manifestProvider, handlebars);
       const allDocTypes = await docAdapter.loadAll();
       const archDocType = allDocTypes.find((d) => d.key === 'submittal-arch');
       const ffeDocType = allDocTypes.find((d) => d.key === 'submittal-ffe');
 
       const archUiFields = (archDocType?.documentUiSchema as UiSchemaType | undefined)?.fields;
-      expect(archUiFields?.section?.onChange).toBe(true);
-      expect(archUiFields?.number?.onChange).toBe(true);
+      expect(archUiFields?.section?.onChange).toBeUndefined();
+      expect(archUiFields?.number?.onChange).toBeUndefined();
 
       const ffeUiFields = (ffeDocType?.documentUiSchema as UiSchemaType | undefined)?.fields;
       expect(ffeUiFields?.specTag?.onChange).toBe(true);

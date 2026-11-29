@@ -352,7 +352,7 @@ describe('Document Log Block', () => {
       valid: true,
     }));
 
-  it('renders HTML-escaped missing field guidance for readStatus: idle_incomplete_id and omits collapsible properties', () => {
+  it('renders HTML-escaped missing field guidance with Check History button for readStatus: idle_incomplete_id and omits collapsible properties', () => {
     const context: DocumentLogPanelContext = {
       status: 'resolved',
       spaceName: 'Harborview Hotel',
@@ -365,7 +365,9 @@ describe('Document Log Block', () => {
       missingIdFields: ['Section & <1>', 'Number'],
     };
 
-    const section = buildDocumentLogSection(context);
+    const section = buildDocumentLogSection(context, {
+      actionParameters: { previousSpaceId: 'space-1' },
+    });
 
     expect(section).toBeDefined();
     expect(Value.Check(UiViewSectionSchema, section)).toBe(true);
@@ -373,14 +375,31 @@ describe('Document Log Block', () => {
     expect('uncollapsibleWidgetsCount' in section!).toBe(false);
     expect(section?.widgets).toHaveLength(2);
 
-    const guidance = section?.widgets[1].textParagraph;
+    const guidance = section?.widgets[1].decoratedText;
     expect(guidance).toBeDefined();
     expect(guidance?.text).toContain(escapeCardHtml('Section & <1>'));
     expect(guidance?.text).toContain('Number');
     expect(guidance?.text).not.toContain('Section & <1>');
+    expect(guidance?.wrapText).toBe(true);
+    expect(guidance?.button).toEqual({
+      text: 'Check History',
+      onClick: {
+        action: 'onFormChange',
+        parameters: { previousSpaceId: 'space-1' },
+      },
+    });
+
+    const sectionNoParams = buildDocumentLogSection(context);
+    expect(sectionNoParams?.widgets[1].decoratedText?.button).toEqual({
+      text: 'Check History',
+      onClick: { action: 'onFormChange' },
+    });
+    expect('parameters' in (sectionNoParams?.widgets[1].decoratedText?.button?.onClick ?? {})).toBe(
+      false
+    );
   });
 
-  it('renders non-blocking HTML-escaped error and idGroup for readStatus: read_error and omits collapsible properties', () => {
+  it('renders non-blocking HTML-escaped error and idGroup with Check History button for readStatus: read_error and omits collapsible properties', () => {
     const rawError = 'Sheet <Read> & "Timeout" = \'504\'';
     const rawIdGroup = '071200 & <001>';
     const context: DocumentLogPanelContext = {
@@ -404,15 +423,21 @@ describe('Document Log Block', () => {
     expect('uncollapsibleWidgetsCount' in section!).toBe(false);
     expect(section?.widgets).toHaveLength(2);
 
-    const paragraph = section?.widgets[1].textParagraph;
-    expect(paragraph).toBeDefined();
-    expect(paragraph?.text).toContain(escapeCardHtml(rawError));
-    expect(paragraph?.text).not.toContain('<Read>');
-    expect(paragraph?.text).toContain(escapeCardHtml(rawIdGroup));
-    expect(paragraph?.text).not.toContain(rawIdGroup);
+    const errorRow = section?.widgets[1].decoratedText;
+    expect(errorRow).toBeDefined();
+    expect(errorRow?.text).toContain(escapeCardHtml(rawError));
+    expect(errorRow?.text).not.toContain('<Read>');
+    expect(errorRow?.text).toContain(escapeCardHtml(rawIdGroup));
+    expect(errorRow?.text).not.toContain(rawIdGroup);
+    expect(errorRow?.text).not.toMatch(/<b>[^]*<b>/);
+    expect(errorRow?.wrapText).toBe(true);
+    expect(errorRow?.button).toEqual({
+      text: 'Check History',
+      onClick: { action: 'onFormChange' },
+    });
   });
 
-  it('renders empty-history guidance with HTML-escaped idGroup for readStatus: ready with entries: [] and omits collapsible properties', () => {
+  it('renders empty-history guidance with HTML-escaped idGroup and Check History button for readStatus: ready with entries: [] and omits collapsible properties', () => {
     const rawIdGroup = '071200 & <001>';
     const context: DocumentLogPanelContext = {
       status: 'resolved',
@@ -435,13 +460,18 @@ describe('Document Log Block', () => {
     expect('uncollapsibleWidgetsCount' in section!).toBe(false);
     expect(section?.widgets).toHaveLength(2);
 
-    const paragraph = section?.widgets[1].textParagraph;
-    expect(paragraph).toBeDefined();
-    expect(paragraph?.text).toContain(escapeCardHtml(rawIdGroup));
-    expect(paragraph?.text).not.toContain(rawIdGroup);
+    const emptyRow = section?.widgets[1].decoratedText;
+    expect(emptyRow).toBeDefined();
+    expect(emptyRow?.text).toContain(escapeCardHtml(rawIdGroup));
+    expect(emptyRow?.text).not.toContain(rawIdGroup);
+    expect(emptyRow?.wrapText).toBe(true);
+    expect(emptyRow?.button).toEqual({
+      text: 'Check History',
+      onClick: { action: 'onFormChange' },
+    });
   });
 
-  it('renders newest-first history rows for resolved + readStatus: ready preserving pre-escaped text, plain labels, optional Open link, and collapsible: true / uncollapsibleWidgetsCount: 1', () => {
+  it('renders newest-first history rows for resolved + readStatus: ready preserving pre-escaped text, plain labels, optional Open link, Check History row, and collapsible: true / uncollapsibleWidgetsCount: 2', () => {
     const firstFileUri = 'https://drive.google.com/file/d/sub-2/view';
     const context: DocumentLogPanelContext = {
       status: 'resolved',
@@ -473,10 +503,19 @@ describe('Document Log Block', () => {
     expect(section).toBeDefined();
     expect(Value.Check(UiViewSectionSchema, section)).toBe(true);
     expect(section?.collapsible).toBe(true);
-    expect(section?.uncollapsibleWidgetsCount).toBe(1);
-    expect(section?.widgets).toHaveLength(3);
+    expect(section?.uncollapsibleWidgetsCount).toBe(2);
+    expect(section?.widgets).toHaveLength(4);
 
-    const row0 = section?.widgets[1].decoratedText;
+    expect(section?.widgets[1].decoratedText).toEqual({
+      text: 'History for <b>071200-001</b>',
+      wrapText: true,
+      button: {
+        text: 'Check History',
+        onClick: { action: 'onFormChange' },
+      },
+    });
+
+    const row0 = section?.widgets[2].decoratedText;
     expect(row0).toEqual({
       topLabel: 'Rev 2 · A & B <C>',
       text: '<b>Revise &amp; Resubmit</b> 260212 (ARC)',
@@ -493,7 +532,7 @@ describe('Document Log Block', () => {
       },
     });
 
-    const row1 = section?.widgets[2].decoratedText;
+    const row1 = section?.widgets[3].decoratedText;
     expect(row1).toEqual({
       text: '<b>Approved</b> 260110 (ENG)',
       wrapText: true,
@@ -518,7 +557,7 @@ describe('Document Log Block', () => {
     };
     const oneEntry = makeHistoryEntries(1);
 
-    // 1. resolved + partial_hydration + >= 1 entries -> uncollapsibleWidgetsCount: 2 (active bar + warning banner)
+    // 1. resolved + partial_hydration + >= 1 entries -> uncollapsibleWidgetsCount: 3 (active bar + warning banner + history header)
     const resolvedPartial = buildDocumentLogSection({
       status: 'resolved',
       spaceName: 'Harborview Hotel',
@@ -531,13 +570,14 @@ describe('Document Log Block', () => {
     expect(resolvedPartial).toBeDefined();
     expect(Value.Check(UiViewSectionSchema, resolvedPartial)).toBe(true);
     expect(resolvedPartial?.collapsible).toBe(true);
-    expect(resolvedPartial?.uncollapsibleWidgetsCount).toBe(2);
-    expect(resolvedPartial?.widgets).toHaveLength(3);
+    expect(resolvedPartial?.uncollapsibleWidgetsCount).toBe(3);
+    expect(resolvedPartial?.widgets).toHaveLength(4);
     expect(resolvedPartial?.widgets[1].textParagraph?.text).toContain(escapedWarning);
     expect(resolvedPartial?.widgets[1].textParagraph?.text).not.toContain(rawWarning);
     expect(resolvedPartial?.widgets[1].textParagraph?.text).not.toContain('&#x3D;');
+    expect(resolvedPartial?.widgets[2].decoratedText?.button?.text).toBe('Check History');
 
-    // 2. ambiguous + partial_hydration + >= 1 entries -> uncollapsibleWidgetsCount: 3 (SelectDocumentLog + active bar + warning banner)
+    // 2. ambiguous + partial_hydration + >= 1 entries -> uncollapsibleWidgetsCount: 4 (SelectDocumentLog + active bar + warning banner + history header)
     const ambiguousPartial = buildDocumentLogSection({
       status: 'ambiguous',
       spaceName: 'Harborview Hotel',
@@ -551,12 +591,13 @@ describe('Document Log Block', () => {
     expect(ambiguousPartial).toBeDefined();
     expect(Value.Check(UiViewSectionSchema, ambiguousPartial)).toBe(true);
     expect(ambiguousPartial?.collapsible).toBe(true);
-    expect(ambiguousPartial?.uncollapsibleWidgetsCount).toBe(3);
-    expect(ambiguousPartial?.widgets).toHaveLength(4);
+    expect(ambiguousPartial?.uncollapsibleWidgetsCount).toBe(4);
+    expect(ambiguousPartial?.widgets).toHaveLength(5);
     expect(ambiguousPartial?.widgets[2].textParagraph?.text).toContain(escapedWarning);
     expect(ambiguousPartial?.widgets[2].textParagraph?.text).not.toContain('&#x3D;');
+    expect(ambiguousPartial?.widgets[3].decoratedText?.button?.text).toBe('Check History');
 
-    // 3. ambiguous + ready + >= 1 entries (no warning) -> uncollapsibleWidgetsCount: 2
+    // 3. ambiguous + ready + >= 1 entries (no warning) -> uncollapsibleWidgetsCount: 3
     const ambiguousReady = buildDocumentLogSection({
       status: 'ambiguous',
       spaceName: 'Harborview Hotel',
@@ -569,10 +610,11 @@ describe('Document Log Block', () => {
     expect(ambiguousReady).toBeDefined();
     expect(Value.Check(UiViewSectionSchema, ambiguousReady)).toBe(true);
     expect(ambiguousReady?.collapsible).toBe(true);
-    expect(ambiguousReady?.uncollapsibleWidgetsCount).toBe(2);
-    expect(ambiguousReady?.widgets).toHaveLength(3);
+    expect(ambiguousReady?.uncollapsibleWidgetsCount).toBe(3);
+    expect(ambiguousReady?.widgets).toHaveLength(4);
+    expect(ambiguousReady?.widgets[2].decoratedText?.button?.text).toBe('Check History');
 
-    // 4. partial_hydration + entries: [] -> omits collapsible and uncollapsibleWidgetsCount
+    // 4. partial_hydration + entries: [] -> omits collapsible and uncollapsibleWidgetsCount, includes Check History
     const partialEmpty = buildDocumentLogSection({
       status: 'resolved',
       spaceName: 'Harborview Hotel',
@@ -589,6 +631,26 @@ describe('Document Log Block', () => {
     expect(partialEmpty?.widgets.some((w) => w.textParagraph?.text.includes(escapedWarning))).toBe(
       true
     );
+    expect(partialEmpty?.widgets[2].decoratedText?.button?.text).toBe('Check History');
+  });
+
+  it('omits Check History button for missing_space, missing, and discovery_error statuses', () => {
+    const nonHistoryStatuses: DocumentLogPanelContext[] = [
+      { status: 'missing_space' },
+      { status: 'discovery_error', discoveryErrorMessage: 'Drive error' },
+      {
+        status: 'missing',
+        spaceName: 'Harborview Hotel',
+        targetFolderPath: '1 Admin',
+        targetFileName: 'Harborview Hotel Document Log',
+      },
+    ];
+    for (const ctx of nonHistoryStatuses) {
+      const section = buildDocumentLogSection(ctx);
+      expect(
+        section?.widgets.some((w) => w.decoratedText?.button?.text === 'Check History')
+      ).toBe(false);
+    }
   });
 
   it('enforces hard 100-widget cap guard and overflow-first math boundaries in buildDocumentLogSection', () => {
@@ -605,31 +667,31 @@ describe('Document Log Block', () => {
       idGroup: '071200-001',
     };
 
-    // Case 1: maxWidgets = 21, 20 entries -> 20 history rows, NO overflow notice, widgets.length === 21
+    // Case 1: maxWidgets = 22 (logFixedWidgets = 2), 20 entries -> 20 history rows, NO overflow notice, widgets.length === 22
     const exactFit = buildDocumentLogSection(
       { ...baseContext, entries: makeHistoryEntries(20) },
-      { maxWidgets: 21 }
+      { maxWidgets: 22 }
     );
     expect(exactFit).toBeDefined();
     expect(Value.Check(UiViewSectionSchema, exactFit)).toBe(true);
-    expect(exactFit?.widgets).toHaveLength(21);
+    expect(exactFit?.widgets).toHaveLength(22);
     expect(exactFit?.collapsible).toBe(true);
-    expect(exactFit?.uncollapsibleWidgetsCount).toBe(1);
+    expect(exactFit?.uncollapsibleWidgetsCount).toBe(2);
     expect(
       exactFit?.widgets.some((w) => w.decoratedText?.text.startsWith('Showing '))
     ).toBe(false);
 
-    // Case 2: maxWidgets = 21, 21 entries -> 19 history rows + 1 overflow notice ('Showing 19 of 21 entries'), widgets.length === 21
-    const overflowAt21 = buildDocumentLogSection(
+    // Case 2: maxWidgets = 22, 21 entries -> 19 history rows + 1 overflow notice ('Showing 19 of 21 entries'), widgets.length === 22
+    const overflowAt22 = buildDocumentLogSection(
       { ...baseContext, entries: makeHistoryEntries(21) },
-      { maxWidgets: 21 }
+      { maxWidgets: 22 }
     );
-    expect(overflowAt21).toBeDefined();
-    expect(Value.Check(UiViewSectionSchema, overflowAt21)).toBe(true);
-    expect(overflowAt21?.widgets).toHaveLength(21);
-    expect(overflowAt21?.collapsible).toBe(true);
-    expect(overflowAt21?.uncollapsibleWidgetsCount).toBe(1);
-    expect(overflowAt21?.widgets[20].decoratedText).toEqual({
+    expect(overflowAt22).toBeDefined();
+    expect(Value.Check(UiViewSectionSchema, overflowAt22)).toBe(true);
+    expect(overflowAt22?.widgets).toHaveLength(22);
+    expect(overflowAt22?.collapsible).toBe(true);
+    expect(overflowAt22?.uncollapsibleWidgetsCount).toBe(2);
+    expect(overflowAt22?.widgets[21].decoratedText).toEqual({
       text: 'Showing 19 of 21 entries',
       wrapText: true,
       button: {
@@ -643,27 +705,27 @@ describe('Document Log Block', () => {
       },
     });
 
-    // Case 3: maxWidgets = 30, 25 entries -> enforces 20-row history cap + 1 overflow notice ('Showing 20 of 25 entries'), widgets.length === 22
+    // Case 3: maxWidgets = 30, 25 entries -> enforces 20-row history cap + 1 overflow notice ('Showing 20 of 25 entries'), widgets.length === 23
     const cappedAt20 = buildDocumentLogSection(
       { ...baseContext, entries: makeHistoryEntries(25) },
       { maxWidgets: 30 }
     );
     expect(cappedAt20).toBeDefined();
     expect(Value.Check(UiViewSectionSchema, cappedAt20)).toBe(true);
-    expect(cappedAt20?.widgets).toHaveLength(22);
+    expect(cappedAt20?.widgets).toHaveLength(23);
     expect(cappedAt20?.collapsible).toBe(true);
-    expect(cappedAt20?.uncollapsibleWidgetsCount).toBe(1);
-    expect(cappedAt20?.widgets[21].decoratedText?.text).toBe('Showing 20 of 25 entries');
+    expect(cappedAt20?.uncollapsibleWidgetsCount).toBe(2);
+    expect(cappedAt20?.widgets[22].decoratedText?.text).toBe('Showing 20 of 25 entries');
 
-    // Case 4: maxWidgets = 2, 5 entries -> 0 history rows + 1 overflow notice ('Showing 0 of 5 entries'), widgets.length === 2, omits collapsible/uncollapsibleWidgetsCount
+    // Case 4: maxWidgets = 3 (rawBudget = 1), 5 entries -> 0 history rows + 1 overflow notice ('Showing 0 of 5 entries'), widgets.length === 3, omits collapsible/uncollapsibleWidgetsCount
     const budgetOne = buildDocumentLogSection(
       { ...baseContext, entries: makeHistoryEntries(5) },
-      { maxWidgets: 2 }
+      { maxWidgets: 3 }
     );
     expect(budgetOne).toBeDefined();
     expect(Value.Check(UiViewSectionSchema, budgetOne)).toBe(true);
-    expect(budgetOne?.widgets).toHaveLength(2);
-    expect(budgetOne?.widgets[1].decoratedText).toEqual({
+    expect(budgetOne?.widgets).toHaveLength(3);
+    expect(budgetOne?.widgets[2].decoratedText).toEqual({
       text: 'Showing 0 of 5 entries',
       wrapText: true,
       button: {
@@ -679,14 +741,15 @@ describe('Document Log Block', () => {
     expect('collapsible' in budgetOne!).toBe(false);
     expect('uncollapsibleWidgetsCount' in budgetOne!).toBe(false);
 
-    // Case 5: maxWidgets = 1, 5 entries -> 0 history rows and NO overflow notice (no negative .slice), widgets.length === 1, omits collapsible/uncollapsibleWidgetsCount
+    // Case 5: maxWidgets = 2 (rawBudget = 0), 5 entries -> 0 history rows and NO overflow notice (no negative .slice), widgets.length === 2, omits collapsible/uncollapsibleWidgetsCount
     const budgetZero = buildDocumentLogSection(
       { ...baseContext, entries: makeHistoryEntries(5) },
-      { maxWidgets: 1 }
+      { maxWidgets: 2 }
     );
     expect(budgetZero).toBeDefined();
     expect(Value.Check(UiViewSectionSchema, budgetZero)).toBe(true);
-    expect(budgetZero?.widgets).toHaveLength(1);
+    expect(budgetZero?.widgets).toHaveLength(2);
+    expect(budgetZero?.widgets[1].decoratedText?.button?.text).toBe('Check History');
     expect(
       budgetZero?.widgets.some((w) => w.decoratedText?.text.startsWith('Showing '))
     ).toBe(false);
@@ -696,12 +759,12 @@ describe('Document Log Block', () => {
     // Case 6: fractional and NaN maxWidgets are normalized safely via floor (never emitting fractional counts)
     const fractionalBudget = buildDocumentLogSection(
       { ...baseContext, entries: makeHistoryEntries(5) },
-      { maxWidgets: 2.5 }
+      { maxWidgets: 3.5 }
     );
     expect(fractionalBudget).toBeDefined();
     expect(Value.Check(UiViewSectionSchema, fractionalBudget)).toBe(true);
-    expect(fractionalBudget?.widgets).toHaveLength(2);
-    expect(fractionalBudget?.widgets[1].decoratedText?.text).toBe('Showing 0 of 5 entries');
+    expect(fractionalBudget?.widgets).toHaveLength(3);
+    expect(fractionalBudget?.widgets[2].decoratedText?.text).toBe('Showing 0 of 5 entries');
     expect('collapsible' in fractionalBudget!).toBe(false);
     expect('uncollapsibleWidgetsCount' in fractionalBudget!).toBe(false);
 
@@ -772,19 +835,19 @@ describe('Document Log Block', () => {
       idGroup: '071200-001',
     };
 
-    // maxWidgets = 22 (rawBudget = 21) with 21 entries -> 20 newest rows + 1 overflow notice, length 22
-    const atCap22 = buildDocumentLogSection(
+    // maxWidgets = 23 (rawBudget = 21) with 21 entries -> 20 newest rows + 1 overflow notice, length 23
+    const atCap23 = buildDocumentLogSection(
       { ...baseContext, entries: makeHistoryEntries(21) },
-      { maxWidgets: 22 }
+      { maxWidgets: 23 }
     );
-    expect(atCap22).toBeDefined();
-    expect(Value.Check(UiViewSectionSchema, atCap22)).toBe(true);
-    expect(atCap22?.widgets).toHaveLength(22);
-    expect(atCap22?.collapsible).toBe(true);
-    expect(atCap22?.uncollapsibleWidgetsCount).toBe(1);
-    expect(atCap22?.widgets[1].decoratedText?.topLabel).toBe('Submission 21');
-    expect(atCap22?.widgets[20].decoratedText?.topLabel).toBe('Submission 2');
-    expect(atCap22?.widgets[21].decoratedText).toEqual({
+    expect(atCap23).toBeDefined();
+    expect(Value.Check(UiViewSectionSchema, atCap23)).toBe(true);
+    expect(atCap23?.widgets).toHaveLength(23);
+    expect(atCap23?.collapsible).toBe(true);
+    expect(atCap23?.uncollapsibleWidgetsCount).toBe(2);
+    expect(atCap23?.widgets[2].decoratedText?.topLabel).toBe('Submission 21');
+    expect(atCap23?.widgets[21].decoratedText?.topLabel).toBe('Submission 2');
+    expect(atCap23?.widgets[22].decoratedText).toEqual({
       text: 'Showing 20 of 21 entries',
       wrapText: true,
       button: {
@@ -798,19 +861,19 @@ describe('Document Log Block', () => {
       },
     });
 
-    // maxWidgets omitted (undefined) with 25 entries -> 20 newest rows + 1 overflow notice, length 22
+    // maxWidgets omitted (undefined) with 25 entries -> 20 newest rows + 1 overflow notice, length 23
     const omittedMax25 = buildDocumentLogSection({
       ...baseContext,
       entries: makeHistoryEntries(25),
     });
     expect(omittedMax25).toBeDefined();
     expect(Value.Check(UiViewSectionSchema, omittedMax25)).toBe(true);
-    expect(omittedMax25?.widgets).toHaveLength(22);
+    expect(omittedMax25?.widgets).toHaveLength(23);
     expect(omittedMax25?.collapsible).toBe(true);
-    expect(omittedMax25?.uncollapsibleWidgetsCount).toBe(1);
-    expect(omittedMax25?.widgets[1].decoratedText?.topLabel).toBe('Submission 25');
-    expect(omittedMax25?.widgets[20].decoratedText?.topLabel).toBe('Submission 6');
-    expect(omittedMax25?.widgets[21].decoratedText).toEqual({
+    expect(omittedMax25?.uncollapsibleWidgetsCount).toBe(2);
+    expect(omittedMax25?.widgets[2].decoratedText?.topLabel).toBe('Submission 25');
+    expect(omittedMax25?.widgets[21].decoratedText?.topLabel).toBe('Submission 6');
+    expect(omittedMax25?.widgets[22].decoratedText).toEqual({
       text: 'Showing 20 of 25 entries',
       wrapText: true,
       button: {
@@ -824,35 +887,35 @@ describe('Document Log Block', () => {
       },
     });
 
-    // maxWidgets = 2 (rawBudget = 1) with 1 entry -> 1 row + NO overflow notice, length 2
+    // maxWidgets = 3 (rawBudget = 1) with 1 entry -> 1 row + NO overflow notice, length 3
     const exactFitOne = buildDocumentLogSection(
       { ...baseContext, entries: makeHistoryEntries(1) },
-      { maxWidgets: 2 }
+      { maxWidgets: 3 }
     );
     expect(exactFitOne).toBeDefined();
     expect(Value.Check(UiViewSectionSchema, exactFitOne)).toBe(true);
-    expect(exactFitOne?.widgets).toHaveLength(2);
+    expect(exactFitOne?.widgets).toHaveLength(3);
     expect(exactFitOne?.collapsible).toBe(true);
-    expect(exactFitOne?.uncollapsibleWidgetsCount).toBe(1);
-    expect(exactFitOne?.widgets[1].decoratedText?.topLabel).toBe('Submission 1');
+    expect(exactFitOne?.uncollapsibleWidgetsCount).toBe(2);
+    expect(exactFitOne?.widgets[2].decoratedText?.topLabel).toBe('Submission 1');
     expect(
       exactFitOne?.widgets.some((w) => w.decoratedText?.text.startsWith('Showing '))
     ).toBe(false);
 
-    // Newest-first ordering preserved when slicing maxWidgets = 21 with 21 entries -> 19 rows (Submission 21..Submission 3) + overflow notice
-    const slicedAt21 = buildDocumentLogSection(
+    // Newest-first ordering preserved when slicing maxWidgets = 22 with 21 entries -> 19 rows (Submission 21..Submission 3) + overflow notice
+    const slicedAt22 = buildDocumentLogSection(
       { ...baseContext, entries: makeHistoryEntries(21) },
-      { maxWidgets: 21 }
+      { maxWidgets: 22 }
     );
-    expect(slicedAt21).toBeDefined();
-    expect(Value.Check(UiViewSectionSchema, slicedAt21)).toBe(true);
-    expect(slicedAt21?.widgets).toHaveLength(21);
-    expect(slicedAt21?.widgets[1].decoratedText?.topLabel).toBe('Submission 21');
-    expect(slicedAt21?.widgets[19].decoratedText?.topLabel).toBe('Submission 3');
-    expect(slicedAt21?.widgets[20].decoratedText?.text).toBe('Showing 19 of 21 entries');
+    expect(slicedAt22).toBeDefined();
+    expect(Value.Check(UiViewSectionSchema, slicedAt22)).toBe(true);
+    expect(slicedAt22?.widgets).toHaveLength(22);
+    expect(slicedAt22?.widgets[2].decoratedText?.topLabel).toBe('Submission 21');
+    expect(slicedAt22?.widgets[20].decoratedText?.topLabel).toBe('Submission 3');
+    expect(slicedAt22?.widgets[21].decoratedText?.text).toBe('Showing 19 of 21 entries');
   });
 
-  it('enforces ambiguous + partial_hydration (logFixedWidgets = 3) overflow-first budget and clamping boundaries', () => {
+  it('enforces ambiguous + partial_hydration (logFixedWidgets = 4) overflow-first budget and clamping boundaries', () => {
     const activeUrl = 'https://docs.google.com/spreadsheets/d/log-a/edit';
     const baseContext: Omit<DocumentLogPanelContext, 'entries'> = {
       status: 'ambiguous',
@@ -871,19 +934,19 @@ describe('Document Log Block', () => {
       warningMessages: ['Skipped invalid row 4'],
     };
 
-    // maxWidgets = 23 (rawBudget = 20) with 21 entries -> 19 rows + 1 overflow notice, length 23, uncollapsibleWidgetsCount: 3
+    // maxWidgets = 24 (rawBudget = 20) with 21 entries -> 19 rows + 1 overflow notice, length 24, uncollapsibleWidgetsCount: 4
     const budget20With21 = buildDocumentLogSection(
       { ...baseContext, entries: makeHistoryEntries(21) },
-      { maxWidgets: 23 }
+      { maxWidgets: 24 }
     );
     expect(budget20With21).toBeDefined();
     expect(Value.Check(UiViewSectionSchema, budget20With21)).toBe(true);
-    expect(budget20With21?.widgets).toHaveLength(23);
+    expect(budget20With21?.widgets).toHaveLength(24);
     expect(budget20With21?.collapsible).toBe(true);
-    expect(budget20With21?.uncollapsibleWidgetsCount).toBe(3);
-    expect(budget20With21?.widgets[3].decoratedText?.topLabel).toBe('Submission 21');
-    expect(budget20With21?.widgets[21].decoratedText?.topLabel).toBe('Submission 3');
-    expect(budget20With21?.widgets[22].decoratedText).toEqual({
+    expect(budget20With21?.uncollapsibleWidgetsCount).toBe(4);
+    expect(budget20With21?.widgets[4].decoratedText?.topLabel).toBe('Submission 21');
+    expect(budget20With21?.widgets[22].decoratedText?.topLabel).toBe('Submission 3');
+    expect(budget20With21?.widgets[23].decoratedText).toEqual({
       text: 'Showing 19 of 21 entries',
       wrapText: true,
       button: {
@@ -897,19 +960,19 @@ describe('Document Log Block', () => {
       },
     });
 
-    // maxWidgets = 30 (ample budget) with 25 entries -> 20 rows + 1 overflow notice, length 24, uncollapsibleWidgetsCount: 3
+    // maxWidgets = 30 (ample budget) with 25 entries -> 20 rows + 1 overflow notice, length 25, uncollapsibleWidgetsCount: 4
     const ampleWith25 = buildDocumentLogSection(
       { ...baseContext, entries: makeHistoryEntries(25) },
       { maxWidgets: 30 }
     );
     expect(ampleWith25).toBeDefined();
     expect(Value.Check(UiViewSectionSchema, ampleWith25)).toBe(true);
-    expect(ampleWith25?.widgets).toHaveLength(24);
+    expect(ampleWith25?.widgets).toHaveLength(25);
     expect(ampleWith25?.collapsible).toBe(true);
-    expect(ampleWith25?.uncollapsibleWidgetsCount).toBe(3);
-    expect(ampleWith25?.widgets[3].decoratedText?.topLabel).toBe('Submission 25');
-    expect(ampleWith25?.widgets[22].decoratedText?.topLabel).toBe('Submission 6');
-    expect(ampleWith25?.widgets[23].decoratedText).toEqual({
+    expect(ampleWith25?.uncollapsibleWidgetsCount).toBe(4);
+    expect(ampleWith25?.widgets[4].decoratedText?.topLabel).toBe('Submission 25');
+    expect(ampleWith25?.widgets[23].decoratedText?.topLabel).toBe('Submission 6');
+    expect(ampleWith25?.widgets[24].decoratedText).toEqual({
       text: 'Showing 20 of 25 entries',
       wrapText: true,
       button: {
@@ -923,17 +986,17 @@ describe('Document Log Block', () => {
       },
     });
 
-    // maxWidgets = 4 (rawBudget = 1) with 5 entries -> 0 rows + 1 overflow notice, length 4, omits collapsible props
+    // maxWidgets = 5 (rawBudget = 1) with 5 entries -> 0 rows + 1 overflow notice, length 5, omits collapsible props
     const budgetOneWith5 = buildDocumentLogSection(
       { ...baseContext, entries: makeHistoryEntries(5) },
-      { maxWidgets: 4 }
+      { maxWidgets: 5 }
     );
     expect(budgetOneWith5).toBeDefined();
     expect(Value.Check(UiViewSectionSchema, budgetOneWith5)).toBe(true);
-    expect(budgetOneWith5?.widgets).toHaveLength(4);
+    expect(budgetOneWith5?.widgets).toHaveLength(5);
     expect('collapsible' in budgetOneWith5!).toBe(false);
     expect('uncollapsibleWidgetsCount' in budgetOneWith5!).toBe(false);
-    expect(budgetOneWith5?.widgets[3].decoratedText).toEqual({
+    expect(budgetOneWith5?.widgets[4].decoratedText).toEqual({
       text: 'Showing 0 of 5 entries',
       wrapText: true,
       button: {
@@ -947,21 +1010,21 @@ describe('Document Log Block', () => {
       },
     });
 
-    // maxWidgets = 3 (rawBudget = 0) with 5 entries -> 0 rows, NO overflow notice, length 3, omits collapsible props
+    // maxWidgets = 4 (rawBudget = 0) with 5 entries -> 0 rows, NO overflow notice, length 4, omits collapsible props
     const budgetZeroWith5 = buildDocumentLogSection(
       { ...baseContext, entries: makeHistoryEntries(5) },
-      { maxWidgets: 3 }
+      { maxWidgets: 4 }
     );
     expect(budgetZeroWith5).toBeDefined();
     expect(Value.Check(UiViewSectionSchema, budgetZeroWith5)).toBe(true);
-    expect(budgetZeroWith5?.widgets).toHaveLength(3);
+    expect(budgetZeroWith5?.widgets).toHaveLength(4);
     expect('collapsible' in budgetZeroWith5!).toBe(false);
     expect('uncollapsibleWidgetsCount' in budgetZeroWith5!).toBe(false);
     expect(
       budgetZeroWith5?.widgets.some((w) => w.decoratedText?.text.startsWith('Showing '))
     ).toBe(false);
 
-    // maxWidgets = 2 and maxWidgets = 1 (< logFixedWidgets = 3) with 5 entries -> clamped cleanly to 2 and 1 widgets
+    // maxWidgets = 2 and maxWidgets = 1 (< logFixedWidgets = 4) with 5 entries -> clamped cleanly to 2 and 1 widgets
     const clampedToTwo = buildDocumentLogSection(
       { ...baseContext, entries: makeHistoryEntries(5) },
       { maxWidgets: 2 }

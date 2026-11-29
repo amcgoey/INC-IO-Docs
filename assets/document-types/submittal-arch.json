@@ -174,13 +174,11 @@
       },
       "section": {
         "widget": "textInput",
-        "label": "Section",
-        "onChange": true
+        "label": "Section"
       },
       "number": {
         "widget": "textInput",
-        "label": "Number",
-        "onChange": true
+        "label": "Number"
       },
       "revision": {
         "widget": "textInput",

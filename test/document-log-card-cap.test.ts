@@ -576,15 +576,15 @@ describe('Ticket #353 CQRS Integration: Google Workspace 100-Widget Card Cap & O
   });
 
   it('caps at 19 rows + 1 overflow when remainingHistorySlots === 20 with 21 entries (Drive & Gmail), and renders 20 rows with no overflow for 20 entries', async () => {
-    const driveApp = await createAppWithCustomFieldCount(64);
-    const gmailApp = await createAppWithCustomFieldCount(61);
+    const driveApp = await createAppWithCustomFieldCount(63);
+    const gmailApp = await createAppWithCustomFieldCount(60);
 
     const rows21 = buildArchSheetRows(21);
     const rows20 = buildArchSheetRows(20);
 
     for (const [host, app, extraFieldCount] of [
-      ['DRIVE', driveApp, 64],
-      ['GMAIL', gmailApp, 61],
+      ['DRIVE', driveApp, 63],
+      ['GMAIL', gmailApp, 60],
     ] as const) {
       // 21 entries at remainingHistorySlots === 20 -> 19 newest rows + 1 overflow notice, totalCardWidgets === 100
       mockSingleLogDriveDiscovery();
@@ -597,12 +597,12 @@ describe('Ticket #353 CQRS Integration: Google Workspace 100-Widget Card Cap & O
 
       const logSec21 = findSection(card21, 'Document Log')!;
       expect(logSec21.collapsible).toBe(true);
-      expect(logSec21.uncollapsibleWidgetsCount).toBe(1);
-      expect(logSec21.widgets).toHaveLength(21); // 1 active bar + 19 rows + 1 overflow notice
-      expect(logSec21.widgets[1].decoratedText?.topLabel).toBe('Rev 20 • 071200-001 • Open');
-      expect(logSec21.widgets[19].decoratedText?.topLabel).toBe('Rev 2 • 071200-001 • Open');
+      expect(logSec21.uncollapsibleWidgetsCount).toBe(2);
+      expect(logSec21.widgets).toHaveLength(22); // 1 active bar + 1 history header + 19 rows + 1 overflow notice
+      expect(logSec21.widgets[2].decoratedText?.topLabel).toBe('Rev 20 • 071200-001 • Open');
+      expect(logSec21.widgets[20].decoratedText?.topLabel).toBe('Rev 2 • 071200-001 • Open');
 
-      const overflow = logSec21.widgets[20].decoratedText!;
+      const overflow = logSec21.widgets[21].decoratedText!;
       expect(overflow.text).toBe('Showing 19 of 21 entries');
       expect(overflow.button?.text).toBe('Open Log');
       expect(getOpenLinkUrl(overflow)).toBe(LOG_PRIMARY_URL);
@@ -619,10 +619,10 @@ describe('Ticket #353 CQRS Integration: Google Workspace 100-Widget Card Cap & O
 
       const logSec20 = findSection(card20, 'Document Log')!;
       expect(logSec20.collapsible).toBe(true);
-      expect(logSec20.uncollapsibleWidgetsCount).toBe(1);
-      expect(logSec20.widgets).toHaveLength(21); // 1 active bar + 20 rows
-      expect(logSec20.widgets[1].decoratedText?.topLabel).toBe('Rev 19 • 071200-001 • Open');
-      expect(logSec20.widgets[20].decoratedText?.topLabel).toBe('Rev 0 • 071200-001 • Open');
+      expect(logSec20.uncollapsibleWidgetsCount).toBe(2);
+      expect(logSec20.widgets).toHaveLength(22); // 1 active bar + 1 history header + 20 rows
+      expect(logSec20.widgets[2].decoratedText?.topLabel).toBe('Rev 19 • 071200-001 • Open');
+      expect(logSec20.widgets[21].decoratedText?.topLabel).toBe('Rev 0 • 071200-001 • Open');
       expect(logSec20.widgets.some((w) => w.decoratedText?.text.includes('Showing'))).toBe(false);
     }
 
@@ -641,16 +641,16 @@ describe('Ticket #353 CQRS Integration: Google Workspace 100-Widget Card Cap & O
       assertFixedSectionsIntact(card, 0);
       assertLogSectionPositionedBetweenFileSelectionAndDocData(card);
       expect(totalCardWidgets).toBeLessThanOrEqual(100);
-      expect(totalCardWidgets).toBe(host === 'DRIVE' ? 37 : 40);
+      expect(totalCardWidgets).toBe(host === 'DRIVE' ? 38 : 41);
 
       const logSec = findSection(card, 'Document Log')!;
       expect(logSec.collapsible).toBe(true);
-      expect(logSec.uncollapsibleWidgetsCount).toBe(1);
-      expect(logSec.widgets).toHaveLength(22); // 1 active bar + 20 rows + 1 overflow notice
-      expect(logSec.widgets[1].decoratedText?.topLabel).toBe('Rev 24 • 071200-001 • Open');
-      expect(logSec.widgets[20].decoratedText?.topLabel).toBe('Rev 5 • 071200-001 • Open');
+      expect(logSec.uncollapsibleWidgetsCount).toBe(2);
+      expect(logSec.widgets).toHaveLength(23); // 1 active bar + 1 history header + 20 rows + 1 overflow notice
+      expect(logSec.widgets[2].decoratedText?.topLabel).toBe('Rev 24 • 071200-001 • Open');
+      expect(logSec.widgets[21].decoratedText?.topLabel).toBe('Rev 5 • 071200-001 • Open');
 
-      const overflow = logSec.widgets[21].decoratedText!;
+      const overflow = logSec.widgets[22].decoratedText!;
       expect(overflow.text).toBe('Showing 20 of 25 entries');
       expect(overflow.button?.text).toBe('Open Log');
       expect(getOpenLinkUrl(overflow)).toBe(LOG_PRIMARY_URL);
@@ -659,59 +659,60 @@ describe('Ticket #353 CQRS Integration: Google Workspace 100-Widget Card Cap & O
     expect(nock.isDone()).toBe(true);
   });
 
-  it('handles rawBudget === 1 (extraFieldCount = 83, Drive, resolved) with 5 entries (0 rows + overflow) and 1 entry (1 row + no overflow)', async () => {
-    const app = await createAppWithCustomFieldCount(83);
+  it('handles rawBudget === 1 (extraFieldCount = 82, Drive, resolved) with 5 entries (0 rows + overflow) and 1 entry (1 row + no overflow)', async () => {
+    const app = await createAppWithCustomFieldCount(82);
 
     // 5 entries -> 0 rows + 1 overflow notice ("Showing 0 of 5 entries")
     mockSingleLogDriveDiscovery();
     mockPositiveTableRead(LOG_PRIMARY_ID, buildArchSheetRows(5));
 
     const { card: card5, totalCardWidgets: total5 } = await injectOnFormChange(app, 'DRIVE');
-    assertFixedSectionsIntact(card5, 83);
+    assertFixedSectionsIntact(card5, 82);
     assertLogSectionPositionedBetweenFileSelectionAndDocData(card5);
     expect(total5).toBe(100);
 
     const logSec5 = findSection(card5, 'Document Log')!;
-    expect(logSec5.widgets).toHaveLength(2); // active bar + overflow notice
+    expect(logSec5.widgets).toHaveLength(3); // active bar + history header + overflow notice
     expect(logSec5.collapsible).toBeUndefined();
     expect(logSec5.uncollapsibleWidgetsCount).toBeUndefined();
-    expect(logSec5.widgets[1].decoratedText?.text).toBe('Showing 0 of 5 entries');
-    expect(logSec5.widgets[1].decoratedText?.button?.text).toBe('Open Log');
-    expect(getOpenLinkUrl(logSec5.widgets[1].decoratedText)).toBe(LOG_PRIMARY_URL);
+    expect(logSec5.widgets[2].decoratedText?.text).toBe('Showing 0 of 5 entries');
+    expect(logSec5.widgets[2].decoratedText?.button?.text).toBe('Open Log');
+    expect(getOpenLinkUrl(logSec5.widgets[2].decoratedText)).toBe(LOG_PRIMARY_URL);
 
     // 1 entry -> 1 row + NO overflow notice
     mockSingleLogDriveDiscovery();
     mockPositiveTableRead(LOG_PRIMARY_ID, buildArchSheetRows(1));
 
     const { card: card1, totalCardWidgets: total1 } = await injectOnFormChange(app, 'DRIVE');
-    assertFixedSectionsIntact(card1, 83);
+    assertFixedSectionsIntact(card1, 82);
     assertLogSectionPositionedBetweenFileSelectionAndDocData(card1);
     expect(total1).toBe(100);
 
     const logSec1 = findSection(card1, 'Document Log')!;
-    expect(logSec1.widgets).toHaveLength(2); // active bar + 1 row
+    expect(logSec1.widgets).toHaveLength(3); // active bar + history header + 1 row
     expect(logSec1.collapsible).toBe(true);
-    expect(logSec1.uncollapsibleWidgetsCount).toBe(1);
-    expect(logSec1.widgets[1].decoratedText?.topLabel).toBe('Rev 0 • 071200-001 • Open');
-    expect(logSec1.widgets[1].decoratedText?.text).toBe('<b>Received</b> 260201 (ARC)');
+    expect(logSec1.uncollapsibleWidgetsCount).toBe(2);
+    expect(logSec1.widgets[2].decoratedText?.topLabel).toBe('Rev 0 • 071200-001 • Open');
+    expect(logSec1.widgets[2].decoratedText?.text).toBe('<b>Received</b> 260201 (ARC)');
 
     expect(nock.isDone()).toBe(true);
   });
 
-  it('handles rawBudget === 0 (extraFieldCount = 84, Drive, resolved) with 5 entries by omitting rows and overflow without negative slice', async () => {
-    const app = await createAppWithCustomFieldCount(84);
+  it('handles rawBudget === 0 (extraFieldCount = 83, Drive, resolved) with 5 entries by omitting rows and overflow without negative slice', async () => {
+    const app = await createAppWithCustomFieldCount(83);
 
     mockSingleLogDriveDiscovery();
     mockPositiveTableRead(LOG_PRIMARY_ID, buildArchSheetRows(5));
 
     const { card, totalCardWidgets } = await injectOnFormChange(app, 'DRIVE');
-    assertFixedSectionsIntact(card, 84);
+    assertFixedSectionsIntact(card, 83);
     assertLogSectionPositionedBetweenFileSelectionAndDocData(card);
     expect(totalCardWidgets).toBe(100);
 
     const logSec = findSection(card, 'Document Log')!;
-    expect(logSec.widgets).toHaveLength(1); // active bar only
+    expect(logSec.widgets).toHaveLength(2); // active bar + history header only
     expect(logSec.widgets[0].decoratedText?.text).toBe('<b>A &amp; B Tower Document Log</b>');
+    expect(logSec.widgets[1].decoratedText?.button?.text).toBe('Check History');
     expect(logSec.collapsible).toBeUndefined();
     expect(logSec.uncollapsibleWidgetsCount).toBeUndefined();
     expect(nock.isDone()).toBe(true);
@@ -743,36 +744,37 @@ describe('Ticket #353 CQRS Integration: Google Workspace 100-Widget Card Cap & O
     expect(nock.isDone()).toBe(true);
   });
 
-  it('handles ambiguous + partial_hydration + overflow at exact 100-widget cap (extraFieldCount = 62) and clamps when maxWidgets < logFixedWidgets (extraFieldCount = 83)', async () => {
-    // 1. Exact 100-widget cap: fixed = 77, maxWidgets = 23, logFixedWidgets = 3 -> rawBudget = 20
-    const capApp = await createAppWithCustomFieldCount(62);
+  it('handles ambiguous + partial_hydration + overflow at exact 100-widget cap (extraFieldCount = 61) and clamps when maxWidgets < logFixedWidgets (extraFieldCount = 83)', async () => {
+    // 1. Exact 100-widget cap: fixed = 76, maxWidgets = 24, logFixedWidgets = 4 -> rawBudget = 20
+    const capApp = await createAppWithCustomFieldCount(61);
     const partialRows21 = buildArchSheetRows(21, { missingDateAtIndex: 10 });
 
     mockAmbiguousLogDriveDiscovery();
     mockPositiveTableRead(LOG_PRIMARY_ID, partialRows21);
 
     const { card: capCard, totalCardWidgets: capTotal } = await injectOnFormChange(capApp, 'DRIVE');
-    assertFixedSectionsIntact(capCard, 62);
+    assertFixedSectionsIntact(capCard, 61);
     assertLogSectionPositionedBetweenFileSelectionAndDocData(capCard);
     expect(capTotal).toBe(100);
 
     const capLogSec = findSection(capCard, 'Document Log')!;
     expect(capLogSec.collapsible).toBe(true);
-    expect(capLogSec.uncollapsibleWidgetsCount).toBe(3);
-    expect(capLogSec.widgets).toHaveLength(23); // dropdown + active bar + partial warning + 19 rows + 1 overflow
+    expect(capLogSec.uncollapsibleWidgetsCount).toBe(4);
+    expect(capLogSec.widgets).toHaveLength(24); // dropdown + active bar + partial warning + history header + 19 rows + 1 overflow
     expect(capLogSec.widgets[0].selectionInput?.name).toBe(SELECT_DOCUMENT_LOG_KEY);
     expect(capLogSec.widgets[1].decoratedText?.text).toBe('<b>A &amp; B Tower Document Log</b>');
     expect(capLogSec.widgets[2].textParagraph?.text).toContain('Partial read (1 warning)');
-    expect(capLogSec.widgets[3].decoratedText?.topLabel).toBe('Rev 20 • 071200-001 • Open');
-    expect(capLogSec.widgets[21].decoratedText?.topLabel).toBe('Rev 2 • 071200-001 • Open');
+    expect(capLogSec.widgets[3].decoratedText?.button?.text).toBe('Check History');
+    expect(capLogSec.widgets[4].decoratedText?.topLabel).toBe('Rev 20 • 071200-001 • Open');
+    expect(capLogSec.widgets[22].decoratedText?.topLabel).toBe('Rev 2 • 071200-001 • Open');
 
-    const overflow = capLogSec.widgets[22].decoratedText!;
+    const overflow = capLogSec.widgets[23].decoratedText!;
     expect(overflow.text).toBe('Showing 19 of 21 entries');
     expect(overflow.button?.text).toBe('Open Log');
     expect(getOpenLinkUrl(overflow)).toBe(LOG_PRIMARY_URL);
     expect(findProcessButton(capCard)?.disabled).not.toBe(true);
 
-    // 2. maxWidgets < logFixedWidgets: fixed = 98, maxWidgets = 2, logFixedWidgets = 3 -> clamped to 2 widgets
+    // 2. maxWidgets < logFixedWidgets: fixed = 98, maxWidgets = 2, logFixedWidgets = 4 -> clamped to 2 widgets
     const tightApp = await createAppWithCustomFieldCount(83);
     const partialRows5 = buildArchSheetRows(5, { missingDateAtIndex: 2 });
 
