@@ -3,6 +3,8 @@ import * as path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, it, expect } from 'vitest';
 import {
+  runKnip,
+  runKnipAudit,
   runLint,
   type LintRunnerAdapter,
   type SpawnOptions,
@@ -273,5 +275,169 @@ describe('Parallel Lint Runner (infra/lint.ts)', () => {
     expect(result.exitCode).toBe(1);
     expect(fake.signalHandlers.get('SIGINT')?.size).toBe(0);
     expect(fake.signalHandlers.get('SIGTERM')?.size).toBe(0);
+  });
+});
+
+describe('Two-Pass Knip Runner (infra/lint.ts)', () => {
+  const knipBin = path.join('/repo', 'node_modules/knip/bin/knip.js');
+
+  it('runs Pass 1 and Pass 2 sequentially via Node without a shell, emitting distinct section headers', async () => {
+    const fake = createFakeAdapter({ PATH: '/usr/bin' });
+    const runPromise = runKnip(fake.adapter);
+
+    // Only Pass 1 is spawned initially (sequential, not concurrent)
+    expect(fake.spawned).toHaveLength(1);
+    const pass1 = fake.spawned[0]!;
+    expect(pass1.command).toBe('/usr/local/bin/node');
+    expect(pass1.args).toEqual([knipBin, '--cache']);
+    expect(pass1.options.shell).toBe(false);
+    expect(pass1.options.cwd).toBe('/repo');
+
+    pass1.stdout.write('pass 1 clean\n');
+    pass1.child.emit('close', 0, null);
+
+    // Yield microtask so Pass 2 spawns
+    await Promise.resolve();
+    expect(fake.spawned).toHaveLength(2);
+    const pass2 = fake.spawned[1]!;
+    expect(pass2.command).toBe('/usr/local/bin/node');
+    expect(pass2.args).toEqual([
+      knipBin,
+      '--production',
+      '--workspace',
+      '.',
+      '--include',
+      'files,dependencies,unlisted,unresolved,binaries',
+      '--cache',
+    ]);
+    expect(pass2.options.shell).toBe(false);
+
+    pass2.stdout.write('pass 2 clean\n');
+    pass2.child.emit('close', 0, null);
+
+    const result = await runPromise;
+    expect(result.exitCode).toBe(0);
+    expect(result.results.map((r) => ({ name: r.name, passed: r.passed }))).toEqual([
+      { name: 'knip:pass1', passed: true },
+      { name: 'knip:pass2', passed: true },
+    ]);
+
+    const fullStdout = fake.stdoutChunks.join('');
+    expect(fullStdout).toContain('[knip:pass1] PASS');
+    expect(fullStdout).toContain('[knip:pass2] PASS');
+    expect(fullStdout.indexOf('[knip:pass1]')).toBeLessThan(fullStdout.indexOf('[knip:pass2]'));
+  });
+
+  it('does not short-circuit Pass 2 when Pass 1 fails', async () => {
+    const fake = createFakeAdapter({ PATH: '/usr/bin' });
+    const runPromise = runKnip(fake.adapter);
+
+    const pass1 = fake.spawned[0]!;
+    pass1.stdout.write('Unused export foo\n');
+    pass1.child.emit('close', 1, null);
+
+    await Promise.resolve();
+    expect(fake.spawned).toHaveLength(2);
+    const pass2 = fake.spawned[1]!;
+    pass2.child.emit('close', 0, null);
+
+    const result = await runPromise;
+    expect(result.exitCode).toBe(1);
+    expect(result.results[0]?.passed).toBe(false);
+    expect(result.results[1]?.passed).toBe(true);
+
+    const fullStdout = fake.stdoutChunks.join('');
+    expect(fullStdout).toContain('[knip:pass1] FAIL (exit 1,');
+    expect(fullStdout).toContain('[knip:pass2] PASS');
+  });
+
+  it('uses --no-cache and github-actions reporter with unprefixed column-zero stdout only when GITHUB_ACTIONS === "true"', async () => {
+    const ciFake = createFakeAdapter({ PATH: '/usr/bin', GITHUB_ACTIONS: 'true' });
+    const ciPromise = runKnip(ciFake.adapter);
+
+    const ciPass1 = ciFake.spawned[0]!;
+    expect(ciPass1.args).toEqual([knipBin, '--no-cache', '--reporter', 'github-actions']);
+    ciPass1.stdout.write('::error file=src/a.ts,line=1::Unused export\n');
+    ciPass1.child.emit('close', 1, null);
+
+    await Promise.resolve();
+    const ciPass2 = ciFake.spawned[1]!;
+    expect(ciPass2.args).toEqual([
+      knipBin,
+      '--production',
+      '--workspace',
+      '.',
+      '--include',
+      'files,dependencies,unlisted,unresolved,binaries',
+      '--no-cache',
+      '--reporter',
+      'github-actions',
+    ]);
+    ciPass2.child.emit('close', 0, null);
+
+    const ciResult = await ciPromise;
+    expect(ciResult.exitCode).toBe(1);
+    const ciLines = ciFake.stdoutChunks.join('').split('\n');
+    expect(ciLines).toContain('::error file=src/a.ts,line=1::Unused export');
+
+    // Non-'true' values must use local mode
+    const nonTrueFake = createFakeAdapter({ PATH: '/usr/bin', GITHUB_ACTIONS: '1' });
+    const nonTruePromise = runKnip(nonTrueFake.adapter);
+    expect(nonTrueFake.spawned[0]!.args).toEqual([knipBin, '--cache']);
+    nonTrueFake.spawned[0]!.child.emit('close', 0, null);
+    await Promise.resolve();
+    expect(nonTrueFake.spawned[1]!.args).toContain('--cache');
+    expect(nonTrueFake.spawned[1]!.args).not.toContain('github-actions');
+    nonTrueFake.spawned[1]!.child.emit('close', 0, null);
+    await nonTruePromise;
+  });
+
+  it('forwards SIGINT to the active Knip child and cleans up signal handlers', async () => {
+    const fake = createFakeAdapter({ PATH: '/usr/bin' });
+    const runPromise = runKnip(fake.adapter);
+
+    const pass1 = fake.spawned[0]!;
+    fake.emitSignal('SIGINT');
+    expect(pass1.killedWith).toEqual(['SIGINT']);
+    pass1.child.emit('close', null, 'SIGINT');
+
+    await Promise.resolve();
+    const pass2 = fake.spawned[1]!;
+    pass2.child.emit('close', 0, null);
+
+    const result = await runPromise;
+    expect(result.exitCode).toBe(1);
+    expect(fake.signalHandlers.get('SIGINT')?.size).toBe(0);
+    expect(fake.signalHandlers.get('SIGTERM')?.size).toBe(0);
+  });
+
+  it('runs knip:audit cycles and production-strict checks sequentially with --no-exit-code', async () => {
+    const fake = createFakeAdapter({ PATH: '/usr/bin' });
+    const runPromise = runKnipAudit(fake.adapter);
+
+    expect(fake.spawned).toHaveLength(1);
+    const cyclesCall = fake.spawned[0]!;
+    expect(cyclesCall.args).toEqual([knipBin, '--cycles', '--no-exit-code']);
+    cyclesCall.child.emit('close', 0, null);
+
+    await Promise.resolve();
+    expect(fake.spawned).toHaveLength(2);
+    const strictCall = fake.spawned[1]!;
+    expect(strictCall.args).toEqual([
+      knipBin,
+      '--production',
+      '--strict',
+      '--workspace',
+      '.',
+      '--no-exit-code',
+    ]);
+    strictCall.child.emit('close', 0, null);
+
+    const result = await runPromise;
+    expect(result.exitCode).toBe(0);
+    expect(result.results.map((r) => r.name)).toEqual([
+      'knip:audit:cycles',
+      'knip:audit:production-strict',
+    ]);
   });
 });

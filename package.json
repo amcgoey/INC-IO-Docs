@@ -25,9 +25,9 @@
     "typecheck:infra": "npm --prefix infra/pulumi run typecheck",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/src/app/server.js",
-    "knip": "knip",
-    "knip:fix": "knip --fix",
-    "knip:refactor": "knip -c knip.refactor.json --no-config-hints"
+    "knip": "tsx infra/lint.ts knip",
+    "knip:fix": "knip --fix --fix-type dependencies,exports,types",
+    "knip:audit": "tsx infra/lint.ts knip-audit"
   },
   "repository": {
     "type": "git",

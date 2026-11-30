@@ -207,9 +207,9 @@ function emitToolReport(
   }
 }
 
-export async function runLint(providedAdapter?: LintRunnerAdapter): Promise<LintRunResult> {
+function resolveAdapter(providedAdapter?: LintRunnerAdapter): ResolvedLintRunnerAdapter {
   const defaultAdapter = createNodeLintRunnerAdapter();
-  const adapter: ResolvedLintRunnerAdapter = {
+  return {
     spawn: providedAdapter?.spawn ?? defaultAdapter.spawn,
     cwd: providedAdapter?.cwd ?? defaultAdapter.cwd,
     execPath: providedAdapter?.execPath ?? defaultAdapter.execPath,
@@ -220,7 +220,59 @@ export async function runLint(providedAdapter?: LintRunnerAdapter): Promise<Lint
     registerSignalHandler:
       providedAdapter?.registerSignalHandler ?? defaultAdapter.registerSignalHandler,
   };
+}
 
+async function withSignalForwarding<T>(
+  adapter: ResolvedLintRunnerAdapter,
+  activeChildren: Set<SpawnedChild>,
+  fn: () => Promise<T>
+): Promise<T> {
+  const unregisterHandlers = (['SIGINT', 'SIGTERM'] as const).map((signal) =>
+    adapter.registerSignalHandler(signal, () => {
+      for (const child of activeChildren) {
+        child.kill(signal);
+      }
+    })
+  );
+
+  try {
+    return await fn();
+  } finally {
+    for (const unregister of unregisterHandlers) {
+      unregister();
+    }
+  }
+}
+
+function finalizeRun(
+  results: LintToolResult[],
+  adapter: ResolvedLintRunnerAdapter
+): LintRunResult {
+  for (const result of results) {
+    emitToolReport(result, adapter.writeStdout, adapter.writeStderr);
+  }
+  const exitCode = results.every((r) => r.passed) ? 0 : 1;
+  return { exitCode, results };
+}
+
+async function runSequentialTools(
+  tools: readonly ToolSpec[],
+  adapter: ResolvedLintRunnerAdapter
+): Promise<LintRunResult> {
+  const activeChildren = new Set<SpawnedChild>();
+  const results = await withSignalForwarding(adapter, activeChildren, async () => {
+    const collected: LintToolResult[] = [];
+    for (const tool of tools) {
+      collected.push(await runTool(tool, adapter.cwd, adapter, activeChildren));
+    }
+    return collected;
+  });
+
+  return finalizeRun(results, adapter);
+}
+
+export async function runLint(providedAdapter?: LintRunnerAdapter): Promise<LintRunResult> {
+  const adapter = resolveAdapter(providedAdapter);
   const tools: ToolSpec[] = [
     {
       name: 'eslint',
@@ -237,35 +289,84 @@ export async function runLint(providedAdapter?: LintRunnerAdapter): Promise<Lint
   ];
 
   const activeChildren = new Set<SpawnedChild>();
-  const unregisterHandlers = (['SIGINT', 'SIGTERM'] as const).map((signal) =>
-    adapter.registerSignalHandler(signal, () => {
-      for (const child of activeChildren) {
-        child.kill(signal);
-      }
-    })
+  const results = await withSignalForwarding(adapter, activeChildren, () =>
+    Promise.all(tools.map((tool) => runTool(tool, adapter.cwd, adapter, activeChildren)))
   );
 
-  let results: LintToolResult[];
-  try {
-    results = await Promise.all(
-      tools.map((tool) => runTool(tool, adapter.cwd, adapter, activeChildren))
-    );
-  } finally {
-    for (const unregister of unregisterHandlers) {
-      unregister();
-    }
-  }
+  return finalizeRun(results, adapter);
+}
 
-  for (const result of results) {
-    emitToolReport(result, adapter.writeStdout, adapter.writeStderr);
-  }
+/**
+ * Runs Knip in two sequential passes: full-repo default check followed by
+ * root-scoped Cloud Run production structural check. Pass 2 always runs even
+ * if Pass 1 fails.
+ */
+export async function runKnip(providedAdapter?: LintRunnerAdapter): Promise<LintRunResult> {
+  const adapter = resolveAdapter(providedAdapter);
+  const knipBin = path.join(adapter.cwd, 'node_modules/knip/bin/knip.js');
+  const isCi = adapter.env.GITHUB_ACTIONS === 'true';
+  const modeFlags = isCi ? ['--no-cache', '--reporter', 'github-actions'] : ['--cache'];
 
-  const exitCode = results.every((r) => r.passed) ? 0 : 1;
-  return { exitCode, results };
+  const tools: ToolSpec[] = [
+    {
+      name: 'knip:pass1',
+      command: adapter.execPath,
+      args: [knipBin, ...modeFlags],
+      env: { ...adapter.env },
+    },
+    {
+      name: 'knip:pass2',
+      command: adapter.execPath,
+      args: [
+        knipBin,
+        '--production',
+        '--workspace',
+        '.',
+        '--include',
+        'files,dependencies,unlisted,unresolved,binaries',
+        ...modeFlags,
+      ],
+      env: { ...adapter.env },
+    },
+  ];
+
+  return runSequentialTools(tools, adapter);
+}
+
+/**
+ * Runs non-blocking Knip architectural audits (circular dependencies and strict
+ * production seam) sequentially with `--no-exit-code` on both subcommands.
+ */
+export async function runKnipAudit(providedAdapter?: LintRunnerAdapter): Promise<LintRunResult> {
+  const adapter = resolveAdapter(providedAdapter);
+  const knipBin = path.join(adapter.cwd, 'node_modules/knip/bin/knip.js');
+
+  const tools: ToolSpec[] = [
+    {
+      name: 'knip:audit:cycles',
+      command: adapter.execPath,
+      args: [knipBin, '--cycles', '--no-exit-code'],
+      env: { ...adapter.env },
+    },
+    {
+      name: 'knip:audit:production-strict',
+      command: adapter.execPath,
+      args: [knipBin, '--production', '--strict', '--workspace', '.', '--no-exit-code'],
+      env: { ...adapter.env },
+    },
+  ];
+
+  return runSequentialTools(tools, adapter);
 }
 
 async function main(): Promise<void> {
-  const result = await runLint();
+  const mode = process.argv[2];
+  const result =
+    mode === 'knip'
+      ? await runKnip()
+      : mode === 'knip-audit'
+        ? await runKnipAudit()
+        : await runLint();
   process.exit(result.exitCode);
 }
 
