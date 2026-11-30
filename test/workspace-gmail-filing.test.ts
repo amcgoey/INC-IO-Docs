@@ -15,6 +15,7 @@ import {
   setupWorkspaceGmailIntegrationSuite,
   mockDynamicValidationProject,
 } from './utils/workspace-gmail-test-helper';
+import { replyWithRawBody } from './utils/nock-reply-helper';
 
 describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailToPdf & Inline)', () => {
   const ctx = setupWorkspaceGmailIntegrationSuite();
@@ -1837,18 +1838,19 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
       nock('https://www.googleapis.com')
         .post('/upload/drive/v3/files')
         .query(true)
-        .reply(200, (uri, requestBody) => {
-          uploadedPayload = Buffer.isBuffer(requestBody)
-            ? requestBody
-            : Buffer.from(requestBody as string, 'binary');
-          return {
-            id: 'drive-saved-inline-note',
-            name: 'inline-notes.txt',
-            mimeType: 'text/plain',
-            parents: [newSubfolderId],
-            webViewLink: 'https://drive.google.com/file/d/drive-saved-inline-note/view',
-          };
-        });
+        .reply(
+          200,
+          replyWithRawBody((body) => {
+            uploadedPayload = body;
+            return {
+              id: 'drive-saved-inline-note',
+              name: 'inline-notes.txt',
+              mimeType: 'text/plain',
+              parents: [newSubfolderId],
+              webViewLink: 'https://drive.google.com/file/d/drive-saved-inline-note/view',
+            };
+          }),
+        );
 
       const response = await ctx.app.server.inject({
         method: 'POST',
