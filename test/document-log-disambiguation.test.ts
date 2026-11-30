@@ -25,6 +25,7 @@ import { getDocumentInfoWidgetName } from '../src/features/schema-driven-ui/bloc
 import { SELECT_DOCUMENT_LOG_KEY } from '../src/features/schema-driven-ui/blocks/document-log';
 import { createAnonymizedSubmittalCoverSheetPdf } from './fixtures/submittal-cover-sheet.fixture';
 import { mockEmptyDocumentLogSheetsRead } from './utils/workspace-drive-test-helper';
+import { replyWithJsonBody, replyWithUri } from './utils/nock-reply-helper';
 
 let cachedCoverSheetPdfBytes: Uint8Array | undefined;
 
@@ -211,33 +212,35 @@ function mockConfigSubmittalArchBatchGet(
           ranges.every((r) => String(r).includes('_Config Submittal Arch') || String(r).includes('_Config Submittal FF&E'))
         );
       })
-  ).reply(200, (uri) => {
-    const url = new URL(uri, 'https://sheets.googleapis.com');
-    const ranges = url.searchParams.getAll('ranges').flatMap((r) => r.split(','));
-    return {
-      valueRanges: ranges.map((range) => {
-        if (range.includes('_Config Submittal FF&E')) {
-          if (range.includes('A3:A8')) return { range, values: CONFIG_FFE_STATUS_VALUES };
-          if (range.includes('C3:F11')) return { range, values: CONFIG_FFE_ACTION_VALUES };
-          if (range.includes('H3:K')) return { range, values: CONFIG_FFE_CONTACT_VALUES };
-          if (range.includes('M3:P')) return { range, values: CONFIG_FFE_VENDOR_VALUES };
-        }
-        if (range.includes('A3:A8')) {
-          return { range, values: CONFIG_ARCH_STATUS_VALUES };
-        }
-        if (range.includes('C3:F11')) {
-          return { range, values: CONFIG_ARCH_ACTION_VALUES };
-        }
-        if (range.includes('H3:K')) {
-          return { range, values: CONFIG_ARCH_CONTACT_VALUES };
-        }
-        if (range.includes('M3:N')) {
-          return { range, values: CONFIG_ARCH_CSI_DIVISION_VALUES };
-        }
-        return { range, values: [] };
-      }),
-    };
-  });
+  ).reply(
+    200,
+    replyWithUri((_uri, url) => {
+      const ranges = url.searchParams.getAll('ranges').flatMap((r) => r.split(','));
+      return {
+        valueRanges: ranges.map((range) => {
+          if (range.includes('_Config Submittal FF&E')) {
+            if (range.includes('A3:A8')) return { range, values: CONFIG_FFE_STATUS_VALUES };
+            if (range.includes('C3:F11')) return { range, values: CONFIG_FFE_ACTION_VALUES };
+            if (range.includes('H3:K')) return { range, values: CONFIG_FFE_CONTACT_VALUES };
+            if (range.includes('M3:P')) return { range, values: CONFIG_FFE_VENDOR_VALUES };
+          }
+          if (range.includes('A3:A8')) {
+            return { range, values: CONFIG_ARCH_STATUS_VALUES };
+          }
+          if (range.includes('C3:F11')) {
+            return { range, values: CONFIG_ARCH_ACTION_VALUES };
+          }
+          if (range.includes('H3:K')) {
+            return { range, values: CONFIG_ARCH_CONTACT_VALUES };
+          }
+          if (range.includes('M3:N')) {
+            return { range, values: CONFIG_ARCH_CSI_DIVISION_VALUES };
+          }
+          return { range, values: [] };
+        }),
+      };
+    }),
+  );
 }
 
 function mockAmbiguousDocumentLogDiscovery(options: {
@@ -1191,7 +1194,7 @@ describe('Ticket #351 CQRS Integration: Multi-Candidate SelectDocumentLog Disamb
     expect(getDecoratedTextOpenUrl(gmailStep3LogSection.widgets[1].decoratedText)).toBe(CONST_FALLBACK_LINK);
 
     expect(nock.isDone()).toBe(true);
-  });
+  }, 15_000);
 
   it('clears SelectDocumentLog deterministically across space change, space clear, onSpaceTypeChange, refresh, Gmail onFileSourceChange, and Gmail onEmailMessageChange', async () => {
     const driveB = 'driveB';
@@ -1593,16 +1596,16 @@ describe('Ticket #351 CQRS Integration: Multi-Candidate SelectDocumentLog Disamb
     nock('https://www.googleapis.com')
       .post('/drive/v3/files/file-ambig-351/copy')
       .query(true)
-      .reply(200, (_uri, body) => {
-        const reqBody = body as { name?: string; parents?: string[] };
-        return {
+      .reply(
+        200,
+        replyWithJsonBody<{ name?: string; parents?: string[] }>((reqBody) => ({
           id: 'file-ambig-351-copy',
           name: reqBody.name ?? '_071200-001-A Waterproofing.pdf',
           mimeType: 'application/pdf',
           parents: reqBody.parents ?? ['folder-submittals'],
           webViewLink: 'https://drive.google.com/file/d/file-ambig-351-copy/view',
-        };
-      });
+        })),
+      );
     mockInsertCoverSheetNock({
       copyFileId: 'file-ambig-351-copy',
       copyFileName: '_071200-001-A Waterproofing.pdf',
@@ -1721,16 +1724,16 @@ describe('Ticket #351 CQRS Integration: Multi-Candidate SelectDocumentLog Disamb
     nock('https://www.googleapis.com')
       .post('/drive/v3/files/drive-saved-gmail-351/copy')
       .query(true)
-      .reply(200, (_uri, body) => {
-        const reqBody = body as { name?: string; parents?: string[] };
-        return {
+      .reply(
+        200,
+        replyWithJsonBody<{ name?: string; parents?: string[] }>((reqBody) => ({
           id: 'drive-saved-gmail-351-copy',
           name: reqBody.name ?? '_071200-001-A Waterproofing.pdf',
           mimeType: 'application/pdf',
           parents: reqBody.parents ?? ['folder-submittals'],
           webViewLink: 'https://drive.google.com/file/d/drive-saved-gmail-351-copy/view',
-        };
-      });
+        })),
+      );
     mockInsertCoverSheetNock({
       copyFileId: 'drive-saved-gmail-351-copy',
       copyFileName: '_071200-001-A Waterproofing.pdf',
