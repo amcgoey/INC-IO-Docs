@@ -18,7 +18,7 @@
     "generate:manifest": "tsx infra/generate-deployment-manifest.ts",
     "generate:branding": "tsx infra/generate-branding.ts",
     "verify:deployment": "tsx infra/verify-deployment.ts",
-    "lint": "eslint . && npm run lint:semgrep",
+    "lint": "tsx infra/lint.ts",
     "lint:eslint": "eslint .",
     "lint:semgrep": "semgrep scan --config semgrep.yml --error",
     "typecheck": "tsc --noEmit && npm --prefix infra/pulumi run typecheck",
