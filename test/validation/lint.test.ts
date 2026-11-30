@@ -88,12 +88,14 @@ function createFakeAdapter(env: Record<string, string | undefined> = { PATH: '/u
 }
 
 describe('Parallel Lint Runner (infra/lint.ts)', () => {
-  it('launches ESLint directly via Node without a shell and Semgrep concurrently, returning 0 when both pass', async () => {
+  const knipBin = path.join('/repo', 'node_modules/knip/bin/knip.js');
+
+  it('launches ESLint, Semgrep, and Knip Pass 1 concurrently, then Knip Pass 2 sequentially, returning 0 when all pass', async () => {
     const fake = createFakeAdapter();
     const runPromise = runLint(fake.adapter);
 
-    // Both tools must be spawned immediately before either closes (concurrent, not sequential)
-    expect(fake.spawned).toHaveLength(2);
+    // ESLint, Semgrep, and Knip Pass 1 must be spawned immediately (3 concurrent lanes)
+    expect(fake.spawned).toHaveLength(3);
 
     const eslintCall = fake.spawned[0]!;
     expect(eslintCall.command).toBe('/usr/local/bin/node');
@@ -107,10 +109,39 @@ describe('Parallel Lint Runner (infra/lint.ts)', () => {
     expect(semgrepCall.options.shell).toBe(false);
     expect(semgrepCall.options.cwd).toBe('/repo');
 
-    // Close Semgrep first, then ESLint
+    const knipPass1Call = fake.spawned[2]!;
+    expect(knipPass1Call.command).toBe('/usr/local/bin/node');
+    expect(knipPass1Call.args).toEqual([knipBin, '--cache']);
+    expect(knipPass1Call.options.shell).toBe(false);
+    expect(knipPass1Call.options.cwd).toBe('/repo');
+
+    // Close Semgrep first, then Knip Pass 1, then Knip Pass 2, then ESLint
     semgrepCall.stdout.end();
     semgrepCall.stderr.end();
     semgrepCall.child.emit('close', 0, null);
+
+    knipPass1Call.stdout.end();
+    knipPass1Call.stderr.end();
+    knipPass1Call.child.emit('close', 0, null);
+
+    await Promise.resolve();
+    expect(fake.spawned).toHaveLength(4);
+    const knipPass2Call = fake.spawned[3]!;
+    expect(knipPass2Call.command).toBe('/usr/local/bin/node');
+    expect(knipPass2Call.args).toEqual([
+      knipBin,
+      '--production',
+      '--workspace',
+      '.',
+      '--include',
+      'files,dependencies,unlisted,unresolved,binaries',
+      '--cache',
+    ]);
+    expect(knipPass2Call.options.shell).toBe(false);
+
+    knipPass2Call.stdout.end();
+    knipPass2Call.stderr.end();
+    knipPass2Call.child.emit('close', 0, null);
 
     eslintCall.stdout.end();
     eslintCall.stderr.end();
@@ -121,6 +152,8 @@ describe('Parallel Lint Runner (infra/lint.ts)', () => {
     expect(result.results.map((r) => ({ name: r.name, passed: r.passed }))).toEqual([
       { name: 'eslint', passed: true },
       { name: 'semgrep', passed: true },
+      { name: 'knip:pass1', passed: true },
+      { name: 'knip:pass2', passed: true },
     ]);
   });
 
@@ -128,20 +161,34 @@ describe('Parallel Lint Runner (infra/lint.ts)', () => {
     const fake = createFakeAdapter();
     const runPromise = runLint(fake.adapter);
 
-    const [eslintCall, semgrepCall] = fake.spawned;
-    // Interleave writes while both processes are running
+    const [eslintCall, semgrepCall, knipPass1Call] = fake.spawned;
+    // Interleave writes while all 3 lanes are running
     semgrepCall!.stderr.write('semgrep line 1\n');
     eslintCall!.stdout.write('eslint line 1\n');
+    knipPass1Call!.stdout.write('knip pass1 line 1\n');
     semgrepCall!.stderr.write('semgrep line 2\n');
     eslintCall!.stdout.write('eslint line 2\n');
 
-    // Nothing should be emitted before both processes finish
+    // Nothing should be emitted before all lanes finish
     expect(fake.stdoutChunks).toEqual([]);
     expect(fake.stderrChunks).toEqual([]);
 
     semgrepCall!.stdout.end();
     semgrepCall!.stderr.end();
     semgrepCall!.child.emit('close', 0, null);
+
+    knipPass1Call!.stdout.end();
+    knipPass1Call!.stderr.end();
+    knipPass1Call!.child.emit('close', 0, null);
+
+    await Promise.resolve();
+    const knipPass2Call = fake.spawned[3]!;
+    knipPass2Call.stdout.write('knip pass2 line 1\n');
+    expect(fake.stdoutChunks).toEqual([]);
+
+    knipPass2Call.stdout.end();
+    knipPass2Call.stderr.end();
+    knipPass2Call.child.emit('close', 0, null);
 
     eslintCall!.stdout.end();
     eslintCall!.stderr.end();
@@ -158,9 +205,15 @@ describe('Parallel Lint Runner (infra/lint.ts)', () => {
     expect(fullStdout).toContain('[semgrep] PASS');
     expect(fullStdout).toMatch(/\[semgrep\] PASS \(\d+ms\)/);
     expect(fullStderr).toContain('semgrep line 1\nsemgrep line 2\n');
+    expect(fullStdout).toContain('[knip:pass1] PASS');
+    expect(fullStdout).toContain('knip pass1 line 1\n');
+    expect(fullStdout).toContain('[knip:pass2] PASS');
+    expect(fullStdout).toContain('knip pass2 line 1\n');
 
-    // ESLint section header appears before Semgrep section header
+    // Deterministic section order: eslint -> semgrep -> knip:pass1 -> knip:pass2
     expect(fullStdout.indexOf('[eslint]')).toBeLessThan(fullStdout.indexOf('[semgrep]'));
+    expect(fullStdout.indexOf('[semgrep]')).toBeLessThan(fullStdout.indexOf('[knip:pass1]'));
+    expect(fullStdout.indexOf('[knip:pass1]')).toBeLessThan(fullStdout.indexOf('[knip:pass2]'));
   });
 
   it('configures Semgrep with UTF-8 Python env vars and deduplicated PATH handling', async () => {
@@ -171,7 +224,7 @@ describe('Parallel Lint Runner (infra/lint.ts)', () => {
     });
     const runPromise = runLint(fake.adapter);
 
-    const [eslintCall, semgrepCall] = fake.spawned;
+    const [eslintCall, semgrepCall, knipPass1Call] = fake.spawned;
     const semgrepEnv = semgrepCall!.options.env;
 
     expect(semgrepEnv.PYTHONUTF8).toBe('1');
@@ -184,50 +237,68 @@ describe('Parallel Lint Runner (infra/lint.ts)', () => {
 
     eslintCall!.child.emit('close', 0, null);
     semgrepCall!.child.emit('close', 0, null);
+    knipPass1Call!.child.emit('close', 0, null);
+    await Promise.resolve();
+    fake.spawned[3]!.child.emit('close', 0, null);
     await runPromise;
   });
 
-  it('fails on non-zero exit code while still reporting all tools', async () => {
+  it('fails on non-zero exit code while still reporting all tools and running Knip Pass 2', async () => {
     const fake = createFakeAdapter();
     const runPromise = runLint(fake.adapter);
 
-    const [eslintCall, semgrepCall] = fake.spawned;
+    const [eslintCall, semgrepCall, knipPass1Call] = fake.spawned;
     eslintCall!.stdout.write('src/app.ts:1:1 error\n');
     eslintCall!.child.emit('close', 1, null);
 
     semgrepCall!.stderr.write('Semgrep OK\n');
     semgrepCall!.child.emit('close', 0, null);
 
+    knipPass1Call!.stdout.write('Unused export foo\n');
+    knipPass1Call!.child.emit('close', 1, null);
+
+    await Promise.resolve();
+    const knipPass2Call = fake.spawned[3]!;
+    knipPass2Call.child.emit('close', 0, null);
+
     const result = await runPromise;
     expect(result.exitCode).toBe(1);
-    expect(result.results[0]?.passed).toBe(false);
-    expect(result.results[1]?.passed).toBe(true);
+    expect(result.results.map((r) => r.passed)).toEqual([false, true, false, true]);
 
     const fullStdout = fake.stdoutChunks.join('');
     expect(fullStdout).toContain('[eslint] FAIL (exit 1,');
     expect(fullStdout).toContain('src/app.ts:1:1 error\n');
     expect(fullStdout).toContain('[semgrep] PASS');
+    expect(fullStdout).toContain('[knip:pass1] FAIL (exit 1,');
+    expect(fullStdout).toContain('[knip:pass2] PASS');
     expect(fake.stderrChunks.join('')).toContain('Semgrep OK\n');
   });
 
-  it('fails on child spawn error (ENOENT) while still reporting the other tool', async () => {
+  it('fails on child spawn error (ENOENT) while still reporting all other tools', async () => {
     const fake = createFakeAdapter();
     const runPromise = runLint(fake.adapter);
 
-    const [eslintCall, semgrepCall] = fake.spawned;
+    const [eslintCall, semgrepCall, knipPass1Call] = fake.spawned;
     const enoentError = Object.assign(new Error('spawn semgrep ENOENT'), { code: 'ENOENT' });
     semgrepCall!.child.emit('error', enoentError);
     eslintCall!.child.emit('close', 0, null);
+    knipPass1Call!.child.emit('close', 0, null);
+    await Promise.resolve();
+    fake.spawned[3]!.child.emit('close', 0, null);
 
     const result = await runPromise;
     expect(result.exitCode).toBe(1);
     expect(result.results[0]?.passed).toBe(true);
     expect(result.results[1]?.passed).toBe(false);
     expect(result.results[1]?.error?.message).toContain('ENOENT');
+    expect(result.results[2]?.passed).toBe(true);
+    expect(result.results[3]?.passed).toBe(true);
 
     const fullStdout = fake.stdoutChunks.join('');
     expect(fullStdout).toContain('[eslint] PASS');
     expect(fullStdout).toContain('[semgrep] ERROR (spawn semgrep ENOENT,');
+    expect(fullStdout).toContain('[knip:pass1] PASS');
+    expect(fullStdout).toContain('[knip:pass2] PASS');
     expect(fake.stderrChunks.join('')).toContain('spawn semgrep ENOENT');
   });
 
@@ -235,46 +306,91 @@ describe('Parallel Lint Runner (infra/lint.ts)', () => {
     const fake = createFakeAdapter();
     const runPromise = runLint(fake.adapter);
 
-    const [eslintCall, semgrepCall] = fake.spawned;
+    const [eslintCall, semgrepCall, knipPass1Call] = fake.spawned;
     eslintCall!.child.emit('close', null, 'SIGKILL');
     semgrepCall!.child.emit('close', 0, null);
+    knipPass1Call!.child.emit('close', 0, null);
+    await Promise.resolve();
+    fake.spawned[3]!.child.emit('close', 0, null);
 
     const result = await runPromise;
     expect(result.exitCode).toBe(1);
     expect(result.results[0]?.passed).toBe(false);
     expect(result.results[0]?.signal).toBe('SIGKILL');
     expect(result.results[1]?.passed).toBe(true);
+    expect(result.results[2]?.passed).toBe(true);
+    expect(result.results[3]?.passed).toBe(true);
 
     const fullStdout = fake.stdoutChunks.join('');
     expect(fullStdout).toContain('[eslint] KILLED (SIGKILL,');
     expect(fullStdout).toContain('[semgrep] PASS');
+    expect(fullStdout).toContain('[knip:pass1] PASS');
+    expect(fullStdout).toContain('[knip:pass2] PASS');
   });
 
-  it('forwards SIGINT and SIGTERM to active children and unregisters signal handlers on completion', async () => {
+  it('forwards SIGINT and SIGTERM to active children across all 3 lanes and unregisters signal handlers on completion', async () => {
     const fake = createFakeAdapter();
     const runPromise = runLint(fake.adapter);
 
-    const [eslintCall, semgrepCall] = fake.spawned;
+    const [eslintCall, semgrepCall, knipPass1Call] = fake.spawned;
     expect(fake.signalHandlers.get('SIGINT')?.size).toBe(1);
     expect(fake.signalHandlers.get('SIGTERM')?.size).toBe(1);
 
-    // Finish eslint early so only semgrep is active for SIGTERM
+    // Emit SIGINT while eslint, semgrep, and knip:pass1 are active
     fake.emitSignal('SIGINT');
     expect(eslintCall!.killedWith).toEqual(['SIGINT']);
     expect(semgrepCall!.killedWith).toEqual(['SIGINT']);
+    expect(knipPass1Call!.killedWith).toEqual(['SIGINT']);
 
     eslintCall!.child.emit('close', null, 'SIGINT');
+    knipPass1Call!.child.emit('close', null, 'SIGINT');
+
+    await Promise.resolve();
+    const knipPass2Call = fake.spawned[3]!;
 
     fake.emitSignal('SIGTERM');
     expect(eslintCall!.killedWith).toEqual(['SIGINT']);
     expect(semgrepCall!.killedWith).toEqual(['SIGINT', 'SIGTERM']);
+    expect(knipPass2Call.killedWith).toEqual(['SIGTERM']);
 
     semgrepCall!.child.emit('close', null, 'SIGTERM');
+    knipPass2Call.child.emit('close', null, 'SIGTERM');
 
     const result = await runPromise;
     expect(result.exitCode).toBe(1);
     expect(fake.signalHandlers.get('SIGINT')?.size).toBe(0);
     expect(fake.signalHandlers.get('SIGTERM')?.size).toBe(0);
+  });
+
+  it('propagates GITHUB_ACTIONS === "true" to both Knip passes inside runLint with unprefixed column-zero stdout', async () => {
+    const ciFake = createFakeAdapter({ PATH: '/usr/bin', GITHUB_ACTIONS: 'true' });
+    const ciPromise = runLint(ciFake.adapter);
+
+    const [eslintCall, semgrepCall, knipPass1Call] = ciFake.spawned;
+    expect(knipPass1Call!.args).toEqual([knipBin, '--reporter', 'github-actions']);
+    knipPass1Call!.stdout.write('::error file=src/a.ts,line=1::Unused export\n');
+    knipPass1Call!.child.emit('close', 1, null);
+
+    await Promise.resolve();
+    const knipPass2Call = ciFake.spawned[3]!;
+    expect(knipPass2Call.args).toEqual([
+      knipBin,
+      '--production',
+      '--workspace',
+      '.',
+      '--include',
+      'files,dependencies,unlisted,unresolved,binaries',
+      '--reporter',
+      'github-actions',
+    ]);
+    knipPass2Call.child.emit('close', 0, null);
+    eslintCall!.child.emit('close', 0, null);
+    semgrepCall!.child.emit('close', 0, null);
+
+    const ciResult = await ciPromise;
+    expect(ciResult.exitCode).toBe(1);
+    const ciLines = ciFake.stdoutChunks.join('').split('\n');
+    expect(ciLines).toContain('::error file=src/a.ts,line=1::Unused export');
   });
 });
 
@@ -351,12 +467,12 @@ describe('Two-Pass Knip Runner (infra/lint.ts)', () => {
     expect(fullStdout).toContain('[knip:pass2] PASS');
   });
 
-  it('uses --no-cache and github-actions reporter with unprefixed column-zero stdout only when GITHUB_ACTIONS === "true"', async () => {
+  it('uses uncached github-actions reporter with unprefixed column-zero stdout only when GITHUB_ACTIONS === "true"', async () => {
     const ciFake = createFakeAdapter({ PATH: '/usr/bin', GITHUB_ACTIONS: 'true' });
     const ciPromise = runKnip(ciFake.adapter);
 
     const ciPass1 = ciFake.spawned[0]!;
-    expect(ciPass1.args).toEqual([knipBin, '--no-cache', '--reporter', 'github-actions']);
+    expect(ciPass1.args).toEqual([knipBin, '--reporter', 'github-actions']);
     ciPass1.stdout.write('::error file=src/a.ts,line=1::Unused export\n');
     ciPass1.child.emit('close', 1, null);
 
@@ -369,7 +485,6 @@ describe('Two-Pass Knip Runner (infra/lint.ts)', () => {
       '.',
       '--include',
       'files,dependencies,unlisted,unresolved,binaries',
-      '--no-cache',
       '--reporter',
       'github-actions',
     ]);

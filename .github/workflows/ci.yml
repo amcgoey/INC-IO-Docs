@@ -38,7 +38,7 @@ jobs:
           npm ci
           npm --prefix infra/pulumi ci
 
-      - name: Lint (ESLint + Semgrep)
+      - name: Lint (ESLint + Semgrep + Knip)
         run: npm run lint
 
       - name: Typecheck (App + Infrastructure)

@@ -151,15 +151,49 @@ describe('CI/CD & Release Workflow Contract Validation', () => {
     });
   });
 
-  describe('Exclusion of Knip from Automated CI Quality Gates', () => {
-    it('does not invoke knip in ci.yml', () => {
+  describe('Unified Parallel Lint Gate & Knip Contract', () => {
+    it('labels the CI lint step as Lint (ESLint + Semgrep + Knip) and runs it before typecheck and test:all', () => {
       const content = fs.readFileSync(CI_WORKFLOW_PATH, 'utf8');
-      expect(content).not.toMatch(/\bknip\b/i);
+      const doc = YAML.parse(content);
+      const steps: Array<{ name?: string; run?: string }> = doc.jobs?.['quality-gates']?.steps || [];
+
+      const depsIdx = steps.findIndex(
+        (s) => s.run && s.run.includes('npm ci') && s.run.includes('npm --prefix infra/pulumi ci')
+      );
+      const lintIdx = steps.findIndex(
+        (s) => s.name === 'Lint (ESLint + Semgrep + Knip)' && s.run?.trim() === 'npm run lint'
+      );
+      const typecheckIdx = steps.findIndex((s) => s.run && s.run.trim() === 'npm run typecheck');
+      const testIdx = steps.findIndex((s) => s.run && s.run.trim() === 'npm run test:all');
+
+      expect(depsIdx).toBeGreaterThan(-1);
+      expect(lintIdx).toBeGreaterThan(depsIdx);
+      expect(typecheckIdx).toBeGreaterThan(lintIdx);
+      expect(testIdx).toBeGreaterThan(typecheckIdx);
     });
 
-    it('does not invoke knip in deploy.yml', () => {
-      const content = fs.readFileSync(DEPLOY_WORKFLOW_PATH, 'utf8');
-      expect(content).not.toMatch(/\bknip\b/i);
+    it('delegates lint to infra/lint.ts and retains standalone lint/knip scripts in package.json', () => {
+      const pkg = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, 'utf8')) as {
+        scripts?: Record<string, string>;
+      };
+      const scripts = pkg.scripts ?? {};
+
+      expect(scripts.lint).toBe('tsx infra/lint.ts');
+      expect(scripts['lint:eslint']).toBe('eslint .');
+      expect(scripts['lint:semgrep']).toBe('semgrep scan --config semgrep.yml --error');
+      expect(scripts.knip).toBe('tsx infra/lint.ts knip');
+      expect(scripts['knip:fix']).toBe('knip --fix --fix-type dependencies,exports,types');
+      expect(scripts['knip:fix']).not.toContain('--allow-remove-files');
+      expect(scripts['knip:audit']).toBe('tsx infra/lint.ts knip-audit');
+    });
+
+    it('wires ESLint, Semgrep, and two-pass Knip inside infra/lint.ts runLint', () => {
+      const lintRunnerSource = fs.readFileSync(path.join(ROOT_DIR, 'infra', 'lint.ts'), 'utf8');
+      expect(lintRunnerSource).toContain('createKnipToolSpecs');
+      expect(lintRunnerSource).toContain("name: 'eslint'");
+      expect(lintRunnerSource).toContain("name: 'semgrep'");
+      expect(lintRunnerSource).toContain("name: 'knip:pass1'");
+      expect(lintRunnerSource).toContain("name: 'knip:pass2'");
     });
   });
 

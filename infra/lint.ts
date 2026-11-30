@@ -255,59 +255,36 @@ function finalizeRun(
   return { exitCode, results };
 }
 
+async function runSequentialLane(
+  tools: readonly ToolSpec[],
+  adapter: ResolvedLintRunnerAdapter,
+  activeChildren: Set<SpawnedChild>
+): Promise<LintToolResult[]> {
+  const collected: LintToolResult[] = [];
+  for (const tool of tools) {
+    collected.push(await runTool(tool, adapter.cwd, adapter, activeChildren));
+  }
+  return collected;
+}
+
 async function runSequentialTools(
   tools: readonly ToolSpec[],
   adapter: ResolvedLintRunnerAdapter
 ): Promise<LintRunResult> {
   const activeChildren = new Set<SpawnedChild>();
-  const results = await withSignalForwarding(adapter, activeChildren, async () => {
-    const collected: LintToolResult[] = [];
-    for (const tool of tools) {
-      collected.push(await runTool(tool, adapter.cwd, adapter, activeChildren));
-    }
-    return collected;
-  });
-
-  return finalizeRun(results, adapter);
-}
-
-export async function runLint(providedAdapter?: LintRunnerAdapter): Promise<LintRunResult> {
-  const adapter = resolveAdapter(providedAdapter);
-  const tools: ToolSpec[] = [
-    {
-      name: 'eslint',
-      command: adapter.execPath,
-      args: [path.join(adapter.cwd, 'node_modules/eslint/bin/eslint.js'), '.'],
-      env: { ...adapter.env },
-    },
-    {
-      name: 'semgrep',
-      command: 'semgrep',
-      args: ['scan', '--config', 'semgrep.yml', '--error'],
-      env: buildSemgrepEnv(adapter.env),
-    },
-  ];
-
-  const activeChildren = new Set<SpawnedChild>();
   const results = await withSignalForwarding(adapter, activeChildren, () =>
-    Promise.all(tools.map((tool) => runTool(tool, adapter.cwd, adapter, activeChildren)))
+    runSequentialLane(tools, adapter, activeChildren)
   );
 
   return finalizeRun(results, adapter);
 }
 
-/**
- * Runs Knip in two sequential passes: full-repo default check followed by
- * root-scoped Cloud Run production structural check. Pass 2 always runs even
- * if Pass 1 fails.
- */
-export async function runKnip(providedAdapter?: LintRunnerAdapter): Promise<LintRunResult> {
-  const adapter = resolveAdapter(providedAdapter);
+function createKnipToolSpecs(adapter: ResolvedLintRunnerAdapter): ToolSpec[] {
   const knipBin = path.join(adapter.cwd, 'node_modules/knip/bin/knip.js');
   const isCi = adapter.env.GITHUB_ACTIONS === 'true';
-  const modeFlags = isCi ? ['--no-cache', '--reporter', 'github-actions'] : ['--cache'];
+  const modeFlags = isCi ? ['--reporter', 'github-actions'] : ['--cache'];
 
-  const tools: ToolSpec[] = [
+  return [
     {
       name: 'knip:pass1',
       command: adapter.execPath,
@@ -329,8 +306,48 @@ export async function runKnip(providedAdapter?: LintRunnerAdapter): Promise<Lint
       env: { ...adapter.env },
     },
   ];
+}
 
-  return runSequentialTools(tools, adapter);
+/**
+ * Runs ESLint, Semgrep, and the sequential two-pass Knip lane concurrently,
+ * buffering per-tool output and emitting clean sections after all lanes finish.
+ */
+export async function runLint(providedAdapter?: LintRunnerAdapter): Promise<LintRunResult> {
+  const adapter = resolveAdapter(providedAdapter);
+  const eslintSpec: ToolSpec = {
+    name: 'eslint',
+    command: adapter.execPath,
+    args: [path.join(adapter.cwd, 'node_modules/eslint/bin/eslint.js'), '.'],
+    env: { ...adapter.env },
+  };
+  const semgrepSpec: ToolSpec = {
+    name: 'semgrep',
+    command: 'semgrep',
+    args: ['scan', '--config', 'semgrep.yml', '--error'],
+    env: buildSemgrepEnv(adapter.env),
+  };
+  const knipSpecs = createKnipToolSpecs(adapter);
+
+  const activeChildren = new Set<SpawnedChild>();
+  const laneResults = await withSignalForwarding(adapter, activeChildren, () =>
+    Promise.all([
+      runTool(eslintSpec, adapter.cwd, adapter, activeChildren).then((result) => [result]),
+      runTool(semgrepSpec, adapter.cwd, adapter, activeChildren).then((result) => [result]),
+      runSequentialLane(knipSpecs, adapter, activeChildren),
+    ])
+  );
+
+  return finalizeRun(laneResults.flat(), adapter);
+}
+
+/**
+ * Runs Knip in two sequential passes: full-repo default check followed by
+ * root-scoped Cloud Run production structural check. Pass 2 always runs even
+ * if Pass 1 fails.
+ */
+export async function runKnip(providedAdapter?: LintRunnerAdapter): Promise<LintRunResult> {
+  const adapter = resolveAdapter(providedAdapter);
+  return runSequentialTools(createKnipToolSpecs(adapter), adapter);
 }
 
 /**
