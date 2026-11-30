@@ -17,12 +17,12 @@ import { getDocumentInfoWidgetName } from '../src/features/schema-driven-ui/bloc
 import { GoogleDriveClient, GoogleDriveApiError } from '../src/infrastructure/drive/drive-client';
 import { PdfProcessor } from '../src/infrastructure/pdf/pdf-processor';
 import { PdfEncryptionError } from '../src/infrastructure/pdf/errors';
+import { DRIVE_METADATA_EXTRACT_ERROR_MESSAGE } from '../src/features/source-parser/domain';
 import {
   PDF_FORM_ENCRYPTED_ERROR_MESSAGE,
   DOCUMENT_FORM_CORRUPTED_ERROR_MESSAGE,
-  DRIVE_METADATA_EXTRACT_ERROR_MESSAGE,
   formatAmbiguousFormFieldMessage,
-} from '../src/features/source-parser/domain';
+} from '../src/features/source-parser/form-field-parser';
 import { DriveFormExtractorAdapter } from '../src/features/source-parser/adapters/drive-form-extractor.adapter';
 
 async function createCoverPdfBuffer(options: {

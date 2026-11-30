@@ -8,16 +8,18 @@ import {
   parseDateToYymmdd,
   normalizeHtmlBodyForPass2,
   splitRfc5322Recipients,
-  parseRecipient,
   getCandidateAttachmentNames,
   matchesCorrelatedCode,
   FFE_PROXIMITY_REGEX_1,
   FFE_PROXIMITY_REGEX_2,
+  DRIVE_METADATA_EXTRACT_ERROR_MESSAGE,
+} from './domain';
+import { parseRecipient } from './candidate-resolver';
+import {
   PDF_FORM_ENCRYPTED_ERROR_MESSAGE,
   DOCUMENT_FORM_CORRUPTED_ERROR_MESSAGE,
-  DRIVE_METADATA_EXTRACT_ERROR_MESSAGE,
   formatAmbiguousFormFieldMessage,
-} from './domain';
+} from './form-field-parser';
 import type {
   CanonicalOptionsProviderPort,
   DriveSourceContextPort,

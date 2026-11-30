@@ -13,11 +13,11 @@ import {
   getDocumentSpaceWidgetName,
 } from '../src/features/schema-driven-ui/blocks/document-type-selection';
 import { getDocumentInfoWidgetName } from '../src/features/schema-driven-ui/blocks/document-info';
+import { DRIVE_METADATA_EXTRACT_ERROR_MESSAGE } from '../src/features/source-parser/domain';
 import {
   DOCUMENT_FORM_CORRUPTED_ERROR_MESSAGE,
-  DRIVE_METADATA_EXTRACT_ERROR_MESSAGE,
   formatAmbiguousFormFieldMessage,
-} from '../src/features/source-parser/domain';
+} from '../src/features/source-parser/form-field-parser';
 import { DRIVE_ROUTING_FALLBACK_NOTICE } from '../src/features/ui-process-manager/domain';
 
 describe('Workspace-to-Drive E2E: Google Docs Form Pre-Population & Degradation', () => {

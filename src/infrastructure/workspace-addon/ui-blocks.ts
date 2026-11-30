@@ -11,7 +11,6 @@ export const GoogleWorkspaceHeaderSchema = Type.Object({
 
 export type GoogleWorkspaceHeader = Static<typeof GoogleWorkspaceHeaderSchema>;
 
-export const GoogleWorkspaceHeaderOptionsSchema = GoogleWorkspaceHeaderSchema;
 export type GoogleWorkspaceHeaderOptions = GoogleWorkspaceHeader;
 
 export const GoogleWorkspaceTextParagraphSchema = Type.Object(

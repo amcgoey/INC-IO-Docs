@@ -4,7 +4,6 @@ import { TypeSystemPolicy } from '@sinclair/typebox/system';
 import {
   UiProcessDocumentSpaceDtoSchema,
   type UiProcessDocumentSpaceDto,
-  UiProcessRenderResultSchema,
   UiProcessResultSchema,
   UiSelectionStateSchema,
   ProcessUiStateEventSchema,
@@ -109,7 +108,7 @@ describe('UI Process Manager Ports & DTOs', () => {
         isUpdateCard: true,
         notification: 'Created "Harborview Document Log" in "1 Admin".',
       };
-      expect(Value.Check(UiProcessRenderResultSchema, renderWithNotification)).toBe(true);
+      expect(Value.Check(UiProcessResultSchema, renderWithNotification)).toBe(true);
       expect(Value.Check(UiProcessResultSchema, renderWithNotification)).toBe(true);
     });
 
@@ -123,7 +122,7 @@ describe('UI Process Manager Ports & DTOs', () => {
           isUpdateCard: true,
           notification: undefined,
         };
-        expect(Value.Check(UiProcessRenderResultSchema, renderWithUndefinedNotification)).toBe(true);
+        expect(Value.Check(UiProcessResultSchema, renderWithUndefinedNotification)).toBe(true);
         expect(Value.Check(UiProcessResultSchema, renderWithUndefinedNotification)).toBe(true);
       } finally {
         TypeSystemPolicy.ExactOptionalPropertyTypes = prev;
@@ -138,7 +137,7 @@ describe('UI Process Manager Ports & DTOs', () => {
           isUpdateCard: true,
           notification: badNotification,
         };
-        expect(Value.Check(UiProcessRenderResultSchema, invalidRender)).toBe(false);
+        expect(Value.Check(UiProcessResultSchema, invalidRender)).toBe(false);
         expect(Value.Check(UiProcessResultSchema, invalidRender)).toBe(false);
       }
     });
@@ -190,7 +189,7 @@ describe('UI Process Manager Ports & DTOs', () => {
             errors: [],
           },
         };
-        expect(Value.Check(UiProcessRenderResultSchema, successRender)).toBe(true);
+        expect(Value.Check(UiProcessResultSchema, successRender)).toBe(true);
         expect(Value.Check(UiProcessResultSchema, successRender)).toBe(true);
 
         const startOverRender = {
@@ -199,7 +198,7 @@ describe('UI Process Manager Ports & DTOs', () => {
           isUpdateCard: true,
           popToRoot: true,
         };
-        expect(Value.Check(UiProcessRenderResultSchema, startOverRender)).toBe(true);
+        expect(Value.Check(UiProcessResultSchema, startOverRender)).toBe(true);
       } finally {
         TypeSystemPolicy.ExactOptionalPropertyTypes = prev;
       }

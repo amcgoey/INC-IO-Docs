@@ -24,6 +24,7 @@ import {
 import { getDocumentInfoWidgetName } from '../src/features/schema-driven-ui/blocks/document-info';
 import { SELECT_DOCUMENT_LOG_KEY } from '../src/features/schema-driven-ui/blocks/document-log';
 import { createAnonymizedSubmittalCoverSheetPdf } from './fixtures/submittal-cover-sheet.fixture';
+import { mockEmptyDocumentLogSheetsRead } from './utils/workspace-drive-test-helper';
 
 let cachedCoverSheetPdfBytes: Uint8Array | undefined;
 
@@ -236,100 +237,6 @@ function mockConfigSubmittalArchBatchGet(
         return { range, values: [] };
       }),
     };
-  });
-}
-
-function mockEmptyDocumentLogSheetsRead(spreadsheetId: string, options?: { optional?: boolean }) {
-  const applyOpt = <T extends nock.Interceptor>(interceptor: T): T =>
-    options?.optional ? (interceptor.optionally() as T) : interceptor;
-
-  applyOpt(
-    nock('https://sheets.googleapis.com')
-      .get(`/v4/spreadsheets/${spreadsheetId}`)
-      .query(true)
-      .times(2)
-  ).reply(200, {
-    spreadsheetId,
-    sheets: [
-      { properties: { sheetId: 101, title: 'Submittal Arch' } },
-      { properties: { sheetId: 102, title: 'Submittal FF&E' } },
-      { properties: { sheetId: 103, title: '_Config Submittal Arch' } },
-      { properties: { sheetId: 104, title: '_Config Submittal FF&E' } },
-    ],
-    namedRanges: [
-      {
-        namedRangeId: 'nr-arch',
-        name: 'Log_Submittal_Arch',
-        range: { sheetId: 101, startRowIndex: 2, endRowIndex: 21, startColumnIndex: 0, endColumnIndex: 11 },
-      },
-      {
-        namedRangeId: 'nr-ffe',
-        name: 'Log_Submittal_FFE',
-        range: { sheetId: 102, startRowIndex: 2, endRowIndex: 21, startColumnIndex: 0, endColumnIndex: 12 },
-      },
-      {
-        namedRangeId: 'nr-arch-statuses',
-        name: 'Options_Submittal_Arch_Statuses',
-        range: { sheetId: 103, startRowIndex: 2, endRowIndex: 8, startColumnIndex: 0, endColumnIndex: 1 },
-      },
-      {
-        namedRangeId: 'nr-arch-actions',
-        name: 'Options_Submittal_Arch_Actions',
-        range: { sheetId: 103, startRowIndex: 2, endRowIndex: 11, startColumnIndex: 2, endColumnIndex: 6 },
-      },
-      {
-        namedRangeId: 'nr-arch-contacts',
-        name: 'Options_Submittal_Arch_Contacts',
-        range: { sheetId: 103, startRowIndex: 2, endRowIndex: 2 + CONFIG_ARCH_CONTACT_VALUES.length, startColumnIndex: 7, endColumnIndex: 11 },
-      },
-      {
-        namedRangeId: 'nr-arch-csi-divisions',
-        name: 'Options_Submittal_Arch_CSI_Divisions',
-        range: { sheetId: 103, startRowIndex: 2, endRowIndex: 2 + CONFIG_ARCH_CSI_DIVISION_VALUES.length, startColumnIndex: 12, endColumnIndex: 14 },
-      },
-      {
-        namedRangeId: 'nr-ffe-statuses',
-        name: 'Options_Submittal_FFE_Statuses',
-        range: { sheetId: 104, startRowIndex: 2, endRowIndex: 8, startColumnIndex: 0, endColumnIndex: 1 },
-      },
-      {
-        namedRangeId: 'nr-ffe-actions',
-        name: 'Options_Submittal_FFE_Actions',
-        range: { sheetId: 104, startRowIndex: 2, endRowIndex: 11, startColumnIndex: 2, endColumnIndex: 6 },
-      },
-      {
-        namedRangeId: 'nr-ffe-contacts',
-        name: 'Options_Submittal_FFE_Contacts',
-        range: { sheetId: 104, startRowIndex: 2, endRowIndex: 2 + CONFIG_FFE_CONTACT_VALUES.length, startColumnIndex: 7, endColumnIndex: 11 },
-      },
-      {
-        namedRangeId: 'nr-ffe-vendors',
-        name: 'Options_Submittal_FFE_Vendors',
-        range: { sheetId: 104, startRowIndex: 2, endRowIndex: 2 + CONFIG_FFE_VENDOR_VALUES.length, startColumnIndex: 12, endColumnIndex: 16 },
-      },
-    ],
-  });
-
-  mockConfigSubmittalArchBatchGet(spreadsheetId, applyOpt);
-
-  applyOpt(
-    nock('https://sheets.googleapis.com')
-      .get(new RegExp(`/v4/spreadsheets/${spreadsheetId}/values/.*`))
-      .query((q) => q.valueRenderOption === 'FORMATTED_VALUE')
-  ).reply(200, (uri) => {
-    const isFfe = decodeURIComponent(uri).includes('Submittal FF&E');
-    const headers = isFfe
-      ? ['Status', 'Spec Tag', 'Related Tag', 'Revision', 'Spec Title', 'Vendor', 'Date', 'Contact', 'Action', 'Notes', 'Calc Link']
-      : ['Status', 'Section', 'Number', 'Revision', 'Title', 'Date', 'Contact', 'Action', 'Notes', 'Calc Link'];
-    return { values: [headers, ['Formula Row'], ['<--->'], [], ['<--->']] };
-  });
-
-  applyOpt(
-    nock('https://sheets.googleapis.com')
-      .get(`/v4/spreadsheets/${spreadsheetId}/values:batchGet`)
-      .query((q) => q.valueRenderOption === 'FORMULA')
-  ).reply(200, {
-    valueRanges: [{ values: [['Formula Row']] }],
   });
 }
 

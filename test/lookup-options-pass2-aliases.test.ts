@@ -6,7 +6,7 @@ import nock from 'nock';
 import { PDFDocument } from 'pdf-lib';
 import { createApp, type AppInstance } from '../src/app/server';
 import { AppManifestProvider } from '../src/infrastructure/manifest/app-manifest-provider';
-import { GoogleGmailClient } from '../src/infrastructure/gmail';
+import { GoogleGmailClient } from '../src/infrastructure/gmail/gmail-client';
 import type { WorkspaceAuthVerifierPort } from '../src/infrastructure/workspace-addon/api';
 import type {
   GoogleWorkspaceActionResponse,

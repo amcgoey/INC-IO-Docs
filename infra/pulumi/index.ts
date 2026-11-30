@@ -16,4 +16,3 @@ const infra = new AppInfrastructure("app-infra", {
 export const repositoryUrl = infra.repositoryUrl;
 export const serviceUrl = infra.serviceUrl;
 export const invokerServiceAccountEmail = infra.invokerServiceAccountEmail;
-export { AppInfrastructure } from "./app-infrastructure";

@@ -8,6 +8,7 @@ import { AppManifestProvider } from '../../src/infrastructure/manifest/app-manif
 import type { DocumentSpaceStoragePort } from '../../src/features/document-space/ports';
 import type { GoogleGmailClient } from '../../src/infrastructure/gmail/gmail-client';
 import { createAnonymizedSubmittalCoverSheetPdf } from '../fixtures/submittal-cover-sheet.fixture';
+import { mockEmptyDocumentLogSheetsRead } from './workspace-drive-test-helper';
 
 let cachedCoverSheetPdfBytes: Uint8Array | undefined;
 let cachedFlatPdfBytes: Uint8Array | undefined;
@@ -429,68 +430,6 @@ export function buildSubmittalArchOptionBatchGetReply(uri: string) {
       return { range, values: [] };
     }),
   };
-}
-
-function mockEmptyDocumentLogSheetsRead(spreadsheetId: string, options?: { optional?: boolean }) {
-  const applyOpt = <T extends nock.Interceptor>(interceptor: T): T =>
-    options?.optional ? (interceptor.optionally() as T) : interceptor;
-  const sheetsScope = options?.optional
-    ? nock('https://sheets.googleapis.com').persist()
-    : nock('https://sheets.googleapis.com');
-
-  applyOpt(
-    sheetsScope
-      .get(`/v4/spreadsheets/${spreadsheetId}`)
-      .query(true)
-  ).reply(200, {
-    spreadsheetId,
-    sheets: [
-      { properties: { sheetId: 101, title: 'Submittal Arch' } },
-      { properties: { sheetId: 102, title: 'Submittal FF&E' } },
-      { properties: { sheetId: 103, title: '_Config Submittal Arch' } },
-      { properties: { sheetId: 104, title: '_Config Submittal FF&E' } },
-    ],
-    namedRanges: [
-      {
-        namedRangeId: 'nr-arch',
-        name: 'Log_Submittal_Arch',
-        range: { sheetId: 101, startRowIndex: 2, endRowIndex: 21, startColumnIndex: 0, endColumnIndex: 11 },
-      },
-      {
-        namedRangeId: 'nr-ffe',
-        name: 'Log_Submittal_FFE',
-        range: { sheetId: 102, startRowIndex: 2, endRowIndex: 21, startColumnIndex: 0, endColumnIndex: 12 },
-      },
-      ...CONFIG_ARCH_NAMED_RANGES,
-      ...CONFIG_FFE_NAMED_RANGES,
-    ],
-  });
-
-  applyOpt(
-    sheetsScope
-      .get(new RegExp(`/v4/spreadsheets/${spreadsheetId}/values/.*`))
-      .query((q) => q.valueRenderOption === 'FORMATTED_VALUE')
-  ).reply(200, (uri) => {
-    const isFfe = decodeURIComponent(uri).includes('Submittal FF&E');
-    const headers = isFfe
-      ? ['Status', 'Spec Tag', 'Related Tag', 'Revision', 'Spec Title', 'Vendor', 'Date', 'Contact', 'Action', 'Notes', 'Calc Link']
-      : ['Status', 'Section', 'Number', 'Revision', 'Title', 'Date', 'Contact', 'Action', 'Notes', 'Calc Link'];
-    return { values: [headers, ['Formula Row'], ['<--->'], [], ['<--->']] };
-  });
-
-  applyOpt(
-    sheetsScope
-      .get(`/v4/spreadsheets/${spreadsheetId}/values:batchGet`)
-      .query((q) => q.valueRenderOption === 'FORMATTED_VALUE')
-  ).reply(200, (uri) => buildSubmittalArchOptionBatchGetReply(uri));
-
-  applyOpt(
-    sheetsScope
-      .get(`/v4/spreadsheets/${spreadsheetId}/values:batchGet`)
-      .query((q) => q.valueRenderOption === 'FORMULA')
-  ).reply(200, {
-    valueRanges: [{ values: [['Formula Row']] }],
-  });
 }
 
 export function mockDocumentLogSearch(options: {
