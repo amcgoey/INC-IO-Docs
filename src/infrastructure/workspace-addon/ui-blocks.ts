@@ -23,13 +23,9 @@ export const GoogleWorkspaceTextParagraphSchema = Type.Object(
   { additionalProperties: false }
 );
 
-export type GoogleWorkspaceTextParagraph = Static<typeof GoogleWorkspaceTextParagraphSchema>;
-
 export const GoogleWorkspaceTextParagraphWidgetSchema = Type.Object({
   textParagraph: GoogleWorkspaceTextParagraphSchema,
 });
-
-export type GoogleWorkspaceTextParagraphWidget = Static<typeof GoogleWorkspaceTextParagraphWidgetSchema>;
 
 export const GoogleWorkspaceActionParameterSchema = Type.Object({
   key: Type.String(),
@@ -75,13 +71,9 @@ export const GoogleWorkspaceSuggestionItemSchema = Type.Object({
   text: Type.String()
 });
 
-export type GoogleWorkspaceSuggestionItem = Static<typeof GoogleWorkspaceSuggestionItemSchema>;
-
 export const GoogleWorkspaceSuggestionsSchema = Type.Object({
   items: Type.Array(GoogleWorkspaceSuggestionItemSchema)
 });
-
-export type GoogleWorkspaceSuggestions = Static<typeof GoogleWorkspaceSuggestionsSchema>;
 
 export const GoogleWorkspaceTextInputSchema = Type.Object({
   name: Type.String(),
@@ -225,14 +217,10 @@ export const GoogleWorkspaceNotificationSchema = Type.Object({
   text: Type.String(),
 });
 
-export type GoogleWorkspaceNotification = Static<typeof GoogleWorkspaceNotificationSchema>;
-
 export const GoogleWorkspaceActionResponseActionSchema = Type.Object({
   navigations: Type.Optional(Type.Union([Type.Array(GoogleWorkspaceNavigationSchema), Type.Undefined()])),
   notification: Type.Optional(Type.Union([GoogleWorkspaceNotificationSchema, Type.Undefined()])),
 });
-
-export type GoogleWorkspaceActionResponseAction = Static<typeof GoogleWorkspaceActionResponseActionSchema>;
 
 export const GoogleWorkspaceActionResponseSchema = Type.Object({
   action: GoogleWorkspaceActionResponseActionSchema,

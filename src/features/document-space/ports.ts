@@ -1,7 +1,6 @@
 import { Type, type Static, type TSchema, type TTuple } from '@sinclair/typebox';
 import type {
   DocumentSpace,
-  DocumentSpaceCollection,
   DocumentSpaceType,
   StorageContextConfig,
   StorageLocation,
@@ -9,7 +8,6 @@ import type {
 
 export type {
   DocumentSpace,
-  DocumentSpaceCollection,
   DocumentSpaceType,
   StorageContextConfig,
   StorageLocation,
@@ -77,8 +75,6 @@ export const JSONLogicRuleType = Type.Recursive(
   { $id: 'SpaceJSONLogicRule' }
 );
 
-export type JSONLogicRule = Static<typeof JSONLogicRuleType>;
-
 export const SpaceUiFieldSchema = Type.Object({
   widget: Type.Optional(Type.String()),
   label: Type.Optional(Type.String()),
@@ -87,8 +83,6 @@ export const SpaceUiFieldSchema = Type.Object({
   disableIf: Type.Optional(JSONLogicRuleType),
   computeValue: Type.Optional(JSONLogicRuleType),
 });
-
-export type SpaceUiField = Static<typeof SpaceUiFieldSchema>;
 
 export const SpaceUiSchemaType = Type.Object({
   layout: Type.Optional(Type.Array(Type.String())),

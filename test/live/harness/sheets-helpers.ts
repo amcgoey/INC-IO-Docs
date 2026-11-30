@@ -24,16 +24,16 @@ export {
   readSpreadsheetValues,
   snapshotNamedRanges,
   withLiveSheetsRetry,
-  type ClearOptionTableResult,
-  type DocumentLogSampleFixture,
-  type FixturePartialHydrationRow,
+  
+  
+  
   type FixtureSubmittalEntry,
-  type FixtureWriteScenario,
+  
   type LiveSheetsRetryOptions,
-  type MultiOptionTableGridFormatsResult,
-  type NamedRangeSnapshot,
-  type OptionTableGridFormatsInfo,
-  type SpreadsheetErrorFinding,
+  
+  
+  
+  
 } from '../../e2e/utils/live-sheets-helper';
 
 /**

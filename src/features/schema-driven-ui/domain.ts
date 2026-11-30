@@ -12,16 +12,12 @@ import type {
 } from './ports';
 import {
   SelectionItemSchema,
-  type SelectionItem,
-  type SelectionState,
   GenerateViewRequestSchema,
   type GenerateViewRequest,
 } from './ports';
 
 export {
   SelectionItemSchema,
-  type SelectionItem,
-  type SelectionState,
 };
 import { DEFAULT_MESSAGE_CATALOG, formatStatusSectionMessage } from './message-catalog';
 
@@ -89,8 +85,6 @@ export const JSONLogicRuleType = Type.Recursive(
   { $id: 'SchemaDrivenUiJSONLogicRule' }
 );
 
-export type JSONLogicRule = Static<typeof JSONLogicRuleType>;
-
 // --- UI Field & Event Schemas ---
 
 export const UiFieldSchema = Type.Object({
@@ -110,14 +104,10 @@ export const UiEventRuleType = Type.Object({
   workflow: Type.String(),
 });
 
-export type UiEventRule = Static<typeof UiEventRuleType>;
-
 export const UiEventType = Type.Object({
   rules: Type.Optional(Type.Array(UiEventRuleType)),
   catchAllWorkflow: Type.Optional(Type.String()),
 });
-
-export type UiEvent = Static<typeof UiEventType>;
 
 export const DocumentUiSuccessSummarySchema = Type.Object(
   {
@@ -149,8 +139,6 @@ export const DocumentUiSuccessViewSchema = Type.Object(
   },
   { additionalProperties: false }
 );
-
-export type DocumentUiSuccessView = Static<typeof DocumentUiSuccessViewSchema>;
 
 export const UiSchema = Type.Object({
   layout: Type.Optional(Type.Array(Type.String())),
@@ -253,8 +241,6 @@ export const UiViewDecoratedTextSchema = Type.Object(
   },
   { additionalProperties: false }
 );
-
-export type UiViewDecoratedText = Static<typeof UiViewDecoratedTextSchema>;
 
 const BaseInputWidgetProps = {
   name: Type.String(),

@@ -10,8 +10,6 @@ export const SpaceSchemaConfigSchema = Type.Object({
   defaultDocumentType: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
 });
 
-export type SpaceSchemaConfig = Static<typeof SpaceSchemaConfigSchema>;
-
 export const StorageContextConfigSchema = Type.Record(Type.String(), Type.Unknown());
 
 export type StorageContextConfig = Static<typeof StorageContextConfigSchema>;

@@ -34,8 +34,6 @@ export const UiViewHeaderSchema = Type.Object(
   { additionalProperties: false }
 );
 
-export type UiViewHeader = Static<typeof UiViewHeaderSchema>;
-
 export const UiSelectionItemSchema = Type.Object({
   text: Type.String(),
   value: Type.String(),
@@ -219,8 +217,6 @@ export const UiViewSectionSchema = Type.Object(
   },
   { additionalProperties: false }
 );
-
-export type UiViewSection = Static<typeof UiViewSectionSchema>;
 
 export const UiViewSchema = Type.Object(
   {

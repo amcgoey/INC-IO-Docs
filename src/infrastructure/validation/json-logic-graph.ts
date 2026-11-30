@@ -27,7 +27,6 @@ export const ContainerWithFieldsSchema = Type.Object(
   },
   { additionalProperties: true }
 );
-export type ContainerWithFieldsLike = Static<typeof ContainerWithFieldsSchema>;
 
 export const ContainerWithLayoutSchema = Type.Object(
   {
@@ -37,7 +36,6 @@ export const ContainerWithLayoutSchema = Type.Object(
   },
   { additionalProperties: true }
 );
-export type ContainerWithLayoutLike = Static<typeof ContainerWithLayoutSchema>;
 
 export const StringArraySchema = Type.Array(Type.String());
 

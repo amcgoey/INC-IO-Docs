@@ -11,7 +11,6 @@ export interface GmailSourceFileHydratorAdapterOptions {
   isFileSourceEmailAttachments?: boolean | undefined;
   pdfProcessor?: PdfProcessor | undefined;
 }
-export type GmailSourceFileHydratorOptions = GmailSourceFileHydratorAdapterOptions;
 
 export class GmailSourceFileHydratorAdapter implements SourceFileHydratorPort {
   private readonly gmailClient: GoogleGmailClient;

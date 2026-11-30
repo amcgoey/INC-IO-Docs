@@ -12,7 +12,6 @@ export const LookupOptionStatusSchema = Type.Union([
   Type.Literal('timeout'),
   Type.Literal('error'),
 ]);
-export type LookupOptionStatus = Static<typeof LookupOptionStatusSchema>;
 
 export const LookupValidationStatusSchema = Type.Union([
   Type.Literal('valid'),
@@ -57,20 +56,17 @@ export const LookupLinkedFieldSchema = Type.Object({
   sourceField: Type.String({ minLength: 1 }),
   sourceProperty: Type.String({ minLength: 1 }),
 });
-export type LookupLinkedField = Static<typeof LookupLinkedFieldSchema>;
 
 export const LookupFieldSchema = Type.Object({
   key: Type.String({ minLength: 1 }),
   options: Type.Optional(Type.Union([LookupFieldOptionsSchema, Type.Undefined()])),
   linkedField: Type.Optional(Type.Union([LookupLinkedFieldSchema, Type.Undefined()])),
 });
-export type LookupField = Static<typeof LookupFieldSchema>;
 
 export const LookupDocumentLogOptionSourceSchema = Type.Object({
   provider: Type.Literal('document_log'),
   properties: Type.Array(Type.String({ minLength: 1 }), { minItems: 1 }),
 });
-export type LookupDocumentLogOptionSource = Static<typeof LookupDocumentLogOptionSourceSchema>;
 
 export const LookupGoogleDriveOptionSourceSchema = Type.Object({
   provider: Type.Literal('google_drive'),
@@ -80,7 +76,6 @@ export const LookupGoogleDriveOptionSourceSchema = Type.Object({
     Type.Union([Type.Array(Type.String({ minLength: 1 }), { minItems: 1 }), Type.Undefined()])
   ),
 });
-export type LookupGoogleDriveOptionSource = Static<typeof LookupGoogleDriveOptionSourceSchema>;
 
 export const LookupOptionSourceSchema = Type.Union([
   LookupDocumentLogOptionSourceSchema,
@@ -204,7 +199,6 @@ export const DocumentLogOptionTableEntrySchema = Type.Object({
   tuples: Type.Array(LookupOptionTupleSchema),
   errorMessage: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
 });
-export type DocumentLogOptionTableEntry = Static<typeof DocumentLogOptionTableEntrySchema>;
 
 export const DocumentLogOptionTablesBatchResultSchema = Type.Union([
   Type.Object({

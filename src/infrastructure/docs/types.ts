@@ -115,8 +115,6 @@ export const GoogleDocsBodySchema = Type.Object({
   content: Type.Array(GoogleDocsStructuralElementSchema),
 });
 
-export type GoogleDocsBody = Static<typeof GoogleDocsBodySchema>;
-
 export const GoogleDocsDropdownOptionSchema = Type.Object({
   optionId: nullableOptional(Type.String()),
   displayValue: nullableOptional(Type.String()),

@@ -8,16 +8,11 @@ import {
   validateDocumentFormSchema,
   validateInsertDataActivityPayload,
   validateInsertPagesActivityPayload,
-  type DocumentFormFieldFormat,
-  type DocumentFormFieldBinding,
   type DocumentFormSchema,
-  type EvaluateWritableDocumentFormFieldsParams,
 } from './document-form-schema';
 import {
   DocumentUiSuccessViewSchema,
   validateDocumentUiSuccessView,
-  type DocumentUiSuccessSummary,
-  type DocumentUiSuccessArtifact,
   type DocumentUiSuccessView,
 } from './document-success-view';
 import type {
@@ -161,8 +156,6 @@ export type DocumentField = Static<typeof DocumentFieldType>;
 
 export const DocumentSchemaOptionTupleType = Type.Record(Type.String(), Type.Unknown());
 
-export type DocumentSchemaOptionTuple = Static<typeof DocumentSchemaOptionTupleType>;
-
 export const DocumentLogOptionSourceSchema = Type.Object(
   {
     provider: Type.Literal('document_log'),
@@ -170,8 +163,6 @@ export const DocumentLogOptionSourceSchema = Type.Object(
   },
   { additionalProperties: false }
 );
-
-export type DocumentLogOptionSource = Static<typeof DocumentLogOptionSourceSchema>;
 
 export const GoogleDriveOptionSourceSchema = Type.Object(
   {
@@ -184,8 +175,6 @@ export const GoogleDriveOptionSourceSchema = Type.Object(
   },
   { additionalProperties: false }
 );
-
-export type GoogleDriveOptionSource = Static<typeof GoogleDriveOptionSourceSchema>;
 
 export const OptionSourceSchema = Type.Union([
   DocumentLogOptionSourceSchema,
@@ -203,8 +192,6 @@ export const DocumentIdentitySchemaType = Type.Object(
   { additionalProperties: Type.String() }
 );
 
-export type DocumentIdentitySchema = Static<typeof DocumentIdentitySchemaType>;
-
 export const CalculatedFieldPrefixTransformSchema = Type.Object(
   {
     type: Type.Literal('prefix'),
@@ -213,16 +200,12 @@ export const CalculatedFieldPrefixTransformSchema = Type.Object(
   { additionalProperties: false }
 );
 
-export type CalculatedFieldPrefixTransform = Static<typeof CalculatedFieldPrefixTransformSchema>;
-
 export const CalculatedFieldUppercaseTransformSchema = Type.Object(
   {
     type: Type.Literal('uppercase'),
   },
   { additionalProperties: false }
 );
-
-export type CalculatedFieldUppercaseTransform = Static<typeof CalculatedFieldUppercaseTransformSchema>;
 
 export const CalculatedFieldTransformSchema = Type.Union([
   CalculatedFieldPrefixTransformSchema,
@@ -256,8 +239,6 @@ export const CalculatedFieldType = Type.Object({
   required: Type.Optional(Type.Union([Type.Boolean(), Type.Undefined()])),
 });
 
-export type CalculatedField = Static<typeof CalculatedFieldType>;
-
 export const SystemContextSchema = Type.Object({
   // STUB: Reserved for future system context expansion
 });
@@ -281,14 +262,10 @@ export const UiEventRuleType = Type.Object({
   workflow: Type.String(),
 });
 
-export type UiEventRule = Static<typeof UiEventRuleType>;
-
 export const UiEventType = Type.Object({
   rules: Type.Optional(Type.Array(UiEventRuleType)),
   catchAllWorkflow: Type.Optional(Type.String()),
 });
-
-export type UiEvent = Static<typeof UiEventType>;
 
 export const WorkflowType = Type.Object({
   name: Type.String(),
@@ -319,8 +296,6 @@ export type DocumentUiEvents = Static<typeof DocumentUiEventsSchema>;
 
 export {
   DocumentUiSuccessViewSchema,
-  type DocumentUiSuccessSummary,
-  type DocumentUiSuccessArtifact,
   type DocumentUiSuccessView,
 };
 
@@ -329,10 +304,6 @@ export {
   DocumentFormSchemaSchema,
   evaluateWritableDocumentFormFields,
   hasNonEmptyWritableFormData,
-  type DocumentFormFieldFormat,
-  type DocumentFormFieldBinding,
-  type DocumentFormSchema,
-  type EvaluateWritableDocumentFormFieldsParams,
 };
 
 export const DocumentTypeSchema = Type.Object({

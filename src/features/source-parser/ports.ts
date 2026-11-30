@@ -22,7 +22,6 @@ export const DriveSourceShortcutDetailsSchema = Type.Object({
   targetId: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
   targetMimeType: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
 });
-export type DriveSourceShortcutDetails = Static<typeof DriveSourceShortcutDetailsSchema>;
 
 export const DriveSourceFileMetadataSchema = Type.Object({
   id: Type.String({ minLength: 1 }),
@@ -43,7 +42,6 @@ export const SourceItemDescriptorSchema = Type.Object({
   name: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
   mimeType: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
 });
-export type SourceItemDescriptor = Static<typeof SourceItemDescriptorSchema>;
 
 export const CandidateSpaceDescriptorSchema = Type.Object({
   id: Type.String({ minLength: 1 }),
@@ -57,7 +55,6 @@ export const SourceEmailAttachmentDescriptorSchema = Type.Object({
   name: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
   mimeType: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
 });
-export type SourceEmailAttachmentDescriptor = Static<typeof SourceEmailAttachmentDescriptorSchema>;
 
 export const SourceEmailDescriptorSchema = Type.Object({
   id: Type.String({ minLength: 1 }),
@@ -72,7 +69,6 @@ export const SourceEmailDescriptorSchema = Type.Object({
   labels: Type.Optional(Type.Union([Type.Array(Type.String()), Type.Undefined()])),
   attachments: Type.Optional(Type.Union([Type.Array(SourceEmailAttachmentDescriptorSchema), Type.Undefined()])),
 });
-export type SourceEmailDescriptor = Static<typeof SourceEmailDescriptorSchema>;
 
 export const SourceContextSchema = Type.Object({
   items: Type.Optional(Type.Union([Type.Array(SourceItemDescriptorSchema), Type.Undefined()])),
@@ -115,7 +111,6 @@ export const ParseJsonLogicRuleSchema = Type.Recursive((Self) =>
     Type.Record(Type.String(), Type.Unknown()),
   ])
 );
-export type ParseJsonLogicRule = Static<typeof ParseJsonLogicRuleSchema>;
 
 export const GmailExtractSourceSchema = Type.Union([
   Type.Literal('email.date'),
@@ -207,28 +202,18 @@ function createFieldRuleSchemas<T extends TSchema>(sourceSchema: T) {
 }
 
 const gmailRuleSchemas = createFieldRuleSchemas(GmailExtractSourceSchema);
-export const GmailSetFieldRuleSchema = gmailRuleSchemas.SetFieldRuleSchema;
-export type GmailSetFieldRule = Static<typeof GmailSetFieldRuleSchema>;
-export const GmailExtractFieldRuleSchema = gmailRuleSchemas.ExtractFieldRuleSchema;
-export type GmailExtractFieldRule = Static<typeof GmailExtractFieldRuleSchema>;
 export const GmailLookupFieldRuleSchema = gmailRuleSchemas.LookupFieldRuleSchema;
 export type GmailLookupFieldRule = Static<typeof GmailLookupFieldRuleSchema>;
 export const GmailFieldRuleSchema = gmailRuleSchemas.FieldRuleSchema;
 export type GmailFieldRule = Static<typeof GmailFieldRuleSchema>;
 export const GmailFieldRuleOrListSchema = gmailRuleSchemas.FieldRuleOrListSchema;
-export type GmailFieldRuleOrList = Static<typeof GmailFieldRuleOrListSchema>;
 
 const driveRuleSchemas = createFieldRuleSchemas(DriveExtractSourceSchema);
-export const DriveSetFieldRuleSchema = driveRuleSchemas.SetFieldRuleSchema;
-export type DriveSetFieldRule = Static<typeof DriveSetFieldRuleSchema>;
-export const DriveExtractFieldRuleSchema = driveRuleSchemas.ExtractFieldRuleSchema;
-export type DriveExtractFieldRule = Static<typeof DriveExtractFieldRuleSchema>;
 export const DriveLookupFieldRuleSchema = driveRuleSchemas.LookupFieldRuleSchema;
 export type DriveLookupFieldRule = Static<typeof DriveLookupFieldRuleSchema>;
 export const DriveFieldRuleSchema = driveRuleSchemas.FieldRuleSchema;
 export type DriveFieldRule = Static<typeof DriveFieldRuleSchema>;
 export const DriveFieldRuleOrListSchema = driveRuleSchemas.FieldRuleOrListSchema;
-export type DriveFieldRuleOrList = Static<typeof DriveFieldRuleOrListSchema>;
 
 export const AliasDictionarySchema = Type.Object(
   {
@@ -251,7 +236,6 @@ export const GmailExtractorRuleSchema = Type.Object(
   },
   { additionalProperties: false }
 );
-export type GmailExtractorRule = Static<typeof GmailExtractorRuleSchema>;
 
 export const DriveExtractorRuleSchema = Type.Object(
   {
@@ -268,7 +252,6 @@ export const DriveExtractorRuleSchema = Type.Object(
 export type DriveExtractorRule = Static<typeof DriveExtractorRuleSchema>;
 
 export const DocumentFormFieldFormatSchema = Type.Literal('date');
-export type DocumentFormFieldFormat = Static<typeof DocumentFormFieldFormatSchema>;
 
 export const DocumentFormFieldBindingSchema = Type.Object(
   {
@@ -309,7 +292,6 @@ export const SourceExtractorRuleSchema = Type.Union([
   FormExtractorRuleSchema,
   DriveExtractorRuleSchema,
 ]);
-export type SourceExtractorRule = Static<typeof SourceExtractorRuleSchema>;
 
 export const SUPPORTED_FORM_MIME_TYPES = [
   'application/pdf',
@@ -357,7 +339,6 @@ export const MustacheTemplateTokenSchema = Type.Object(
   },
   { additionalProperties: false }
 );
-export type MustacheTemplateToken = Static<typeof MustacheTemplateTokenSchema>;
 
 export const ParsedMustacheTemplateSchema = Type.Object(
   {
@@ -393,7 +374,6 @@ export const FallbackExtractorRuleSchema = Type.Object(
   },
   { additionalProperties: false }
 );
-export type FallbackExtractorRule = Static<typeof FallbackExtractorRuleSchema>;
 
 export const DocumentParseSchemaSchema = Type.Object(
   {
@@ -413,7 +393,6 @@ export const ParseTargetDocumentFieldOptionsSchema = Type.Object(
   },
   { additionalProperties: false }
 );
-export type ParseTargetDocumentFieldOptions = Static<typeof ParseTargetDocumentFieldOptionsSchema>;
 
 export const ParseTargetLinkedFieldSchema = Type.Object(
   {
@@ -422,7 +401,6 @@ export const ParseTargetLinkedFieldSchema = Type.Object(
   },
   { additionalProperties: false }
 );
-export type ParseTargetLinkedField = Static<typeof ParseTargetLinkedFieldSchema>;
 
 export const ParseTargetDocumentFieldSchema = Type.Object(
   {

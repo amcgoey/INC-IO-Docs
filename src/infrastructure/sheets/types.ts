@@ -84,13 +84,11 @@ export const OptionTableWriteItemSchema = Type.Object({
   key: Type.String(),
   values: Type.Record(Type.String(), Type.String()),
 });
-export type OptionTableWriteItem = Static<typeof OptionTableWriteItemSchema>;
 
 export const OptionTableWriteModeSchema = Type.Union([
   Type.Literal('additive'),
   Type.Literal('replace'),
 ]);
-export type OptionTableWriteMode = Static<typeof OptionTableWriteModeSchema>;
 
 export const OptionTableWriteTargetSchema = Type.Object({
   sheetName: Type.String(),
@@ -150,7 +148,6 @@ export const BatchNamedRangeTargetSchema = Type.Object({
   sheetName: Type.String({ minLength: 1 }),
   rangeName: Type.String({ minLength: 1 }),
 });
-export type BatchNamedRangeTarget = Static<typeof BatchNamedRangeTargetSchema>;
 
 export const ReadNamedRangesBatchRequestSchema = Type.Object({
   spreadsheetId: Type.String(),

@@ -10,7 +10,6 @@ import type {
 } from './ports';
 
 export const DocumentFormFieldFormatSchema = Type.Literal('date');
-export type DocumentFormFieldFormat = Static<typeof DocumentFormFieldFormatSchema>;
 
 export const DocumentFormFieldBindingSchema = Type.Object(
   {

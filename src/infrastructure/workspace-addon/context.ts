@@ -14,15 +14,11 @@ export const WorkspaceDriveEventType = Type.Object({
   activeCursorItem: Type.Optional(WorkspaceDriveSelectedItemType),
 });
 
-export type WorkspaceDriveEvent = Static<typeof WorkspaceDriveEventType>;
-
 export const WorkspaceGmailEventType = Type.Object({
   messageId: Type.Optional(Type.String()),
   threadId: Type.Optional(Type.String()),
   accessToken: Type.Optional(Type.String()),
 });
-
-export type WorkspaceGmailEvent = Static<typeof WorkspaceGmailEventType>;
 
 export const WorkspaceCommonEventObjectType = Type.Object({
   userLocale: Type.Optional(Type.String()),
@@ -31,8 +27,6 @@ export const WorkspaceCommonEventObjectType = Type.Object({
   parameters: Type.Optional(Type.Record(Type.String(), Type.String())),
   formInputs: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
 });
-
-export type WorkspaceCommonEventObject = Static<typeof WorkspaceCommonEventObjectType>;
 
 export const WorkspaceEventPayloadType = Type.Object({
   commonEventObject: Type.Optional(WorkspaceCommonEventObjectType),
@@ -59,8 +53,6 @@ export const WorkspaceRequestHeadersSchema = Type.Record(
   Type.String(),
   Type.Union([Type.String(), Type.Array(Type.String()), Type.Undefined()])
 );
-
-export type WorkspaceRequestHeaders = Static<typeof WorkspaceRequestHeadersSchema>;
 
 export interface WorkspaceExecutionContext {
   userOAuthToken?: string | undefined;

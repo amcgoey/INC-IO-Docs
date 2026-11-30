@@ -20,8 +20,6 @@ import {
 import {
   createApiCallTracker,
   diffApiCallCounts,
-  type ApiCallCategoryCounts,
-  type ApiCallCounts,
   type ApiCallTracker,
 } from './api-counter';
 
@@ -33,8 +31,6 @@ export {
   resolveLiveGoogleAuth,
   createApiCallTracker,
   diffApiCallCounts,
-  type ApiCallCategoryCounts,
-  type ApiCallCounts,
   type ApiCallTracker,
 };
 

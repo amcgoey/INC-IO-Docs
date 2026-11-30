@@ -56,7 +56,6 @@ export const UiProcessGmailEventContextSchema = Type.Object({
   threadId: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
   accessToken: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
 });
-export type UiProcessGmailEventContext = Static<typeof UiProcessGmailEventContextSchema>;
 
 export const UiProcessGmailAttachmentDescriptorSchema = Type.Object({
   id: Type.String(),

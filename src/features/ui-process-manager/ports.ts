@@ -1,17 +1,12 @@
 import { Type, type Static } from '@sinclair/typebox';
 import {
-  type UiSelectionItem,
   UiSelectionStateSchema,
-  type UiSelectionState,
   type UiProcessSpaceType,
   UiProcessSpaceItemSchema,
   type UiProcessSpaceItem,
   type ProcessUiStateConfig,
   ProcessUiStateInputSchema,
-  type ProcessUiStateInput,
-  type ProcessUiStateOutput,
   ResolveSpaceResultSchema,
-  type ResolveSpaceResult,
   ProcessUiStateEventSchema,
   type ProcessUiStateEvent,
   SELECT_FILES_KEY,
@@ -29,7 +24,6 @@ import {
   IN_CARD_ACTIONS,
   isInCardAction,
   DOCUMENT_SUCCESS_CARD_VIEW_ID,
-  type UiProcessGmailEventContext,
   UiProcessGmailAttachmentDescriptorSchema,
   type UiProcessGmailAttachmentDescriptor,
   UiProcessGmailMessageDescriptorSchema,
@@ -37,18 +31,18 @@ import {
 } from './domain';
 
 export {
-  type UiSelectionItem,
+  
   UiSelectionStateSchema,
-  type UiSelectionState,
+  
   type UiProcessSpaceType,
   UiProcessSpaceItemSchema,
   type UiProcessSpaceItem,
   type ProcessUiStateConfig,
   ProcessUiStateInputSchema,
-  type ProcessUiStateInput,
-  type ProcessUiStateOutput,
+  
+  
   ResolveSpaceResultSchema,
-  type ResolveSpaceResult,
+  
   ProcessUiStateEventSchema,
   type ProcessUiStateEvent,
   SELECT_FILES_KEY,
@@ -66,7 +60,7 @@ export {
   IN_CARD_ACTIONS,
   isInCardAction,
   DOCUMENT_SUCCESS_CARD_VIEW_ID,
-  type UiProcessGmailEventContext,
+  
   UiProcessGmailAttachmentDescriptorSchema,
   type UiProcessGmailAttachmentDescriptor,
   UiProcessGmailMessageDescriptorSchema,
@@ -133,7 +127,6 @@ export const UiProcessDocumentExecutionOutcomeSchema = Type.Object(
 export type UiProcessDocumentExecutionOutcome = Static<
   typeof UiProcessDocumentExecutionOutcomeSchema
 >;
-export type DocumentExecutionOutcome = UiProcessDocumentExecutionOutcome;
 
 export const UiProcessResultSchema = Type.Object({
   type: Type.Literal('render'),
@@ -313,7 +306,6 @@ export const UiProcessSourceEmailAttachmentDescriptorSchema = Type.Object({
   name: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
   mimeType: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
 });
-export type UiProcessSourceEmailAttachmentDescriptor = Static<typeof UiProcessSourceEmailAttachmentDescriptorSchema>;
 
 export const UiProcessSourceEmailDescriptorSchema = Type.Object({
   id: Type.String({ minLength: 1 }),

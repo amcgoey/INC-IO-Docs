@@ -15,7 +15,6 @@ export const DocumentUiSuccessSummarySchema = Type.Object(
   },
   { additionalProperties: false }
 );
-export type DocumentUiSuccessSummary = Static<typeof DocumentUiSuccessSummarySchema>;
 
 export const DocumentUiSuccessArtifactSchema = Type.Object(
   {
@@ -26,7 +25,6 @@ export const DocumentUiSuccessArtifactSchema = Type.Object(
   },
   { additionalProperties: false }
 );
-export type DocumentUiSuccessArtifact = Static<typeof DocumentUiSuccessArtifactSchema>;
 
 export const DocumentUiSuccessViewSchema = Type.Object(
   {

@@ -4,7 +4,6 @@ export const LegacyCellLinkAnomalySchema = Type.Union([
   Type.Literal('multiple_links'),
   Type.Literal('non_http_link'),
 ]);
-export type LegacyCellLinkAnomaly = Static<typeof LegacyCellLinkAnomalySchema>;
 
 export const LegacyCellValueSchema = Type.Union([
   Type.String(),
@@ -12,7 +11,6 @@ export const LegacyCellValueSchema = Type.Union([
   Type.Boolean(),
   Type.Null(),
 ]);
-export type LegacyCellValue = Static<typeof LegacyCellValueSchema>;
 
 export const LegacyGridCellSchema = Type.Object({
   columnIndex: Type.Number(),
@@ -58,7 +56,6 @@ export const TargetLogCandidateSchema = Type.Object({
   name: Type.String(),
   url: Type.String(),
 });
-export type TargetLogCandidate = Static<typeof TargetLogCandidateSchema>;
 
 export const TargetOptionTupleSchema = Type.Object({
   key: Type.String(),
@@ -200,13 +197,11 @@ export const RowOverrideSchema = Type.Object({
   ),
   link: Type.Optional(Type.Union([Type.String(), Type.Null(), Type.Undefined()])),
 });
-export type RowOverride = Static<typeof RowOverrideSchema>;
 
 export const ApprovedPartialRowSchema = Type.Object({
   rowNumber: Type.Number(),
   reason: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
 });
-export type ApprovedPartialRow = Static<typeof ApprovedPartialRowSchema>;
 
 export const MigrationPlanSchema = Type.Object({
   version: Type.Literal(1),

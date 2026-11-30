@@ -45,7 +45,6 @@ export const ExecutionStepResultSchema = Type.Object(
   },
   { additionalProperties: false }
 );
-export type ExecutionStepResult = Static<typeof ExecutionStepResultSchema>;
 
 export const ExecutionLogWriteSchema = Type.Object(
   {
@@ -108,7 +107,6 @@ export const AbstractOptionSourceSchema = Type.Object(
   },
   { additionalProperties: true }
 );
-export type AbstractOptionSource = Static<typeof AbstractOptionSourceSchema>;
 
 export const DynamicOptionQuerySchema = Type.Object({
   sourceKey: Type.String(),
@@ -136,8 +134,6 @@ export const DynamicOptionStatusSchema = Type.Union([
   Type.Literal('timeout'),
   Type.Literal('error'),
 ]);
-
-export type DynamicOptionStatus = Static<typeof DynamicOptionStatusSchema>;
 
 export const DynamicOptionResolutionSchema = Type.Object({
   status: DynamicOptionStatusSchema,
@@ -193,8 +189,6 @@ export const DocumentLogPanelStatusSchema = Type.Union([
   Type.Literal('discovery_error'),
 ]);
 
-export type DocumentLogPanelStatus = Static<typeof DocumentLogPanelStatusSchema>;
-
 export const DocumentLogPanelCandidateSchema = Type.Object(
   {
     name: Type.String({ minLength: 1 }),
@@ -203,16 +197,12 @@ export const DocumentLogPanelCandidateSchema = Type.Object(
   { additionalProperties: false }
 );
 
-export type DocumentLogPanelCandidate = Static<typeof DocumentLogPanelCandidateSchema>;
-
 export const DocumentLogPanelReadStatusSchema = Type.Union([
   Type.Literal('ready'),
   Type.Literal('idle_incomplete_id'),
   Type.Literal('read_error'),
   Type.Literal('partial_hydration'),
 ]);
-
-export type DocumentLogPanelReadStatus = Static<typeof DocumentLogPanelReadStatusSchema>;
 
 export const DocumentLogPanelEntrySchema = Type.Object(
   {
@@ -266,7 +256,6 @@ export const LinkedFieldSchema = Type.Object({
   sourceField: Type.String({ minLength: 1 }),
   sourceProperty: Type.String({ minLength: 1 }),
 });
-export type LinkedField = Static<typeof LinkedFieldSchema>;
 
 export const AbstractDataFieldSchema = Type.Object({
   key: Type.String(),

@@ -41,7 +41,6 @@ export const DocumentLogTargetSchema = Type.Object(
   },
   { additionalProperties: false }
 );
-export type DocumentLogTarget = Static<typeof DocumentLogTargetSchema>;
 
 export const DocumentLogSortOrderSchema = Type.Union([
   Type.Literal('asc'),
@@ -66,7 +65,6 @@ export const DocumentLogGroupingSchema = Type.Object(
   },
   { additionalProperties: false }
 );
-export type DocumentLogGrouping = Static<typeof DocumentLogGroupingSchema>;
 
 export const DocumentLogTemplateColumnBindingSchema = Type.Object(
   {
@@ -75,7 +73,6 @@ export const DocumentLogTemplateColumnBindingSchema = Type.Object(
   },
   { additionalProperties: false }
 );
-export type DocumentLogTemplateColumnBinding = Static<typeof DocumentLogTemplateColumnBindingSchema>;
 
 export const DocumentLogFileLinkColumnBindingSchema = Type.Object(
   {
@@ -84,13 +81,11 @@ export const DocumentLogFileLinkColumnBindingSchema = Type.Object(
   },
   { additionalProperties: false }
 );
-export type DocumentLogFileLinkColumnBinding = Static<typeof DocumentLogFileLinkColumnBindingSchema>;
 
 export const DocumentLogColumnBindingSchema = Type.Union([
   DocumentLogTemplateColumnBindingSchema,
   DocumentLogFileLinkColumnBindingSchema,
 ]);
-export type DocumentLogColumnBinding = Static<typeof DocumentLogColumnBindingSchema>;
 
 export const DocumentLogHistoryDisplaySchema = Type.Object(
   {
@@ -278,7 +273,6 @@ export const LogTargetDocumentFieldOptionsSchema = Type.Object(
   },
   { additionalProperties: false }
 );
-export type LogTargetDocumentFieldOptions = Static<typeof LogTargetDocumentFieldOptionsSchema>;
 
 export const LogTargetLinkedFieldSchema = Type.Object(
   {
@@ -287,7 +281,6 @@ export const LogTargetLinkedFieldSchema = Type.Object(
   },
   { additionalProperties: false }
 );
-export type LogTargetLinkedField = Static<typeof LogTargetLinkedFieldSchema>;
 
 export const LogTargetDocumentFieldSchema = Type.Object(
   {
@@ -554,7 +547,6 @@ export const LogOptionWriteModeSchema = Type.Union([
   Type.Literal('additive'),
   Type.Literal('replace'),
 ]);
-export type LogOptionWriteMode = Static<typeof LogOptionWriteModeSchema>;
 
 export const LogOptionWriteTargetSchema = Type.Object({
   sheetName: Type.String(),
@@ -609,7 +601,6 @@ export const ReadNamedRangeTargetSchema = Type.Object({
   sheetName: Type.String(),
   rangeName: Type.String(),
 });
-export type ReadNamedRangeTarget = Static<typeof ReadNamedRangeTargetSchema>;
 
 export const ReadNamedRangesRequestSchema = Type.Object({
   spreadsheetId: Type.String(),
@@ -684,7 +675,6 @@ export const DocumentLogUiStatusSchema = Type.Union([
   Type.Literal('ambiguous'),
   Type.Literal('discovery_error'),
 ]);
-export type DocumentLogUiStatus = Static<typeof DocumentLogUiStatusSchema>;
 
 export const DocumentLogUiCandidateSchema = Type.Object(
   {
@@ -693,7 +683,6 @@ export const DocumentLogUiCandidateSchema = Type.Object(
   },
   { additionalProperties: false }
 );
-export type DocumentLogUiCandidate = Static<typeof DocumentLogUiCandidateSchema>;
 
 export const DocumentLogUiCandidateOptionSchema = Type.Object(
   {
@@ -775,7 +764,6 @@ export const ReadOptionTablesSpaceSchema = Type.Object({
   name: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
   abstractStorageId: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
 });
-export type ReadOptionTablesSpace = Static<typeof ReadOptionTablesSpaceSchema>;
 
 export const ReadOptionTablesRequestSchema = Type.Object({
   documentTypeKey: Type.String(),
@@ -842,14 +830,12 @@ export const WriteDocumentLogBatchItemSchema = Type.Object({
   document: DocumentLogDocumentSchema,
   fileUri: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
 });
-export type WriteDocumentLogBatchItem = Static<typeof WriteDocumentLogBatchItemSchema>;
 
 export const WriteDocumentLogBatchModeSchema = Type.Union([
   Type.Literal('fresh'),
   Type.Literal('replace-tab'),
   Type.Literal('merge'),
 ]);
-export type WriteDocumentLogBatchMode = Static<typeof WriteDocumentLogBatchModeSchema>;
 
 export const WriteDocumentLogBatchRequestSchema = Type.Object({
   documentTypeKey: Type.String({ minLength: 1 }),
