@@ -1,18 +1,14 @@
 import { Type, type Static } from '@sinclair/typebox';
 import {
-  UiSelectionItemSchema,
   type UiSelectionItem,
   UiSelectionStateSchema,
   type UiSelectionState,
-  UiProcessSpaceTypeSchema,
   type UiProcessSpaceType,
   UiProcessSpaceItemSchema,
   type UiProcessSpaceItem,
-  ProcessUiStateConfigSchema,
   type ProcessUiStateConfig,
   ProcessUiStateInputSchema,
   type ProcessUiStateInput,
-  ProcessUiStateOutputSchema,
   type ProcessUiStateOutput,
   ResolveSpaceResultSchema,
   type ResolveSpaceResult,
@@ -29,15 +25,10 @@ import {
   isSelectionKey,
   parseGoogleDriveUrl,
   extractSelectFilesSet,
-  resolveAttachmentId,
   formatThreadEmailOptionLabel,
   IN_CARD_ACTIONS,
   isInCardAction,
-  isResetOrInitialLoad,
-  DRIVE_WORKSPACE_ADDON_VIEW_ID,
-  GMAIL_WORKSPACE_ADDON_VIEW_ID,
   DOCUMENT_SUCCESS_CARD_VIEW_ID,
-  UiProcessGmailEventContextSchema,
   type UiProcessGmailEventContext,
   UiProcessGmailAttachmentDescriptorSchema,
   type UiProcessGmailAttachmentDescriptor,
@@ -46,19 +37,15 @@ import {
 } from './domain';
 
 export {
-  UiSelectionItemSchema,
   type UiSelectionItem,
   UiSelectionStateSchema,
   type UiSelectionState,
-  UiProcessSpaceTypeSchema,
   type UiProcessSpaceType,
   UiProcessSpaceItemSchema,
   type UiProcessSpaceItem,
-  ProcessUiStateConfigSchema,
   type ProcessUiStateConfig,
   ProcessUiStateInputSchema,
   type ProcessUiStateInput,
-  ProcessUiStateOutputSchema,
   type ProcessUiStateOutput,
   ResolveSpaceResultSchema,
   type ResolveSpaceResult,
@@ -75,15 +62,10 @@ export {
   isSelectionKey,
   parseGoogleDriveUrl,
   extractSelectFilesSet,
-  resolveAttachmentId,
   formatThreadEmailOptionLabel,
   IN_CARD_ACTIONS,
   isInCardAction,
-  isResetOrInitialLoad,
-  DRIVE_WORKSPACE_ADDON_VIEW_ID,
-  GMAIL_WORKSPACE_ADDON_VIEW_ID,
   DOCUMENT_SUCCESS_CARD_VIEW_ID,
-  UiProcessGmailEventContextSchema,
   type UiProcessGmailEventContext,
   UiProcessGmailAttachmentDescriptorSchema,
   type UiProcessGmailAttachmentDescriptor,
@@ -153,7 +135,7 @@ export type UiProcessDocumentExecutionOutcome = Static<
 >;
 export type DocumentExecutionOutcome = UiProcessDocumentExecutionOutcome;
 
-export const UiProcessRenderResultSchema = Type.Object({
+export const UiProcessResultSchema = Type.Object({
   type: Type.Literal('render'),
   viewId: Type.String({ minLength: 1 }),
   documentTypeKey: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
@@ -171,10 +153,8 @@ export const UiProcessRenderResultSchema = Type.Object({
     Type.Union([UiProcessDocumentExecutionOutcomeSchema, Type.Undefined()])
   ),
 });
-export type UiProcessRenderResult = Static<typeof UiProcessRenderResultSchema>;
-
-export const UiProcessResultSchema = UiProcessRenderResultSchema;
-export type UiProcessResult = UiProcessRenderResult;
+export type UiProcessResult = Static<typeof UiProcessResultSchema>;
+export type UiProcessRenderResult = UiProcessResult;
 
 export const UiProcessDocumentSpaceDtoSchema = Type.Object({
   id: Type.String({ minLength: 1 }),

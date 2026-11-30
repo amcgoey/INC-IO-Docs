@@ -56,7 +56,7 @@ import {
   type LiveSheetsRetryOptions,
 } from './sheets-helpers';
 
-export const DEFAULT_LIVE_LOOKUP_TIMEOUT_MS = 25_000;
+const DEFAULT_LIVE_LOOKUP_TIMEOUT_MS = 25_000;
 
 export interface LiveAppWiringOptions {
   auth?: OAuth2Client | GoogleAuth | undefined;

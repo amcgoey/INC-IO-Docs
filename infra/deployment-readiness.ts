@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { Type, type Static } from '@sinclair/typebox';
+import { Type } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 
 export const CloudRunConditionSchema = Type.Object({
@@ -56,8 +56,6 @@ export const CloudRunServiceDescriptorSchema = Type.Object({
   ),
 });
 
-export type CloudRunServiceDescriptor = Static<typeof CloudRunServiceDescriptorSchema>;
-
 export const WorkspaceAddonDeploymentDescriptorSchema = Type.Object({
   name: Type.Optional(Type.String()),
   addOns: Type.Optional(
@@ -75,10 +73,6 @@ export const WorkspaceAddonDeploymentDescriptorSchema = Type.Object({
   ),
 });
 
-export type WorkspaceAddonDeploymentDescriptor = Static<
-  typeof WorkspaceAddonDeploymentDescriptorSchema
->;
-
 export const WorkspaceCardActionNavigationSchema = Type.Object({
   action: Type.Object({
     navigations: Type.Array(Type.Record(Type.String(), Type.Unknown()), { minItems: 1 }),
@@ -93,8 +87,6 @@ export const WorkspaceCardResponseSchema = Type.Union([
   WorkspaceCardActionNavigationSchema,
   WorkspaceCardRenderActionsSchema,
 ]);
-
-export type WorkspaceCardResponse = Static<typeof WorkspaceCardResponseSchema>;
 
 export interface HttpProbeResponse {
   status: number;

@@ -249,6 +249,7 @@ export function mockEmptyDocumentLogSheetsRead(spreadsheetId: string, options?: 
     sheetsScope
       .get(`/v4/spreadsheets/${spreadsheetId}`)
       .query(true)
+      .times(options?.optional ? 1 : 2)
   ).reply(200, {
     spreadsheetId,
     sheets: [

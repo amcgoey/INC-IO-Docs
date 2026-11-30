@@ -9,7 +9,6 @@ import {
   DocumentService,
   DocumentModel,
   DocumentSpaceModel,
-  DocumentSpaceSchema,
   DocumentTypeSchema,
   DocumentFieldOptionType,
   DocumentFieldType,
@@ -153,10 +152,8 @@ describe('Document domain', () => {
     expect(DocumentModel).toBeDefined();
   });
 
-  it('should export DocumentSpaceModel and DocumentSpaceSchema schemas', () => {
+  it('should export DocumentSpaceModel schema', () => {
     expect(DocumentSpaceModel).toBeDefined();
-    expect(DocumentSpaceSchema).toBeDefined();
-    expect(DocumentSpaceSchema).toBe(DocumentSpaceModel);
   });
 
   it('validates DocumentModel with optional space property', () => {

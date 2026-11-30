@@ -143,8 +143,7 @@ export interface WriteGroupedListBatchResult {
   lastRowNumber?: number | undefined;
 }
 
-export const ReadNamedRangeRequestSchema = NamedRangeTargetSchema;
-export type ReadNamedRangeRequest = Static<typeof ReadNamedRangeRequestSchema>;
+export type ReadNamedRangeRequest = NamedRangeTarget;
 
 export const BatchNamedRangeTargetSchema = Type.Object({
   key: Type.String({ minLength: 1 }),

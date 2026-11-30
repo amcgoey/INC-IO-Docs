@@ -13,7 +13,6 @@ import type {
 import {
   SelectionItemSchema,
   type SelectionItem,
-  SelectionStateSchema,
   type SelectionState,
   GenerateViewRequestSchema,
   type GenerateViewRequest,
@@ -22,7 +21,6 @@ import {
 export {
   SelectionItemSchema,
   type SelectionItem,
-  SelectionStateSchema,
   type SelectionState,
 };
 import { DEFAULT_MESSAGE_CATALOG, formatStatusSectionMessage } from './message-catalog';

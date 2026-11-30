@@ -1,7 +1,6 @@
 import { Readable } from 'node:stream';
 import { drive, type drive_v3 } from '@googleapis/drive';
 import { GoogleAuth, OAuth2Client } from 'google-auth-library';
-import { Type } from '@sinclair/typebox';
 import { createMaxInMemoryFileBytesProvider } from '../manifest/app-manifest-provider';
 import { KeyedAsyncLock } from '../sheets/keyed-lock';
 import {
@@ -19,11 +18,6 @@ export interface DriveShortcutDetails {
   targetMimeType?: string | undefined;
 }
 
-export const DriveShortcutDetailsSchema = Type.Object({
-  targetId: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
-  targetMimeType: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
-});
-
 export interface DriveFileMetadata {
   id: string;
   name: string;
@@ -36,19 +30,6 @@ export interface DriveFileMetadata {
   modifiedTime?: string | undefined;
   shortcutDetails?: DriveShortcutDetails | undefined;
 }
-
-export const DriveFileMetadataSchema = Type.Object({
-  id: Type.String({ minLength: 1 }),
-  name: Type.String({ minLength: 1 }),
-  parents: Type.Optional(Type.Union([Type.Array(Type.String()), Type.Undefined()])),
-  mimeType: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
-  size: Type.Optional(Type.Union([Type.Number(), Type.Undefined()])),
-  webViewLink: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
-  driveId: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
-  createdTime: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
-  modifiedTime: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
-  shortcutDetails: Type.Optional(Type.Union([DriveShortcutDetailsSchema, Type.Undefined()])),
-});
 
 export interface DriveSearchParams {
   targetName: string;

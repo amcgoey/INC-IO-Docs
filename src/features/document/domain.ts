@@ -1,7 +1,6 @@
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
 import {
-  DocumentFormFieldFormatSchema,
   DocumentFormFieldBindingSchema,
   DocumentFormSchemaSchema,
   evaluateWritableDocumentFormFields,
@@ -15,8 +14,6 @@ import {
   type EvaluateWritableDocumentFormFieldsParams,
 } from './document-form-schema';
 import {
-  DocumentUiSuccessSummarySchema,
-  DocumentUiSuccessArtifactSchema,
   DocumentUiSuccessViewSchema,
   validateDocumentUiSuccessView,
   type DocumentUiSuccessSummary,
@@ -58,7 +55,6 @@ export const DocumentSpaceModel = Type.Object({
   abstractStorageId: Type.String({ minLength: 1 }),
 });
 
-export const DocumentSpaceSchema = DocumentSpaceModel;
 export type DocumentSpace = Static<typeof DocumentSpaceModel>;
 
 export const SourceFileSchema = Type.Object({
@@ -67,8 +63,6 @@ export const SourceFileSchema = Type.Object({
   mimeType: Type.Optional(Type.String()),
   content: Type.Optional(Type.Uint8Array()),
 });
-
-export const SourceFileType = SourceFileSchema;
 
 export type SourceFile = Static<typeof SourceFileSchema>;
 
@@ -324,8 +318,6 @@ export const DocumentUiEventsSchema = Type.Object(
 export type DocumentUiEvents = Static<typeof DocumentUiEventsSchema>;
 
 export {
-  DocumentUiSuccessSummarySchema,
-  DocumentUiSuccessArtifactSchema,
   DocumentUiSuccessViewSchema,
   type DocumentUiSuccessSummary,
   type DocumentUiSuccessArtifact,
@@ -333,7 +325,6 @@ export {
 };
 
 export {
-  DocumentFormFieldFormatSchema,
   DocumentFormFieldBindingSchema,
   DocumentFormSchemaSchema,
   evaluateWritableDocumentFormFields,

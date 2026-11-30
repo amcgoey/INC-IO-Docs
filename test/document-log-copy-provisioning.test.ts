@@ -18,98 +18,9 @@ import {
 } from '../src/features/schema-driven-ui/blocks/document-type-selection';
 import { getDocumentInfoWidgetName } from '../src/features/schema-driven-ui/blocks/document-info';
 import { PRIMARY_ACTION_BUTTON_COLOR } from '../src/features/schema-driven-ui/blocks/common';
+import { mockEmptyDocumentLogSheetsRead } from './utils/workspace-drive-test-helper';
 
 const TEMPLATE_SPREADSHEET_ID = '1Ops-suWgiqs-_PbaEvdx1WIdUWdVCctJkjS2rPjB42I';
-
-function mockEmptyDocumentLogSheetsRead(spreadsheetId: string, options?: { optional?: boolean }) {
-  const applyOpt = <T extends nock.Interceptor>(interceptor: T): T =>
-    options?.optional ? (interceptor.optionally() as T) : interceptor;
-
-  const statusesRows = [['Status'], ['Open'], ['Closed'], ['Waiting'], ['Manager'], ['---']];
-  const actionsRows = [
-    ['Key', 'Name', 'Suffix', 'Order'],
-    ['REC', 'Received', '', '1'],
-    ['REF', 'Referred', '_REF', '2'],
-    ['NR', 'Not Reviewed', '_NR', '3'],
-    ['REJ', 'Rejected', '_REJ', '4'],
-    ['RR', 'Revise & Resubmit', '_RR', '5'],
-    ['NOC', 'No Objections As Corrected', '_NOC', '6'],
-    ['NET', 'No Exceptions Taken', '_NET', '7'],
-    ['---', '', '', ''],
-  ];
-
-  applyOpt(
-    nock('https://sheets.googleapis.com')
-      .get(`/v4/spreadsheets/${spreadsheetId}`)
-      .query(true)
-      .times(options?.optional ? 2 : 2)
-  ).reply(200, {
-    spreadsheetId,
-    sheets: [
-      { properties: { sheetId: 101, title: 'Submittal Arch' } },
-      { properties: { sheetId: 102, title: 'Submittal FF&E' } },
-      { properties: { sheetId: 103, title: '_Config Submittal Arch' } },
-    ],
-    namedRanges: [
-      {
-        namedRangeId: 'nr-arch',
-        name: 'Log_Submittal_Arch',
-        range: { sheetId: 101, startRowIndex: 2, endRowIndex: 21, startColumnIndex: 0, endColumnIndex: 11 },
-      },
-      {
-        namedRangeId: 'nr-ffe',
-        name: 'Log_Submittal_FFE',
-        range: { sheetId: 102, startRowIndex: 2, endRowIndex: 21, startColumnIndex: 0, endColumnIndex: 12 },
-      },
-      {
-        namedRangeId: 'nr-arch-statuses',
-        name: 'Options_Submittal_Arch_Statuses',
-        range: { sheetId: 103, startRowIndex: 2, endRowIndex: 8, startColumnIndex: 0, endColumnIndex: 1 },
-      },
-      {
-        namedRangeId: 'nr-arch-actions',
-        name: 'Options_Submittal_Arch_Actions',
-        range: { sheetId: 103, startRowIndex: 2, endRowIndex: 11, startColumnIndex: 2, endColumnIndex: 6 },
-      },
-    ],
-  });
-
-  applyOpt(
-    nock('https://sheets.googleapis.com')
-      .get(new RegExp(`/v4/spreadsheets/${spreadsheetId}/values/.*`))
-      .query((q) => q.valueRenderOption === 'FORMATTED_VALUE')
-  ).reply(200, (uri) => {
-    const isFfe = decodeURIComponent(uri).includes('Submittal FF&E');
-    const headers = isFfe
-      ? ['Status', 'Spec Tag', 'Related Tag', 'Revision', 'Spec Title', 'Vendor', 'Date', 'Contact', 'Action', 'Notes', 'Calc Link']
-      : ['Status', 'Section', 'Number', 'Revision', 'Title', 'Date', 'Contact', 'Action', 'Notes', 'Calc Link'];
-    return { values: [headers, ['Formula Row'], ['<--->'], [], ['<--->']] };
-  });
-
-  applyOpt(
-    nock('https://sheets.googleapis.com')
-      .get(`/v4/spreadsheets/${spreadsheetId}/values:batchGet`)
-      .query((q) => q.valueRenderOption === 'FORMULA')
-  ).reply(200, {
-    valueRanges: [{ values: [['Formula Row']] }],
-  });
-
-  applyOpt(
-    nock('https://sheets.googleapis.com')
-      .get(`/v4/spreadsheets/${spreadsheetId}/values:batchGet`)
-      .query((q) => q.valueRenderOption === 'FORMATTED_VALUE')
-  ).reply(200, (uri) => {
-    const url = new URL(uri, 'https://sheets.googleapis.com');
-    const ranges = url.searchParams.getAll('ranges');
-    return {
-      spreadsheetId,
-      valueRanges: ranges.map((r) => ({
-        range: r,
-        values: r.includes('A3:') ? statusesRows : actionsRows,
-      })),
-    };
-  });
-}
 
 function findButton(card: GoogleWorkspaceCard, label: string): GoogleWorkspaceButton | undefined {
   for (const section of card.sections) {
