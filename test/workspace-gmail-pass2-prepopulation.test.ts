@@ -22,6 +22,7 @@ import {
   CONFIG_FFE_NAMED_RANGES,
   buildSubmittalArchOptionBatchGetReply,
 } from './utils/workspace-gmail-test-helper';
+import { replyWithJsonBody, replyWithUri } from './utils/nock-reply-helper';
 
 interface StampedSubmittalPdfOptions {
   submittalNo?: string;
@@ -666,16 +667,16 @@ describe('Workspace Gmail Pass 2 Pre-Population & Cover-Sheet Integration', () =
       nock('https://www.googleapis.com')
         .post('/drive/v3/files/drive-saved-submittal-arch/copy')
         .query(true)
-        .reply(200, (_uri, body) => {
-          const reqBody = body as { name?: string; parents?: string[] };
-          return {
+        .reply(
+          200,
+          replyWithJsonBody<{ name?: string; parents?: string[] }>((reqBody) => ({
             id: 'drive-saved-submittal-arch-copy',
             name: reqBody.name ?? '_071200-001-A Waterproofing Specs - 261020 PMG.pdf',
             mimeType: 'application/pdf',
             parents: reqBody.parents ?? ['submittals-folder-id'],
             webViewLink: 'https://drive.google.com/file/d/drive-saved-submittal-arch-copy/view',
-          };
-        });
+          })),
+        );
       mockInsertCoverSheetNock({
         copyFileId: 'drive-saved-submittal-arch-copy',
         copyFileName: '_071200-001-A Waterproofing Specs - 261020 PMG.pdf',
@@ -732,7 +733,7 @@ describe('Workspace Gmail Pass 2 Pre-Population & Cover-Sheet Integration', () =
       nock('https://sheets.googleapis.com')
         .get('/v4/spreadsheets/doc-log-proj-1/values:batchGet')
         .query((q) => q.valueRenderOption === 'FORMATTED_VALUE')
-        .reply(200, (uri) => buildSubmittalArchOptionBatchGetReply(uri));
+        .reply(200, replyWithUri((uri) => buildSubmittalArchOptionBatchGetReply(uri)));
 
       nock('https://sheets.googleapis.com')
         .get(/\/v4\/spreadsheets\/doc-log-proj-1\/values\/.*/)
@@ -936,16 +937,16 @@ describe('Workspace Gmail Pass 2 Pre-Population & Cover-Sheet Integration', () =
       nock('https://www.googleapis.com')
         .post('/drive/v3/files/drive-saved-submittal-ffe/copy')
         .query(true)
-        .reply(200, (_uri, body) => {
-          const reqBody = body as { name?: string; parents?: string[] };
-          return {
+        .reply(
+          200,
+          replyWithJsonBody<{ name?: string; parents?: string[] }>((reqBody) => ({
             id: 'drive-saved-submittal-ffe-copy',
             name: reqBody.name ?? '_CG104-A Berman Falk - 261021 INC.pdf',
             mimeType: 'application/pdf',
             parents: reqBody.parents ?? ['ffe-submittals-id'],
             webViewLink: 'https://drive.google.com/file/d/drive-saved-submittal-ffe-copy/view',
-          };
-        });
+          })),
+        );
       mockInsertCoverSheetNock({
         copyFileId: 'drive-saved-submittal-ffe-copy',
         copyFileName: '_CG104-A Berman Falk - 261021 INC.pdf',
@@ -1002,7 +1003,7 @@ describe('Workspace Gmail Pass 2 Pre-Population & Cover-Sheet Integration', () =
       nock('https://sheets.googleapis.com')
         .get('/v4/spreadsheets/doc-log-proj-1/values:batchGet')
         .query((q) => q.valueRenderOption === 'FORMATTED_VALUE')
-        .reply(200, (uri) => buildSubmittalArchOptionBatchGetReply(uri));
+        .reply(200, replyWithUri((uri) => buildSubmittalArchOptionBatchGetReply(uri)));
 
       nock('https://sheets.googleapis.com')
         .get(/\/v4\/spreadsheets\/doc-log-proj-1\/values\/.*/)
