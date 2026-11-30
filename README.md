@@ -205,7 +205,7 @@ Runtime behavior is driven by [`assets/manifest.json`](assets/manifest.json) (`M
 
 ### Installation & Environment Variables
 
-1. Install root and infrastructure dependencies:
+1. Install both root and infrastructure dependencies (required for `npm run lint`, `npm run knip`, `npm run typecheck`, and `npm run test:all`):
    ```bash
    npm install
    npm --prefix infra/pulumi install
@@ -240,7 +240,9 @@ Runtime behavior is driven by [`assets/manifest.json`](assets/manifest.json) (`M
 | `npm run test:live` | Sequentially run all five opt-in live Google API tracer-bullet suites (`test/live/*.live.test.ts`). |
 | `npm run test:live:<scope>` | Run a single scoped live suite (`sheets`, `arch`, `ffe`, `cover-sheet`, or `space`) within the per-suite Sheets read budget. |
 | `npm run typecheck` | Run strict TypeScript typechecking across both the root project and `infra/pulumi`. |
-| `npm run lint` | Run ESLint and Semgrep hexagonal architecture guardrail rules (`semgrep.yml`). |
+| `npm run lint` | Run ESLint, Semgrep (`semgrep.yml`), and two-pass Knip (`knip.ts`) in parallel via `infra/lint.ts`. |
+| `npm run knip` | Run standalone two-pass Knip (full-repo default check + Cloud Run production structural check). |
+| `npm run knip:audit` | Run non-blocking advisory Knip checks for circular imports (`--cycles`) and strict production seams. |
 | `npm run generate:manifest` | Render and validate the Google Workspace Add-on deployment manifest from `infra/deployment.template.json`. |
 | `npm run generate:branding` | Deterministically generate the `48x48` companion icons (`icon-48x48.png`, `icon-dev-48x48.png`) and `1280x800` Marketplace screenshot (`screenshot-1280x800.png`). |
 

@@ -44,7 +44,7 @@ Establish a three-way split across `infra/` and `.agents/`, backed by build, con
 - **Offline test inclusion (`vitest.config.mts`)**:
   - `offlineAppProjectConfig` includes `infra/admin/**/*.test.ts`, running co-located admin CLI unit tests in both `npm test` and `npm run test:all` ([ADR 0025](0025-test-tier-isolation-live-tracer-bullets-and-retry-seams.md)) while keeping `test/infra/` and `infra/pulumi/` isolated in `test:infra`.
 - **Dead-code & entrypoint tracking (`knip.ts`)**:
-  - `entry` tracks `infra/admin/*/src/app/cli.ts`, `project` tracks `infra/admin/*/src/**/*.ts`, and `vitest.entry` tracks `infra/admin/**/*.test.ts`.
+  - `entry` tracks `infra/admin/*/src/app/cli.ts`, `project` tracks `infra/admin/*/src/**/*.ts`, and `vitest.entry` tracks `infra/admin/**/*.test.ts`. *(Superseded in part by [ADR 0027](0027-unified-parallel-lint-gate-and-knip-quality-control.md), which converts `knip.ts` to a multi-workspace layout while preserving `infra/admin/` isolation.)*
 
 ## Consequences
 

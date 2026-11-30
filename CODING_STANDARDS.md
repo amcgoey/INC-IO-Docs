@@ -10,7 +10,7 @@ The structure balances **Locality** (feature-first) with **Leverage** (shared, d
 - `assets/`: Static assets like images and branding materials.
 - `docs/`: Project documentation, architectural decision records (ADRs), and agent-specific guidelines (`docs/agents/`).
 - `infra/`: Partitioned between standalone infrastructure and domain-coupled admin CLIs ([ADR 0026](docs/adr/0026-admin-cli-zone-and-workspace-plugin-precedent.md)):
-  - `infra/*.ts`, `infra/*.ps1`, `infra/pulumi/`: Pure GCP/CI/branding scripts and IaC with no core domain coupling.
+  - `infra/*.ts`, `infra/*.ps1`, `infra/pulumi/`: Pure GCP/CI/branding scripts, static-analysis runner (`infra/lint.ts`), and IaC with no core domain coupling.
   - `infra/admin/<tool>/`: Domain-coupled Hexagonal TypeScript admin CLIs (`src/features/**/domain.ts`, `ports.ts`, `adapters/`, `src/infrastructure/`, `src/app/cli.ts` + per-feature `*.wiring.ts`) with a co-located `GLOSSARY.md` (`infra/admin/<tool>/GLOSSARY.md`).
 - `lessons/`: Learning materials, tutorials, or guides.
 - `scratch/`: Temporary workspace. Agents should write all temporary files (ticket drafts, subagent exchanges, etc.) here.
@@ -33,7 +33,7 @@ The structure balances **Locality** (feature-first) with **Leverage** (shared, d
    - **Infrastructure Schemas**: Infrastructure modules must define their own local Typebox schemas to validate external boundaries (e.g., API payloads, raw config files). They must **never** import feature schemas.
    - **Wiring**: `src/app/` is responsible for mapping the validated infrastructure schemas into the feature's schemas.
 3. **Testing**: Follow the four-tier layout, seam placement, and isolation rules in [`docs/agents/testing.md`](docs/agents/testing.md) and [ADR 0025](docs/adr/0025-test-tier-isolation-live-tracer-bullets-and-retry-seams.md).
-4. **Verification**: A change is not complete until `npm run typecheck` and `npm run lint` pass cleanly.
+4. **Verification**: A change is not complete until `npm run typecheck` and `npm run lint` (ESLint, Semgrep, and two-pass Knip in parallel) pass cleanly.
 5. **Read Patterns (Fast-Track vs Guarded):** Route reads based on their need for business logic.
    - **Fast-Track Read**: Route pure data queries directly from a driving adapter to a driven port. Bypass the domain core entirely to keep `domain.ts` strictly focused on business invariants.
      - *Use when*: The query is a direct data extraction requiring no business logic.
@@ -50,4 +50,11 @@ The structure balances **Locality** (feature-first) with **Leverage** (shared, d
 8. **Admin CLI & Workspace Plugin Isolation:** Keep `infra/admin/<tool>/` CLIs and `.agents/` plugin bundles strictly outside the Cloud Run `Workspace Addon` production build and container image, while holding `infra/admin/` to the same Hexagonal rules as `src/` ([ADR 0026](docs/adr/0026-admin-cli-zone-and-workspace-plugin-precedent.md)):
    - **Production boundary**: `tsconfig.build.json` compiles only `src/**/*.ts`, and `.dockerignore` excludes `infra` and `.agents`. Keep core `src/` free of `infra/` imports (enforced by `no-infra-imports-in-src` in `semgrep.yml`).
    - **Semgrep enforcement**: `semgrep.yml` narrows `hex-infrastructure-injection` and `unit-test-colocation` exclusions to `**/infra/pulumi/**` and enforces `hex-domain-purity`, `hex-infrastructure-injection`, `hex-infrastructure-purity`, and `no-monolithic-wiring` (including `**/src/app/cli.ts`) across `infra/admin/`.
-   - **Test & dead-code coverage**: `vitest.config.mts` includes `infra/admin/**/*.test.ts` in `offlineAppProjectConfig` (`npm test` and `npm run test:all`), and `knip.ts` tracks `infra/admin/*/src/app/cli.ts` (`entry`), `infra/admin/*/src/**/*.ts` (`project`), and `infra/admin/**/*.test.ts` (`vitest.entry`).
+   - **Test & dead-code coverage**: `vitest.config.mts` includes `infra/admin/**/*.test.ts` in `offlineAppProjectConfig` (`npm test` and `npm run test:all`), and `knip.ts` tracks `infra/admin/*/src/app/cli.ts` (`entry`) and `infra/admin/*/src/**/*.ts` (`project`) in default mode while isolating `src/app/server.ts!` and `src/**/*.ts!` (`!src/**/*.test.ts!`) for Cloud Run production checks ([ADR 0027](docs/adr/0027-unified-parallel-lint-gate-and-knip-quality-control.md)).
+9. **Module Interface & Export Discipline**: Keep module interfaces narrow and verifiable by Knip ([`docs/agents/lint.md`](docs/agents/lint.md)):
+   - **External companion types**: Export `Static<typeof *Schema>` companion types only when consumed outside their defining file (`rules.types` is enforced as an error); intra-file sub-schemas may remain exported for composition (`ignoreExportsUsedInFile: true`), while keeping internal helpers unexported by convention.
+   - **Canonical contract names**: Keep one exported name per TypeBox schema or model contract (no duplicate export aliases).
+   - **Explicit manifest dependencies**: Declare every imported package in the owning workspace manifest (`package.json` or `infra/pulumi/package.json`) rather than relying on transitive hoisting.
+   - **Barrel and re-export discipline**: Keep `index.ts` barrels and `ports.ts` re-exports only when callers (`src/app/` wiring or tests) import through them; import `src/infrastructure/*` and internal modules directly without bypassed re-exports.
+   - **Seam-first tests and refactor cleanup**: Test behavior through public module seams before resorting to `/** @internal */` tags, and prune obsolete files, dead exports, and unused wildcard re-exports during refactors.
+   - **Operational reference**: See [`docs/agents/lint.md`](docs/agents/lint.md) when debugging Knip failures, cache caveats, `knip:audit`, `knip:fix`, or `infra/` entrypoints.
