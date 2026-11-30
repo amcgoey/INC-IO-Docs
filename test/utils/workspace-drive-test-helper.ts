@@ -6,6 +6,7 @@ import { createApp, type AppInstance } from '../../src/app/server';
 import type { WorkspaceAuthVerifierPort } from '../../src/infrastructure/workspace-addon/api';
 import { AppManifestProvider } from '../../src/infrastructure/manifest/app-manifest-provider';
 import type { DocumentSpaceStoragePort } from '../../src/features/document-space/ports';
+import { replyWithUri } from './nock-reply-helper';
 
 export interface DriveIntegrationContext {
   app: AppInstance;
@@ -346,19 +347,22 @@ export function mockEmptyDocumentLogSheetsRead(spreadsheetId: string, options?: 
     sheetsScope
       .get(new RegExp(`/v4/spreadsheets/${spreadsheetId}/values/.*`))
       .query((q) => q.valueRenderOption === 'FORMATTED_VALUE')
-  ).reply(200, (uri) => {
-    const isFfe = decodeURIComponent(uri).includes('Submittal FF&E');
-    const headers = isFfe
-      ? ['Status', 'Spec Tag', 'Related Tag', 'Revision', 'Spec Title', 'Vendor', 'Date', 'Contact', 'Action', 'Notes', 'Calc Link']
-      : ['Status', 'Section', 'Number', 'Revision', 'Title', 'Date', 'Contact', 'Action', 'Notes', 'Calc Link'];
-    return { values: [headers, ['Formula Row'], ['<--->'], [], ['<--->']] };
-  });
+  ).reply(
+    200,
+    replyWithUri((uri) => {
+      const isFfe = decodeURIComponent(uri).includes('Submittal FF&E');
+      const headers = isFfe
+        ? ['Status', 'Spec Tag', 'Related Tag', 'Revision', 'Spec Title', 'Vendor', 'Date', 'Contact', 'Action', 'Notes', 'Calc Link']
+        : ['Status', 'Section', 'Number', 'Revision', 'Title', 'Date', 'Contact', 'Action', 'Notes', 'Calc Link'];
+      return { values: [headers, ['Formula Row'], ['<--->'], [], ['<--->']] };
+    }),
+  );
 
   applyOpt(
     sheetsScope
       .get(`/v4/spreadsheets/${spreadsheetId}/values:batchGet`)
       .query((q) => q.valueRenderOption === 'FORMATTED_VALUE')
-  ).reply(200, (uri) => buildConfigOptionBatchGetReply(uri));
+  ).reply(200, replyWithUri((uri) => buildConfigOptionBatchGetReply(uri)));
 
   applyOpt(
     sheetsScope

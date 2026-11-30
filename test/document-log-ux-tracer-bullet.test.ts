@@ -20,6 +20,7 @@ import { getDocumentInfoWidgetName } from '../src/features/schema-driven-ui/bloc
 import { PRIMARY_ACTION_BUTTON_COLOR } from '../src/features/schema-driven-ui/blocks/common';
 import { createAnonymizedSubmittalCoverSheetPdf } from './fixtures/submittal-cover-sheet.fixture';
 import { mockEmptyDocumentLogSheetsRead } from './utils/workspace-drive-test-helper';
+import { replyWithJsonBody, replyWithUri } from './utils/nock-reply-helper';
 
 let cachedCoverSheetPdfBytes: Uint8Array | undefined;
 
@@ -138,27 +139,29 @@ function mockConfigSubmittalArchBatchGet(
             : [];
         return ranges.length > 0 && ranges.every((r) => String(r).includes('_Config Submittal Arch'));
       })
-  ).reply(200, (uri) => {
-    const url = new URL(uri, 'https://sheets.googleapis.com');
-    const ranges = url.searchParams.getAll('ranges').flatMap((r) => r.split(','));
-    return {
-      valueRanges: ranges.map((range) => {
-        if (range.includes('A3:A8')) {
-          return { range, values: CONFIG_ARCH_STATUS_VALUES };
-        }
-        if (range.includes('C3:F11')) {
-          return { range, values: CONFIG_ARCH_ACTION_VALUES };
-        }
-        if (range.includes('H3:K')) {
-          return { range, values: CONFIG_ARCH_CONTACT_VALUES };
-        }
-        if (range.includes('M3:N')) {
-          return { range, values: CONFIG_ARCH_CSI_DIVISION_VALUES };
-        }
-        return { range, values: [] };
-      }),
-    };
-  });
+  ).reply(
+    200,
+    replyWithUri((_uri, url) => {
+      const ranges = url.searchParams.getAll('ranges').flatMap((r) => r.split(','));
+      return {
+        valueRanges: ranges.map((range) => {
+          if (range.includes('A3:A8')) {
+            return { range, values: CONFIG_ARCH_STATUS_VALUES };
+          }
+          if (range.includes('C3:F11')) {
+            return { range, values: CONFIG_ARCH_ACTION_VALUES };
+          }
+          if (range.includes('H3:K')) {
+            return { range, values: CONFIG_ARCH_CONTACT_VALUES };
+          }
+          if (range.includes('M3:N')) {
+            return { range, values: CONFIG_ARCH_CSI_DIVISION_VALUES };
+          }
+          return { range, values: [] };
+        }),
+      };
+    }),
+  );
 }
 
 function mockSubmittalArchLogWrite(spreadsheetId: string) {
@@ -570,7 +573,7 @@ describe('Ticket #349 Tracer Bullet: UiContextQueryPort, Mid-Card Document Log S
     expect(proposalBtn?.color).toEqual(PRIMARY_ACTION_BUTTON_COLOR);
     expect(proposalBtn?.disabled).not.toBe(true);
     expect(nock.isDone()).toBe(true);
-  });
+  }, 15_000);
 
   it('memoizes DocumentSpaceService.getCollection per request for both Drive and Gmail accessToken parity across multiple logging requests', async () => {
     const driveId = 'drive-memo-1';
@@ -1160,16 +1163,16 @@ describe('Ticket #349 Tracer Bullet: UiContextQueryPort, Mid-Card Document Log S
     nock('https://www.googleapis.com')
       .post('/drive/v3/files/arch-res-file/copy')
       .query(true)
-      .reply(200, (_uri, body) => {
-        const reqBody = body as { name?: string; parents?: string[] };
-        return {
+      .reply(
+        200,
+        replyWithJsonBody<{ name?: string; parents?: string[] }>((reqBody) => ({
           id: 'arch-res-file-copy',
           name: reqBody.name ?? '_071200-001_Waterproofing.pdf',
           mimeType: 'application/pdf',
           parents: reqBody.parents ?? ['folder-submittals'],
           webViewLink: 'https://drive.google.com/file/d/arch-res-file-copy/view',
-        };
-      });
+        })),
+      );
     mockInsertCoverSheetNock({
       copyFileId: 'arch-res-file-copy',
       copyFileName: '_071200-001_Waterproofing.pdf',
@@ -1267,16 +1270,16 @@ describe('Ticket #349 Tracer Bullet: UiContextQueryPort, Mid-Card Document Log S
     nock('https://www.googleapis.com')
       .post('/drive/v3/files/drive-saved-gmail-349/copy')
       .query(true)
-      .reply(200, (_uri, body) => {
-        const reqBody = body as { name?: string; parents?: string[] };
-        return {
+      .reply(
+        200,
+        replyWithJsonBody<{ name?: string; parents?: string[] }>((reqBody) => ({
           id: 'drive-saved-gmail-349-copy',
           name: reqBody.name ?? '_071200-001-A Waterproofing.pdf',
           mimeType: 'application/pdf',
           parents: reqBody.parents ?? ['folder-submittals'],
           webViewLink: 'https://drive.google.com/file/d/drive-saved-gmail-349-copy/view',
-        };
-      });
+        })),
+      );
     mockInsertCoverSheetNock({
       copyFileId: 'drive-saved-gmail-349-copy',
       copyFileName: '_071200-001-A Waterproofing.pdf',

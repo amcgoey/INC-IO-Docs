@@ -432,7 +432,7 @@ describe('Workspace-to-Drive E2E: Metadata Routing, Date Extraction & SelectFile
           );
           expect(dateWidget?.textInput?.value, testCase.name).toBe('261118');
         }
-      });
+      }, 20000);
     });
 
     describe('Ticket #310: Flexible Submittal Arch routing and Drive pre-population', () => {

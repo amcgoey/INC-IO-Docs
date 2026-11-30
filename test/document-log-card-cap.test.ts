@@ -22,6 +22,7 @@ import {
 } from '../src/features/schema-driven-ui/blocks/document-type-selection';
 import { getDocumentInfoWidgetName } from '../src/features/schema-driven-ui/blocks/document-info';
 import { SELECT_DOCUMENT_LOG_KEY } from '../src/features/schema-driven-ui/blocks/document-log';
+import { replyWithUri } from './utils/nock-reply-helper';
 
 interface SubmittalArchJson {
   key: string;
@@ -316,24 +317,26 @@ function mockPositiveTableRead(
           : [];
       return ranges.length > 0 && ranges.every((r) => String(r).includes('_Config Submittal Arch'));
     })
-    .reply(200, (uri) => {
-      const url = new URL(uri, 'https://sheets.googleapis.com');
-      const ranges = url.searchParams.getAll('ranges').flatMap((r) => r.split(','));
-      return {
-        valueRanges: ranges.map((range) => {
-          if (range.includes('A3:A8')) {
-            return { range, values: CONFIG_ARCH_STATUS_VALUES };
-          }
-          if (range.includes('C3:F11')) {
-            return { range, values: CONFIG_ARCH_ACTION_VALUES };
-          }
-          if (range.includes('H3:K')) {
-            return { range, values: CONFIG_ARCH_CONTACT_VALUES };
-          }
-          return { range, values: [] };
-        }),
-      };
-    });
+    .reply(
+      200,
+      replyWithUri((_uri, url) => {
+        const ranges = url.searchParams.getAll('ranges').flatMap((r) => r.split(','));
+        return {
+          valueRanges: ranges.map((range) => {
+            if (range.includes('A3:A8')) {
+              return { range, values: CONFIG_ARCH_STATUS_VALUES };
+            }
+            if (range.includes('C3:F11')) {
+              return { range, values: CONFIG_ARCH_ACTION_VALUES };
+            }
+            if (range.includes('H3:K')) {
+              return { range, values: CONFIG_ARCH_CONTACT_VALUES };
+            }
+            return { range, values: [] };
+          }),
+        };
+      }),
+    );
 
   nock('https://sheets.googleapis.com')
     .get(new RegExp(`/v4/spreadsheets/${spreadsheetId}/values/.*`))

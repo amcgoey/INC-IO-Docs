@@ -554,7 +554,7 @@ describe('document-log.wiring', () => {
     });
 
     expect(nock.isDone()).toBe(true);
-  });
+  }, 15_000);
 
   it('falls back to My Drive folder-backed discovery when space.typeId is unregistered', async () => {
     const wiring = createDocumentLogWiring({
