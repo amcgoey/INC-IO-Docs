@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import nock from 'nock';
+import { replyWithUri } from './utils/nock-reply-helper';
 import { createApp, type AppInstance } from '../src/app/server';
 import type { WorkspaceAuthVerifierPort } from '../src/infrastructure/workspace-addon/api';
 import { AppManifestProvider } from '../src/infrastructure/manifest/app-manifest-provider';
@@ -233,8 +234,7 @@ function mockSpreadsheetReadsForConfig(
   nock('https://sheets.googleapis.com')
     .get(`/v4/spreadsheets/${spreadsheetId}/values:batchGet`)
     .query((q) => q.valueRenderOption === 'FORMATTED_VALUE')
-    .reply(200, (uri) => {
-      const url = new URL(uri, 'https://sheets.googleapis.com');
+    .reply(200, replyWithUri((_uri, url) => {
       const ranges = url.searchParams.getAll('ranges');
       return {
         spreadsheetId,
@@ -247,7 +247,7 @@ function mockSpreadsheetReadsForConfig(
               : contactsRows,
         })),
       };
-    });
+    }));
 }
 
 describe('Ticket #358 Workspace Addon E2E: Submittal Arch live _Config option tables', () => {
@@ -442,8 +442,7 @@ describe('Ticket #358 Workspace Addon E2E: Submittal Arch live _Config option ta
     nock('https://sheets.googleapis.com')
       .get(`/v4/spreadsheets/${logId}/values:batchGet`)
       .query((q) => q.valueRenderOption === 'FORMATTED_VALUE')
-      .reply(200, (uri) => {
-        const url = new URL(uri, 'https://sheets.googleapis.com');
+      .reply(200, replyWithUri((_uri, url) => {
         const ranges = url.searchParams.getAll('ranges');
         return {
           spreadsheetId: logId,
@@ -458,7 +457,7 @@ describe('Ticket #358 Workspace Addon E2E: Submittal Arch live _Config option ta
                   : contactsRows,
           })),
         };
-      });
+      }));
     nock('https://sheets.googleapis.com')
       .get(new RegExp(`/v4/spreadsheets/${logId}/values/.*`))
       .query((q) => q.valueRenderOption === 'FORMATTED_VALUE')

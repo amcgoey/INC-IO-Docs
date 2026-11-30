@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import nock from 'nock';
+import { replyWithJsonBody, replyWithUri } from './utils/nock-reply-helper';
 import { createApp, type AppInstance } from '../src/app/server';
 import { AppManifestProvider } from '../src/infrastructure/manifest/app-manifest-provider';
 import type { WorkspaceAuthVerifierPort } from '../src/infrastructure/workspace-addon/api';
@@ -160,8 +161,7 @@ function mountSpreadsheetNock(sim: MultiSpreadsheetSim): void {
     .persist()
     .get(`/v4/spreadsheets/${sim.spreadsheetId}/values:batchGet`)
     .query(true)
-    .reply(200, (uri) => {
-      const url = new URL(uri, 'https://sheets.googleapis.com');
+    .reply(200, replyWithUri((_uri, url) => {
       const ranges = url.searchParams.getAll('ranges');
       const renderOpt = url.searchParams.get('valueRenderOption') ?? 'FORMATTED_VALUE';
       return {
@@ -171,14 +171,13 @@ function mountSpreadsheetNock(sim: MultiSpreadsheetSim): void {
           values: readRange(sim, range, renderOpt),
         })),
       };
-    });
+    }));
 
   nock('https://sheets.googleapis.com')
     .persist()
     .get(new RegExp(`/v4/spreadsheets/${sim.spreadsheetId}/values/.*`))
     .query(true)
-    .reply(200, (uri) => {
-      const url = new URL(uri, 'https://sheets.googleapis.com');
+    .reply(200, replyWithUri((_uri, url) => {
       const prefix = `/v4/spreadsheets/${sim.spreadsheetId}/values/`;
       const rawA1 = decodeURIComponent(url.pathname.slice(prefix.length));
       const renderOpt = url.searchParams.get('valueRenderOption') ?? 'FORMATTED_VALUE';
@@ -186,13 +185,13 @@ function mountSpreadsheetNock(sim: MultiSpreadsheetSim): void {
         range: rawA1,
         values: readRange(sim, rawA1, renderOpt),
       };
-    });
+    }));
 
   nock('https://sheets.googleapis.com')
     .persist()
     .post(`/v4/spreadsheets/${sim.spreadsheetId}:batchUpdate`)
-    .reply(200, (_uri, body) => {
-      const requests = (body as { requests: Array<Record<string, unknown>> }).requests;
+    .reply(200, replyWithJsonBody<{ requests: Array<Record<string, unknown>> }>((body) => {
+      const requests = body.requests;
       sim.batchUpdates.push({ requests });
 
       for (const req of requests) {
@@ -290,7 +289,7 @@ function mountSpreadsheetNock(sim: MultiSpreadsheetSim): void {
         }
       }
       return {};
-    });
+    }));
 }
 
 function createFfeSim(
@@ -495,15 +494,12 @@ function mockDriveForFfe(logs: Array<{ id: string; name: string; modifiedTime?: 
     .persist()
     .post('/drive/v3/files')
     .query(true)
-    .reply(200, (_uri, body) => {
-      const reqBody = body as { name?: string; parents?: string[] };
-      return {
-        id: `folder-${reqBody.name ?? 'dyn'}`,
-        name: reqBody.name ?? 'dyn',
-        parents: reqBody.parents ?? ['ffe-sub-id'],
-        mimeType: 'application/vnd.google-apps.folder',
-      };
-    });
+    .reply(200, replyWithJsonBody<{ name?: string; parents?: string[] }>((reqBody) => ({
+      id: `folder-${reqBody.name ?? 'dyn'}`,
+      name: reqBody.name ?? 'dyn',
+      parents: reqBody.parents ?? ['ffe-sub-id'],
+      mimeType: 'application/vnd.google-apps.folder',
+    })));
 
   nock('https://www.googleapis.com')
     .persist()
@@ -520,16 +516,13 @@ function mockDriveForFfe(logs: Array<{ id: string; name: string; modifiedTime?: 
     .persist()
     .post(`/drive/v3/files/${fileId}/copy`)
     .query(true)
-    .reply(200, (_uri, body) => {
-      const reqBody = body as { name?: string; parents?: string[] };
-      return {
-        id: `${fileId}-copy`,
-        name: reqBody.name ?? '_Filed_Submittal.pdf',
-        parents: reqBody.parents ?? ['ffe-sub-id'],
-        mimeType: 'application/pdf',
-        webViewLink: `https://drive.google.com/file/d/${fileId}-copy/view`,
-      };
-    });
+    .reply(200, replyWithJsonBody<{ name?: string; parents?: string[] }>((reqBody) => ({
+      id: `${fileId}-copy`,
+      name: reqBody.name ?? '_Filed_Submittal.pdf',
+      parents: reqBody.parents ?? ['ffe-sub-id'],
+      mimeType: 'application/pdf',
+      webViewLink: `https://drive.google.com/file/d/${fileId}-copy/view`,
+    })));
 
   const pdfBytes = cachedCoverSheetPdfBytes;
   if (!pdfBytes) {

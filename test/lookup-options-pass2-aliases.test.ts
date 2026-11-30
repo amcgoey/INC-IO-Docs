@@ -3,6 +3,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import nock from 'nock';
+import { replyWithUri } from './utils/nock-reply-helper';
 import { PDFDocument } from 'pdf-lib';
 import { createApp, type AppInstance } from '../src/app/server';
 import { AppManifestProvider } from '../src/infrastructure/manifest/app-manifest-provider';
@@ -152,8 +153,8 @@ function mockSheetsOptionTables(options?: {
   nock('https://sheets.googleapis.com')
     .get(`/v4/spreadsheets/${LOG_ID}/values:batchGet`)
     .query((q) => q.valueRenderOption === 'FORMATTED_VALUE')
-    .reply(200, (uri) => {
-      const requestedRanges = new URL(uri, 'https://sheets.googleapis.com').searchParams.getAll('ranges');
+    .reply(200, replyWithUri((_uri, url) => {
+      const requestedRanges = url.searchParams.getAll('ranges');
       return {
         spreadsheetId: LOG_ID,
         valueRanges: requestedRanges.map((range) => {
@@ -197,7 +198,7 @@ function mockSheetsOptionTables(options?: {
           return { range, values: [] };
         }),
       };
-    });
+    }));
 }
 
 describe('SourceParser Pass 2 Live DocumentLog Options & Alias Integration at Workspace Addon Seam (Ticket #360)', () => {
@@ -669,8 +670,8 @@ describe('Unmodified production manifest _Config Aliases Pass 2 integration', ()
     nock('https://sheets.googleapis.com')
       .get(`/v4/spreadsheets/${LOG_ID}/values:batchGet`)
       .query((q) => q.valueRenderOption === 'FORMATTED_VALUE')
-      .reply(200, (uri) => {
-        const requestedRanges = new URL(uri, 'https://sheets.googleapis.com').searchParams.getAll('ranges');
+      .reply(200, replyWithUri((_uri, url) => {
+        const requestedRanges = url.searchParams.getAll('ranges');
         return {
           spreadsheetId: LOG_ID,
           valueRanges: requestedRanges.map((range) => {
@@ -706,7 +707,7 @@ describe('Unmodified production manifest _Config Aliases Pass 2 integration', ()
             return { range, values: [] };
           }),
         };
-      });
+      }));
   }
 
   it('resolves _Config Aliases CSV entries across unmodified submittal-arch (contacts) and submittal-ffe (contacts, vendors, specs) in SourceParser Pass 2', async () => {
