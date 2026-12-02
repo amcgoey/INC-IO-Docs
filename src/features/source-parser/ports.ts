@@ -506,8 +506,18 @@ export interface DriveSourceContextPort {
   getItemHierarchy(itemId: string): Promise<DriveItemHierarchy>;
 }
 
+type DeepReadonly<T> = T extends (...args: never[]) => unknown
+  ? T
+  : T extends readonly (infer U)[]
+    ? readonly DeepReadonly<U>[]
+    : T extends object
+      ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+      : T;
+
 export interface SourceParserSpaceConfigPort {
-  getDocumentSpaceTypes(): Promise<SourceParserSpaceTypeConfig[]> | SourceParserSpaceTypeConfig[];
+  getDocumentSpaceTypes():
+    | Promise<readonly DeepReadonly<SourceParserSpaceTypeConfig>[]>
+    | readonly DeepReadonly<SourceParserSpaceTypeConfig>[];
 }
 
 export interface SourceParserConfigPort {

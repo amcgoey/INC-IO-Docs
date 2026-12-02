@@ -381,6 +381,22 @@ describe('DocumentSpaceService', () => {
     await expect(service.initialize()).rejects.toThrow(/invalid documentspacetype/i);
   });
 
+  it('skips per-request re-validation when manifest registry returns frozen space types', async () => {
+    const frozenSpace = Object.freeze({
+      id: 'frozen-trusted',
+      displayName: '',
+      spaceSchema: Object.freeze({ allowedDocumentTypes: Object.freeze([]) }),
+      storageConfig: Object.freeze({ provider: 'google_drive' }),
+    });
+    const frozenRegistry: DocumentSpaceManifestRegistryPort = {
+      getDocumentSpaceTypes: async () => Object.freeze([frozenSpace]),
+    };
+
+    const service = new DocumentSpaceService(frozenRegistry, mockStoragePort);
+    await expect(service.initialize()).resolves.toBeUndefined();
+    expect(service.getType('frozen-trusted')).toBe(frozenSpace);
+  });
+
   describe('getCollection', () => {
 
     it('dynamically queries the storage port and returns a DocumentSpaceCollection', async () => {
