@@ -1,8 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createHttpServer, type HttpServer, type HttpHandler } from '../http';
 import {
   registerWorkspaceAddonRoutes,
   type WorkspaceAuthVerifierPort,
+  type WorkspaceUserIdTokenVerifierPort,
   type WorkspaceUiOrchestratorPort,
 } from './api';
 
@@ -414,6 +415,194 @@ describe('Workspace Add-on Infrastructure API', () => {
       expect(body.action.navigations[0].pushCard.sections[0].widgets[0].textParagraph.text).toContain(
         'Gmail failure'
       );
+    });
+  });
+
+  describe('Dual-token userIdToken verification and principalKey boundary', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it('verifies userIdToken separately, attaches user:<sub> principalKey and endpoint, and scrubs raw token', async () => {
+      const server = createHttpServer();
+      const mockUserIdTokenVerifier: WorkspaceUserIdTokenVerifierPort = {
+        verifyUserIdToken: vi.fn().mockResolvedValue({
+          isValid: true,
+          sub: 'google-sub-42',
+          email: 'alice@example.com',
+        }),
+      };
+
+      registerWorkspaceAddonRoutes(server, {
+        authVerifier: mockAuthVerifier,
+        userIdTokenVerifier: mockUserIdTokenVerifier,
+        uiOrchestrator: mockUiOrchestrator,
+      });
+
+      const response = await server.inject({
+        method: 'POST',
+        url: '/workspace/action',
+        headers: {
+          authorization: 'Bearer valid-token',
+        },
+        payload: {
+          userEmail: 'alice@example.com',
+          authorizationEventObject: {
+            userOAuthToken: 'ya29.oauth-token',
+            userIdToken: 'raw.user.id.token',
+          },
+        },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(mockAuthVerifier.verifyToken).toHaveBeenCalledWith('Bearer valid-token');
+      expect(mockUserIdTokenVerifier.verifyUserIdToken).toHaveBeenCalledWith('raw.user.id.token');
+      expect(mockUiOrchestrator.processUiEvent).toHaveBeenCalledTimes(1);
+
+      const passedContext = (mockUiOrchestrator.processUiEvent as ReturnType<typeof vi.fn>).mock
+        .calls[0]?.[0] as Record<string, unknown>;
+      expect(passedContext.principalKey).toBe('user:google-sub-42');
+      expect(passedContext.endpoint).toBe('/workspace/action');
+      expect('rawEvent' in passedContext).toBe(false);
+      expect(JSON.stringify(passedContext)).not.toContain('raw.user.id.token');
+    });
+
+    it('treats absent userIdToken as pass-through (principalKey = undefined) without fallback', async () => {
+      const server = createHttpServer();
+      const mockUserIdTokenVerifier: WorkspaceUserIdTokenVerifierPort = {
+        verifyUserIdToken: vi.fn(),
+      };
+
+      registerWorkspaceAddonRoutes(server, {
+        authVerifier: mockAuthVerifier,
+        userIdTokenVerifier: mockUserIdTokenVerifier,
+        uiOrchestrator: mockUiOrchestrator,
+      });
+
+      const response = await server.inject({
+        method: 'POST',
+        url: '/workspace/homepage',
+        headers: {
+          authorization: 'Bearer valid-token',
+        },
+        payload: {
+          userEmail: 'alice@example.com',
+          authorizationEventObject: {
+            userOAuthToken: 'ya29.oauth-token',
+          },
+        },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(mockUserIdTokenVerifier.verifyUserIdToken).not.toHaveBeenCalled();
+      const passedContext = (mockUiOrchestrator.processUiEvent as ReturnType<typeof vi.fn>).mock
+        .calls[0]?.[0] as Record<string, unknown>;
+      expect(passedContext.principalKey).toBeUndefined();
+      expect(passedContext.endpoint).toBe('/workspace/homepage');
+    });
+
+    it.each([
+      ['non-string number', 12345],
+      ['null', null],
+      ['object', { token: 'x' }],
+      ['empty string', ''],
+      ['whitespace-only string', '   \t  '],
+    ])('returns 401 Unauthorized for malformed userIdToken (%s) before TypeBox fallback', async (_label, badToken) => {
+      const server = createHttpServer();
+      const mockUserIdTokenVerifier: WorkspaceUserIdTokenVerifierPort = {
+        verifyUserIdToken: vi.fn(),
+      };
+
+      registerWorkspaceAddonRoutes(server, {
+        authVerifier: mockAuthVerifier,
+        userIdTokenVerifier: mockUserIdTokenVerifier,
+        uiOrchestrator: mockUiOrchestrator,
+      });
+
+      const response = await server.inject({
+        method: 'POST',
+        url: '/workspace/on-form-change',
+        headers: {
+          authorization: 'Bearer valid-token',
+        },
+        payload: {
+          authorizationEventObject: {
+            userIdToken: badToken,
+          },
+        },
+      });
+
+      expect(response.statusCode).toBe(401);
+      expect(mockUiOrchestrator.processUiEvent).not.toHaveBeenCalled();
+    });
+
+    it('returns 401 Unauthorized when userIdTokenVerifier rejects the token or returns empty sub', async () => {
+      const server = createHttpServer();
+      const mockUserIdTokenVerifier: WorkspaceUserIdTokenVerifierPort = {
+        verifyUserIdToken: vi.fn().mockResolvedValue({
+          isValid: false,
+          error: 'Wrong audience',
+        }),
+      };
+
+      registerWorkspaceAddonRoutes(server, {
+        authVerifier: mockAuthVerifier,
+        userIdTokenVerifier: mockUserIdTokenVerifier,
+        uiOrchestrator: mockUiOrchestrator,
+      });
+
+      const response = await server.inject({
+        method: 'POST',
+        url: '/workspace/drive-items-selected',
+        headers: {
+          authorization: 'Bearer valid-token',
+        },
+        payload: {
+          authorizationEventObject: {
+            userIdToken: 'bad.jwt.token',
+          },
+        },
+      });
+
+      expect(response.statusCode).toBe(401);
+      expect(JSON.parse(response.payload).message).toBe('Wrong audience');
+      expect(mockUiOrchestrator.processUiEvent).not.toHaveBeenCalled();
+    });
+
+    it('derives deterministic dev principalKey from event identity under SKIP_JWT_VERIFICATION=true', async () => {
+      vi.stubEnv('SKIP_JWT_VERIFICATION', 'true');
+      const server = createHttpServer();
+
+      registerWorkspaceAddonRoutes(server, {
+        authVerifier: mockAuthVerifier,
+        uiOrchestrator: mockUiOrchestrator,
+      });
+
+      await server.inject({
+        method: 'POST',
+        url: '/workspace/homepage',
+        headers: { authorization: 'Bearer valid-token' },
+        payload: { userId: 'local-123', userEmail: 'local@example.com' },
+      });
+      await server.inject({
+        method: 'POST',
+        url: '/workspace/homepage',
+        headers: { authorization: 'Bearer valid-token' },
+        payload: { userEmail: 'email-only@example.com' },
+      });
+      await server.inject({
+        method: 'POST',
+        url: '/workspace/homepage',
+        headers: { authorization: 'Bearer valid-token' },
+        payload: {},
+      });
+
+      const calls = (mockUiOrchestrator.processUiEvent as ReturnType<typeof vi.fn>).mock.calls;
+      expect((calls[0]?.[0] as Record<string, unknown>).principalKey).toBe('dev:local-123');
+      expect((calls[1]?.[0] as Record<string, unknown>).principalKey).toBe(
+        'dev:email-only@example.com'
+      );
+      expect((calls[2]?.[0] as Record<string, unknown>).principalKey).toBe('dev:dev-user-id');
     });
   });
 });

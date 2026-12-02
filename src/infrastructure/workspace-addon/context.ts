@@ -82,7 +82,8 @@ export interface WorkspaceExecutionContext {
   selectedLogId?: string | undefined;
   actionName?: string | undefined;
   parameters?: Record<string, string> | undefined;
-  rawEvent?: unknown;
+  principalKey?: string | undefined;
+  endpoint?: string | undefined;
 }
 
 function getHeader(
@@ -130,7 +131,11 @@ export function extractWorkspaceExecutionContext(
   payload: unknown,
   traceId?: string,
   rawHeaders?: unknown,
-  appBaseUrl?: string
+  appBaseUrl?: string,
+  verifiedMetadata?: {
+    principalKey?: string | undefined;
+    endpoint?: string | undefined;
+  }
 ): WorkspaceExecutionContext {
   const event: Partial<WorkspaceEventPayload> =
     workspaceEventPayloadValidator.check(payload) ? payload : {};
@@ -200,7 +205,12 @@ export function extractWorkspaceExecutionContext(
     formData,
     actionName,
     parameters: event.commonEventObject?.parameters,
-    rawEvent: payload,
+    ...(verifiedMetadata?.principalKey !== undefined
+      ? { principalKey: verifiedMetadata.principalKey }
+      : {}),
+    ...(verifiedMetadata?.endpoint !== undefined
+      ? { endpoint: verifiedMetadata.endpoint }
+      : {}),
   };
 }
 

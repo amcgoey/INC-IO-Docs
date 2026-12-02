@@ -1,9 +1,13 @@
 import {
   registerWorkspaceAddonRoutes,
   type WorkspaceAuthVerifierPort,
+  type WorkspaceUserIdTokenVerifierPort,
   type WorkspaceUiOrchestratorPort,
 } from '../infrastructure/workspace-addon/api';
-import { GoogleJwtVerifier } from '../infrastructure/workspace-addon/jwt-verifier';
+import {
+  GoogleJwtVerifier,
+  GoogleUserIdTokenVerifier,
+} from '../infrastructure/workspace-addon/jwt-verifier';
 import { evaluateFormChange } from '../infrastructure/workspace-addon/json-logic-evaluator';
 import type { WorkspaceExecutionContext } from '../infrastructure/workspace-addon/context';
 import type { HttpServer } from '../infrastructure/http';
@@ -71,6 +75,7 @@ export interface WorkspaceAddonWiringOptions {
   manifestAdapter?: ManifestUiAdapter | undefined;
   createSchemaDrivenUiService?: SchemaDrivenUiServiceFactory | undefined;
   authVerifier?: WorkspaceAuthVerifierPort | undefined;
+  userIdTokenVerifier?: WorkspaceUserIdTokenVerifierPort | undefined;
   configProvider?: (WorkspaceConfigProviderPort & Partial<AppConfigurationProviderPort>) | undefined;
   driveConfigProvider?: AppConfigurationProviderPort | undefined;
   manifestProvider?: RawManifestProviderPort | undefined;
@@ -129,7 +134,22 @@ export interface WorkspaceAddonWiringResult {
 export function wireWorkspaceAddonRoutes(
   options: WorkspaceAddonWiringOptions
 ): WorkspaceAddonWiringResult {
+  const oauthClientId = process.env.WORKSPACE_ADDON_OAUTH_CLIENT_ID?.trim() || undefined;
+  if (
+    process.env.NODE_ENV === 'production' &&
+    process.env.SKIP_JWT_VERIFICATION !== 'true' &&
+    !oauthClientId &&
+    !options.userIdTokenVerifier
+  ) {
+    throw new Error(
+      'WORKSPACE_ADDON_OAUTH_CLIENT_ID must be configured in production when SKIP_JWT_VERIFICATION is not true.'
+    );
+  }
+
   const authVerifier: WorkspaceAuthVerifierPort = options.authVerifier ?? new GoogleJwtVerifier();
+  const userIdTokenVerifier: WorkspaceUserIdTokenVerifierPort =
+    options.userIdTokenVerifier ??
+    new GoogleUserIdTokenVerifier({ expectedAudience: oauthClientId });
 
   let uiOrchestrator = options.uiOrchestrator;
   let uiProcessManifestPort: ManifestAdapter | undefined;
@@ -393,6 +413,7 @@ export function wireWorkspaceAddonRoutes(
 
   registerWorkspaceAddonRoutes(options.server, {
     authVerifier,
+    userIdTokenVerifier,
     uiOrchestrator: uiOrchestrator!,
     appBaseUrl: options.appBaseUrl,
   });
