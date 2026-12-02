@@ -40,6 +40,11 @@ export const DocumentSpaceCollectionSchema = Type.Object({
 
 export type DocumentSpaceCollection = Static<typeof DocumentSpaceCollectionSchema>;
 
+export interface ReadonlyDocumentSpaceCollection {
+  readonly type: DeepReadonly<DocumentSpaceType>;
+  readonly spaces: DocumentSpace[];
+}
+
 export const StorageLocationSchema = Type.Object({
   provider: Type.String({ minLength: 1 }),
   abstractStorageId: Type.String({ minLength: 1 }),
@@ -51,8 +56,16 @@ export function formatValidationErrors<T extends TSchema>(schema: T, value: unkn
   return [...Value.Errors(schema, value)].map((e) => `${e.path}: ${e.message}`);
 }
 
+type DeepReadonly<T> = T extends (...args: never[]) => unknown
+  ? T
+  : T extends readonly (infer U)[]
+    ? readonly DeepReadonly<U>[]
+    : T extends object
+      ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+      : T;
+
 export class DocumentSpaceService {
-  private spaceTypes = new Map<string, DocumentSpaceType>();
+  private spaceTypes = new Map<string, DeepReadonly<DocumentSpaceType>>();
 
   constructor(
     private readonly manifestRegistry: DocumentSpaceManifestRegistryPort,
@@ -61,19 +74,22 @@ export class DocumentSpaceService {
 
   async initialize(): Promise<void> {
     const rawTypes = await this.manifestRegistry.getDocumentSpaceTypes();
+    const isTrustedFrozenList = Object.isFrozen(rawTypes);
 
     this.spaceTypes.clear();
 
     for (const spaceType of rawTypes ?? []) {
-      if (!Value.Check(DocumentSpaceTypeSchema, spaceType)) {
-        const errors = formatValidationErrors(DocumentSpaceTypeSchema, spaceType);
-        throw new Error(`Invalid DocumentSpaceType schema: ${errors.join(', ')}`);
+      if (!(isTrustedFrozenList && Object.isFrozen(spaceType))) {
+        if (!Value.Check(DocumentSpaceTypeSchema, spaceType)) {
+          const errors = formatValidationErrors(DocumentSpaceTypeSchema, spaceType);
+          throw new Error(`Invalid DocumentSpaceType schema: ${errors.join(', ')}`);
+        }
       }
       this.spaceTypes.set(spaceType.id, spaceType);
     }
   }
 
-  getType(typeId: string): DocumentSpaceType {
+  getType(typeId: string): DeepReadonly<DocumentSpaceType> {
     const spaceType = this.spaceTypes.get(typeId);
     if (!spaceType) {
       throw new Error(`DocumentSpaceType "${typeId}" not found`);
@@ -85,13 +101,13 @@ export class DocumentSpaceService {
     return this.spaceTypes.has(typeId);
   }
 
-  getAllTypes(): DocumentSpaceType[] {
+  getAllTypes(): readonly DeepReadonly<DocumentSpaceType>[] {
     return Array.from(this.spaceTypes.values());
   }
 
   async getCollection(
     typeId: string
-  ): Promise<DocumentSpaceCollection> {
+  ): Promise<ReadonlyDocumentSpaceCollection> {
     const spaceType = this.getType(typeId);
     const spaces = await this.storagePort.fetchSpaces(
       spaceType.storageConfig,

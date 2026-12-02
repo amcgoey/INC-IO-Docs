@@ -541,8 +541,20 @@ describe('Workspace Addon UI E2E Test Suite', () => {
     });
 
     it('executes onDocumentTypeChange, avoids field collisions on switching document type, and retains data when switching back', async () => {
-      // Inject test-scoped Manifest override at AppManifestProvider seam to permit multi-document-type intra-space switching
+      // Inject test-scoped Manifest override at AppManifestProvider seam before startup hydration
       mockAllowedDocumentTypes(manifestProvider, 'projects', ['communication-project', 'communication-proposal']);
+      app = createApp({
+        manifestProvider,
+        authVerifier: mockAuthVerifier,
+        storageAdapter: mockStorageAdapter,
+        driveService: mockDriveService,
+        driveContextClient: {
+          getFile: (fileId: string) => mockDriveService.getFile(fileId),
+          listSharedDrives: vi.fn().mockResolvedValue({ drives: [] }),
+        },
+        documentService: mockDocumentService,
+      });
+      await app.initialize();
 
       // Step 1: Switch document type from 'communication-project' to 'communication-proposal' within 'projects' space
       const docTypeChangeToProposalPayload = {

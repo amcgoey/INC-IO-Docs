@@ -27,10 +27,13 @@ import { HandlebarsAdapter } from '../infrastructure/template-engine/handlebars-
 import type { WorkspaceExecutionContext } from '../infrastructure/workspace-addon/context';
 import type { WorkspaceConfigProviderPort } from '../infrastructure/workspace-addon/config';
 import type { AppConfigurationProviderPort } from '../features/document/ports';
+import type { DeepReadonly } from '../infrastructure/validation/json-schema';
 
 export interface SpaceTypesProvider {
-  getAllTypes?(): SourceParserSpaceTypeConfig[];
-  getDocumentSpaceTypes?(): Promise<SourceParserSpaceTypeConfig[]> | SourceParserSpaceTypeConfig[];
+  getAllTypes?(): readonly DeepReadonly<SourceParserSpaceTypeConfig>[];
+  getDocumentSpaceTypes?():
+    | Promise<readonly DeepReadonly<SourceParserSpaceTypeConfig>[]>
+    | readonly DeepReadonly<SourceParserSpaceTypeConfig>[];
 }
 
 export type SourceParserFactory = (

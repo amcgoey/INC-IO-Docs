@@ -13,6 +13,14 @@ export type {
   StorageLocation,
 };
 
+type DeepReadonly<T> = T extends (...args: never[]) => unknown
+  ? T
+  : T extends readonly (infer U)[]
+    ? readonly DeepReadonly<U>[]
+    : T extends object
+      ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+      : T;
+
 const DataVarString = Type.String({ pattern: '^data(\\..+)?$' });
 
 const createBinaryOp = <K extends string, S extends TSchema>(op: K, schema: S) =>
@@ -93,11 +101,12 @@ export const SpaceUiSchemaType = Type.Object({
 export type SpaceUiSchema = Static<typeof SpaceUiSchemaType>;
 
 export interface DocumentSpaceUiSchemaQueryPort {
-  getSpaceUiSchema(spaceTypeKey: string): Promise<SpaceUiSchema | undefined>;
+  getSpaceUiSchema(spaceTypeKey: string): Promise<DeepReadonly<SpaceUiSchema> | undefined>;
 }
 
 export interface DocumentSpaceManifestRegistryPort {
-  getDocumentSpaceTypes(): Promise<DocumentSpaceType[]>;
+  initialize?(): Promise<void>;
+  getDocumentSpaceTypes(): Promise<readonly DeepReadonly<DocumentSpaceType>[]>;
 }
 
 export interface RawManifestProviderPort {
@@ -118,7 +127,7 @@ export type EvaluationOrderEnsurer = <
 
 export interface DocumentSpaceStoragePort {
   fetchSpaces(
-    config: StorageContextConfig,
+    config: DeepReadonly<StorageContextConfig>,
     typeId: string
   ): Promise<DocumentSpace[]>;
   resolveStorageLocation(abstractStorageId: string): Promise<StorageLocation>;

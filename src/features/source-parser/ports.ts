@@ -507,7 +507,9 @@ export interface DriveSourceContextPort {
 }
 
 export interface SourceParserSpaceConfigPort {
-  getDocumentSpaceTypes(): Promise<SourceParserSpaceTypeConfig[]> | SourceParserSpaceTypeConfig[];
+  getDocumentSpaceTypes():
+    | Promise<readonly DeepReadonly<SourceParserSpaceTypeConfig>[]>
+    | readonly DeepReadonly<SourceParserSpaceTypeConfig>[];
 }
 
 export interface SourceParserConfigPort {

@@ -1234,7 +1234,10 @@ describe('Workspace-to-Drive E2E: Metadata Routing, Date Extraction & SelectFile
     });
 
     it('filters checked SelectFiles items on manual type switches (treating omitted SelectFiles as []), preserves active-type edits, and evaluates defaults', async () => {
-      mockAllowedDocumentTypes(manifestProvider, 'projects', ['communication-project', 'communication-proposal']);
+      ({ app, manifestProvider } = await createDriveIntegrationContext({
+        beforeInitialize: (mp) =>
+          mockAllowedDocumentTypes(mp, 'projects', ['communication-project', 'communication-proposal']),
+      }));
       const getFileSpy = vi
         .spyOn(GoogleDriveClient.prototype, 'getFile')
         .mockImplementation(async (fileId: string) => ({
