@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, beforeAll } from "vitest";
+import { describe, it, expect, beforeEach, beforeAll, vi } from "vitest";
 import * as pulumi from "@pulumi/pulumi";
 import * as fs from "fs";
 import * as path from "path";
@@ -22,8 +22,8 @@ function promiseOf<T>(output: pulumi.Output<T>): Promise<T> {
 
 let resources: Record<string, { type: string; inputs: Record<string, unknown> }> = {};
 
-beforeAll(() => {
-  pulumi.runtime.setMocks({
+function registerPulumiMocks(pulumiRuntime: typeof pulumi.runtime): void {
+  pulumiRuntime.setMocks({
     newResource: (args: pulumi.runtime.MockResourceArgs): { id: string; state: Record<string, unknown> } => {
       resources[args.name] = {
         type: args.type,
@@ -66,6 +66,10 @@ beforeAll(() => {
       return args.inputs;
     },
   });
+}
+
+beforeAll(() => {
+  registerPulumiMocks(pulumi.runtime);
 });
 
 beforeEach(() => {
@@ -421,6 +425,95 @@ describe("AppInfrastructure ComponentResource", () => {
     }
   });
 
+  it("defaults scaling.minInstanceCount to 0, applies custom minInstances, retains concurrency/resources, and rejects invalid values", async () => {
+    const { AppInfrastructure } = await import("./app-infrastructure");
+
+    const defaultInfra = new AppInfrastructure("min-instances-default", {
+      projectId: "inc-io-docs-dev",
+    });
+    const defaultTemplate = await promiseOf(defaultInfra.service.template);
+    expect(defaultTemplate?.scaling?.minInstanceCount).toBe(0);
+    expect(defaultTemplate?.maxInstanceRequestConcurrency).toBe(4);
+    expect(defaultTemplate?.containers?.[0]?.resources?.limits).toEqual({
+      cpu: "2",
+      memory: "4Gi",
+    });
+
+    const customInfra = new AppInfrastructure("min-instances-custom", {
+      projectId: "inc-io-docs-prod",
+      minInstances: 2,
+    });
+    const customTemplate = await promiseOf(customInfra.service.template);
+    expect(customTemplate?.scaling?.minInstanceCount).toBe(2);
+    expect(customTemplate?.maxInstanceRequestConcurrency).toBe(4);
+    expect(customTemplate?.containers?.[0]?.resources?.limits).toEqual({
+      cpu: "2",
+      memory: "4Gi",
+    });
+
+    for (const invalidMin of [-1, 1.5, Number.NaN]) {
+      expect(() => {
+        new AppInfrastructure(`min-instances-invalid-${String(invalidMin)}`, {
+          projectId: "inc-io-docs-dev",
+          minInstances: invalidMin,
+        });
+      }).toThrow(/Invalid minInstances/);
+    }
+  });
+
+  it("injects WORKSPACE_ADDON_OAUTH_CLIENT_ID env when valid, omits when undefined, rejects invalid values, and creates zero new IAM roles or logging metrics", async () => {
+    const { AppInfrastructure } = await import("./app-infrastructure");
+
+      const configuredInfra = new AppInfrastructure("oauth-configured", {
+      projectId: "inc-io-docs-dev",
+      workspaceAddonOauthClientId: "  1234567890-abc.apps.googleusercontent.com  ",
+    });
+    const configuredTemplate = await promiseOf(configuredInfra.service.template);
+    expect(configuredTemplate?.containers?.[0]?.envs).toContainEqual({
+      name: "WORKSPACE_ADDON_OAUTH_CLIENT_ID",
+      value: "1234567890-abc.apps.googleusercontent.com",
+    });
+    const configuredRunRes = Object.values(resources).find(
+      (r) => r.type.includes("cloudrunv2/service:Service") && r.inputs.name === "oauth-configured"
+    );
+    expect(configuredRunRes?.inputs.template).not.toHaveProperty("4dabf18193072939515e22adb298388d");
+
+    // Zero new IAM bindings (still only invoker + workspace add-on SA) and zero logging metrics
+    const iamResources = Object.values(resources).filter((r) => /iam/i.test(r.type));
+    expect(iamResources).toHaveLength(2);
+    const loggingMetrics = Object.values(resources).filter((r) =>
+      r.type.startsWith("gcp:logging/")
+    );
+    expect(loggingMetrics).toHaveLength(0);
+
+    const omittedInfra = new AppInfrastructure("oauth-omitted", {
+      projectId: "inc-io-docs-dev",
+    });
+    const omittedTemplate = await promiseOf(omittedInfra.service.template);
+    expect(
+      omittedTemplate?.containers?.[0]?.envs?.some(
+        (envVar) => envVar.name === "WORKSPACE_ADDON_OAUTH_CLIENT_ID"
+      )
+    ).toBe(false);
+
+    const invalidCases = [
+      { label: "empty", value: "" },
+      { label: "blank", value: "   " },
+      { label: "null-string", value: "null" },
+      { label: "undefined-string", value: "undefined" },
+      { label: "whitespace", value: "client id with spaces" },
+    ];
+
+    for (const invalidCase of invalidCases) {
+      expect(() => {
+        new AppInfrastructure(`oauth-invalid-${invalidCase.label}`, {
+          projectId: "inc-io-docs-dev",
+          workspaceAddonOauthClientId: invalidCase.value,
+        });
+      }).toThrow(/Invalid workspaceAddonOauthClientId/);
+    }
+  });
+
   it("maintains structural parity between Pulumi.dev.yaml and Pulumi.prod.yaml", () => {
     const devPath = path.resolve(__dirname, "Pulumi.dev.yaml");
     const prodPath = path.resolve(__dirname, "Pulumi.prod.yaml");
@@ -450,6 +543,7 @@ describe("AppInfrastructure ComponentResource", () => {
     expect(devYaml.config["inc-io-docs-infra:repositoryName"]).toBe("inc-io-docs");
     expect(devYaml.config["inc-io-docs-infra:serviceName"]).toBe("inc-io-docs-dev");
     expect(devYaml.config["inc-io-docs-infra:invokerName"]).toBe("addon-invoker");
+    expect(devYaml.config["inc-io-docs-infra:minInstances"]).toBe(0);
 
     // Prod values
     expect(prodYaml.config["gcp:project"]).toBe("inc-io-docs-prod");
@@ -457,6 +551,71 @@ describe("AppInfrastructure ComponentResource", () => {
     expect(prodYaml.config["inc-io-docs-infra:repositoryName"]).toBe("inc-io-docs");
     expect(prodYaml.config["inc-io-docs-infra:serviceName"]).toBe("inc-io-docs-prod");
     expect(prodYaml.config["inc-io-docs-infra:invokerName"]).toBe("addon-invoker");
+    expect(prodYaml.config["inc-io-docs-infra:minInstances"]).toBe(0);
+  });
+
+  it("wires minInstances and required non-secret workspaceAddonOauthClientId through the Pulumi entrypoint", async () => {
+    const previousConfig = pulumi.runtime.allConfig();
+    try {
+      vi.resetModules();
+      const freshPulumiMissing = await import("@pulumi/pulumi");
+      registerPulumiMocks(freshPulumiMissing.runtime);
+      freshPulumiMissing.runtime.setAllConfig(
+        {
+          "gcp:project": "inc-io-docs-dev",
+          "gcp:region": "us-east4",
+          "inc-io-docs-infra:submittalCoverSheetTemplateId": "mock-submittal-cover-sheet-template-id",
+        },
+        ["inc-io-docs-infra:submittalCoverSheetTemplateId"]
+      );
+
+      await expect(import("./index")).rejects.toThrow(/workspaceAddonOauthClientId/);
+
+      vi.resetModules();
+      resources = {};
+      const freshPulumiConfigured = await import("@pulumi/pulumi");
+      registerPulumiMocks(freshPulumiConfigured.runtime);
+      freshPulumiConfigured.runtime.setAllConfig(
+        {
+          "gcp:project": "inc-io-docs-prod",
+          "gcp:region": "us-east4",
+          "inc-io-docs-infra:repositoryName": "inc-io-docs",
+          "inc-io-docs-infra:serviceName": "inc-io-docs-prod",
+          "inc-io-docs-infra:invokerName": "addon-invoker",
+          "inc-io-docs-infra:minInstances": "1",
+          "inc-io-docs-infra:submittalCoverSheetTemplateId": "mock-submittal-cover-sheet-template-id",
+          "inc-io-docs-infra:workspaceAddonOauthClientId": "9876543210-prod.apps.googleusercontent.com",
+        },
+        ["inc-io-docs-infra:submittalCoverSheetTemplateId"]
+      );
+
+      const entrypoint = await import("./index");
+      const serviceUrl = await new Promise<string>((resolve) =>
+        entrypoint.serviceUrl.apply(resolve)
+      );
+      expect(serviceUrl).toBe("https://inc-io-docs-prod-mock.a.run.app");
+
+      const runRes = Object.values(resources).find((r) =>
+        r.type.includes("cloudrunv2/service:Service")
+      );
+      expect(runRes).toBeDefined();
+      type ServiceTemplateShape = {
+        scaling?: { minInstanceCount?: number };
+        containers?: Array<{ envs?: Array<{ name: string; value: string }> }>;
+      };
+      const rawTemplate = runRes?.inputs.template as
+        | (ServiceTemplateShape & { value?: ServiceTemplateShape })
+        | undefined;
+      const template = rawTemplate?.value ?? rawTemplate;
+      expect(template?.scaling?.minInstanceCount).toBe(1);
+      expect(template?.containers?.[0]?.envs).toContainEqual({
+        name: "WORKSPACE_ADDON_OAUTH_CLIENT_ID",
+        value: "9876543210-prod.apps.googleusercontent.com",
+      });
+    } finally {
+      vi.resetModules();
+      pulumi.runtime.setAllConfig(previousConfig);
+    }
   });
 });
 

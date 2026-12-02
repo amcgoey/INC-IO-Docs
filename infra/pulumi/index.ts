@@ -10,7 +10,9 @@ const infra = new AppInfrastructure("app-infra", {
   runtimeAccountName: infraConfig.get("runtimeAccountName"),
   image: infraConfig.get("image"),
   port: infraConfig.getNumber("port"),
+  minInstances: infraConfig.getNumber("minInstances"),
   submittalCoverSheetTemplateId: infraConfig.requireSecret("submittalCoverSheetTemplateId"),
+  workspaceAddonOauthClientId: infraConfig.require("workspaceAddonOauthClientId"),
 });
 
 export const repositoryUrl = infra.repositoryUrl;
