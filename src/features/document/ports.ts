@@ -1,6 +1,5 @@
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
-import { Value } from '@sinclair/typebox/value';
-import type { TypeCheck } from '@sinclair/typebox/compiler';
+import { TypeCompiler, type TypeCheck } from '@sinclair/typebox/compiler';
 import {
   DocumentUiEventsSchema,
   SourceFileSchema,
@@ -257,6 +256,7 @@ export interface DocumentSchemaRegistryPort {
 export interface CompiledSchemaRegistryPort {
   initialize(): Promise<void>;
   get(key: string): TypeCheck<TSchema> | undefined;
+  getFieldValidator?(docTypeKey: string, fieldKey: string): TypeCheck<TSchema> | undefined;
 }
 
 export interface RawManifestProviderPort {
@@ -515,6 +515,8 @@ export const PrimaryTargetIdSchema = Type.String({
   pattern: '^.*\\S+.*$',
 });
 
+let compiledPrimaryTargetId: TypeCheck<typeof PrimaryTargetIdSchema> | undefined;
+
 export function validatePrimaryTargetId(
   targetId: unknown,
   callerName: string
@@ -522,7 +524,8 @@ export function validatePrimaryTargetId(
   if (targetId === undefined) {
     return undefined;
   }
-  if (!Value.Check(PrimaryTargetIdSchema, targetId)) {
+  compiledPrimaryTargetId ??= TypeCompiler.Compile(PrimaryTargetIdSchema);
+  if (!compiledPrimaryTargetId.Check(targetId)) {
     throw new Error(`${callerName}: primaryTargetId must be a non-empty string`);
   }
   return targetId as string;

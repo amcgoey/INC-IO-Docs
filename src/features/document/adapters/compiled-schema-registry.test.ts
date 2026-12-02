@@ -278,4 +278,111 @@ describe('CompiledSchemaRegistry', () => {
       expect(check?.Check({ status: 123 })).toBe(false);
     });
   });
+
+  describe('dynamic DocumentField validators (getFieldValidator)', () => {
+    const dynamicFieldDocType: DocumentType = {
+      key: 'submittal-ffe',
+      name: 'Submittal FF&E',
+      documentSchema: {
+        fields: [
+          {
+            key: 'title',
+            name: 'Title',
+            type: 'string',
+            required: true,
+          },
+          {
+            key: 'specTag',
+            name: 'Spec Tag',
+            type: 'string',
+            required: true,
+            pattern: '^[A-Z]{2}\\d{3}$',
+            options: {
+              source: 'specs',
+              key: 'key',
+              name: 'name',
+              allowUserInput: false,
+            },
+          },
+          {
+            key: 'optionalContact',
+            name: 'Optional Contact',
+            type: 'string',
+            required: false,
+            minLength: 3,
+            options: {
+              source: 'contacts',
+              key: 'key',
+              allowUserInput: true,
+            },
+          },
+          {
+            key: 'staticPriority',
+            name: 'Static Priority',
+            type: 'string',
+            required: true,
+            options: {
+              source: 'priorities',
+              key: 'code',
+              allowUserInput: false,
+            },
+          },
+        ],
+        options: {
+          priorities: [{ code: 'HIGH' }, { code: 'LOW' }],
+        },
+        optionSources: {
+          specs: { provider: 'document_log', properties: ['key', 'name'] },
+          contacts: { provider: 'google_drive', relativePath: 'Contacts' },
+        },
+      },
+    };
+
+    it('pre-compiles dynamic DocumentField validators on initialize() and returns undefined before initialize() or for non-dynamic/unknown fields', async () => {
+      const registry = new CompiledSchemaRegistry({
+        loadAll: vi.fn().mockResolvedValue([dynamicFieldDocType]),
+      });
+
+      expect(registry.getFieldValidator('submittal-ffe', 'specTag')).toBeUndefined();
+
+      await registry.initialize();
+
+      const specTagValidator = registry.getFieldValidator('submittal-ffe', 'specTag');
+      expect(specTagValidator).toBeDefined();
+      expect(specTagValidator?.Check('AC102')).toBe(true);
+      expect(specTagValidator?.Check('invalid')).toBe(false);
+      expect(specTagValidator?.Check(123)).toBe(false);
+      expect(specTagValidator?.Check(undefined)).toBe(false);
+
+      const optionalContactValidator = registry.getFieldValidator('submittal-ffe', 'optionalContact');
+      expect(optionalContactValidator).toBeDefined();
+      expect(optionalContactValidator?.Check('INC')).toBe(true);
+      expect(optionalContactValidator?.Check('ab')).toBe(false);
+      expect(optionalContactValidator?.Check(123)).toBe(false);
+
+      // Non-dynamic fields and unknown keys return undefined
+      expect(registry.getFieldValidator('submittal-ffe', 'title')).toBeUndefined();
+      expect(registry.getFieldValidator('submittal-ffe', 'staticPriority')).toBeUndefined();
+      expect(registry.getFieldValidator('submittal-ffe', 'missingField')).toBeUndefined();
+      expect(registry.getFieldValidator('unknown-doc', 'specTag')).toBeUndefined();
+    });
+
+    it('compiles dynamic DocumentField validators once at initialize() and never recompiles on getFieldValidator() or subsequent initialize()', async () => {
+      const compileSpy = vi.spyOn(TypeCompiler, 'Compile');
+      const registry = new CompiledSchemaRegistry({
+        loadAll: vi.fn().mockResolvedValue([dynamicFieldDocType]),
+      });
+
+      await registry.initialize();
+      // 1 docType schema + 2 dynamic fields ('specTag' and 'optionalContact')
+      expect(compileSpy).toHaveBeenCalledTimes(3);
+
+      const v1 = registry.getFieldValidator('submittal-ffe', 'specTag');
+      const v2 = registry.getFieldValidator('submittal-ffe', 'specTag');
+      expect(v1).toBe(v2);
+      await registry.initialize();
+
+      expect(compileSpy).toHaveBeenCalledTimes(3);
+    });
+  });
 });
