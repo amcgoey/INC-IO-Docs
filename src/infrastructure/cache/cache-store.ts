@@ -95,6 +95,7 @@ export class CacheStore {
   private evictions = 0;
   private lastReportedEvictions = 0;
   private invalidationEpoch = 0;
+  private readonly tagEpochs = new Map<string, number>();
 
   constructor(options?: CacheStoreOptions) {
     this.maxBytes = parseMaxBytes(options?.maxBytes);
@@ -178,6 +179,9 @@ export class CacheStore {
     }
 
     const tagSet = new Set(tags);
+    for (const tag of tagSet) {
+      this.tagEpochs.set(tag, this.invalidationEpoch);
+    }
     let evicted = 0;
 
     for (const [key, entry] of this.entries.entries()) {
@@ -198,6 +202,20 @@ export class CacheStore {
 
   getInvalidationEpoch(): number {
     return this.invalidationEpoch;
+  }
+
+  getInvalidationEpochForTags(tags?: readonly string[]): number {
+    if (!tags || tags.length === 0) {
+      return 0;
+    }
+    let maxEpoch = 0;
+    for (const tag of tags) {
+      const epoch = this.tagEpochs.get(tag) ?? 0;
+      if (epoch > maxEpoch) {
+        maxEpoch = epoch;
+      }
+    }
+    return maxEpoch;
   }
 
   getStats(): CacheStoreStats {

@@ -281,7 +281,7 @@ export class CacheSession {
     namespace: string,
     stats: CacheNamespaceStats
   ): Promise<DeepReadonly<T> | T> {
-    const epochBeforeLoad = this.store.getInvalidationEpoch();
+    const epochBeforeLoad = this.store.getInvalidationEpochForTags(options.tags);
     const pending = (async (): Promise<DeepReadonly<T> | T> => {
       const startedAt = performance.now();
       try {
@@ -310,7 +310,7 @@ export class CacheSession {
           return value;
         }
 
-        if (this.store.getInvalidationEpoch() !== epochBeforeLoad) {
+        if (this.store.getInvalidationEpochForTags(options.tags) !== epochBeforeLoad) {
           this.emitOperation(
             namespace,
             isRefresh ? 'bypass' : isNegative ? 'negative' : 'miss',

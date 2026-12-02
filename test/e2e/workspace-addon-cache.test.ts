@@ -966,4 +966,465 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace + SourceParser)', ()
     expect(bobTurn1.statusCode).toBe(200);
     expect(listFoldersSpy.mock.calls.length).toBe(callsAfterAliceTurn1 * 2);
   });
+
+  function buildProcessDocumentActionPayload(options: {
+    userIdToken: string;
+    userOAuthToken: string;
+  }) {
+    return {
+      authorizationEventObject: {
+        userOAuthToken: options.userOAuthToken,
+        userIdToken: options.userIdToken,
+      },
+      drive: {
+        selectedItems: [
+          {
+            id: 'drive-file-001',
+            title: 'Q4_Strategy_Plan.pdf',
+            mimeType: 'application/pdf',
+          },
+        ],
+      },
+      commonEventObject: {
+        parameters: {
+          action: 'processDocument',
+        },
+        formInputs: {
+          SelectDocumentSpaceType: {
+            stringInputs: { value: ['projects'] },
+          },
+          SelectFiles: {
+            stringInputs: { value: ['drive-file-001'] },
+          },
+          SelectDocumentSpace_projects: {
+            stringInputs: { value: ['Active Projects'] },
+          },
+          SelectDocumentType_projects: {
+            stringInputs: { value: ['Communication Project'] },
+          },
+          DocumentInfo_contact_communication_project: {
+            stringInputs: { value: ['Acme Corp'] },
+          },
+          DocumentInfo_date_communication_project: {
+            stringInputs: { value: ['260921'] },
+          },
+          DocumentInfo_direction_communication_project: {
+            stringInputs: { value: ['IN'] },
+          },
+          DocumentInfo_description_communication_project: {
+            stringInputs: { value: ['Cache Invalidation E2E'] },
+          },
+        },
+      },
+    };
+  }
+
+  async function warmAllDriveCachesForUser(
+    app: AppInstance,
+    listFoldersSpy: ReturnType<typeof vi.mocked<GoogleDriveClient['listFolders']>>,
+    options: { userIdToken: string; userOAuthToken: string }
+  ) {
+    listFoldersSpy.mockResolvedValue({
+      folders: [
+        { id: 'f-1', name: '1 Admin' },
+        { id: 'f-2', name: 'Communication' },
+        { id: 'f-3', name: 'Acme Corp' },
+      ],
+    });
+    await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/drive-items-selected',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDriveSelectedPayload(options),
+    });
+    await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSpaceSelectedActionPayload(options),
+    });
+  }
+
+  it('invalidates space-type, space, and file caches across all users on Workspace Addon processDocument success and partial failure', async () => {
+    const entries: CacheTelemetryLogEntry[] = [];
+    const logger = new CacheTelemetryLogger({
+      enabled: true,
+      sink: (entry) => entries.push(entry),
+    });
+    const app = buildApp(logger);
+    await app.initialize();
+
+    const listFoldersSpy = vi.mocked(GoogleDriveClient.prototype.listFolders);
+    const fetchSpacesSpy = vi.mocked(mockStorageAdapter.fetchSpaces);
+    const getFileSpy = vi.mocked(mockDriveContextClient.getFile);
+
+    // Warm all 3 Drive tag families for both alice and bob
+    await warmAllDriveCachesForUser(app, listFoldersSpy, {
+      userIdToken: 'token-alice',
+      userOAuthToken: 'ya29.alice-1',
+    });
+    await warmAllDriveCachesForUser(app, listFoldersSpy, {
+      userIdToken: 'token-alice',
+      userOAuthToken: 'ya29.alice-0',
+    });
+    await warmAllDriveCachesForUser(app, listFoldersSpy, {
+      userIdToken: 'token-bob',
+      userOAuthToken: 'ya29.bob-1',
+    });
+
+    const fetchSpacesBeforeMutation = fetchSpacesSpy.mock.calls.length;
+    const listFoldersBeforeMutation = listFoldersSpy.mock.calls.length;
+    const getFileBeforeMutation = getFileSpy.mock.calls.length;
+
+    // Confirm bob hits warm cache before mutation
+    await warmAllDriveCachesForUser(app, listFoldersSpy, {
+      userIdToken: 'token-bob',
+      userOAuthToken: 'ya29.bob-2',
+    });
+    expect(fetchSpacesSpy.mock.calls.length).toBe(fetchSpacesBeforeMutation);
+    expect(listFoldersSpy.mock.calls.length).toBe(listFoldersBeforeMutation);
+    expect(getFileSpy.mock.calls.length).toBe(getFileBeforeMutation);
+
+    // 1. Success mutation by alice invalidates all 3 tag families instance-wide
+    vi.mocked(mockDocumentService.processDocument).mockResolvedValueOnce({
+      success: true,
+      workflowName: 'file_communication',
+      data: {
+        type: 'communication-project',
+        data: {},
+        space: {
+          id: 'space-projects-1',
+          name: 'Active Projects',
+          typeId: 'projects',
+          abstractStorageId: 'folder-projects-1',
+        },
+        sourceFiles: [{ id: 'drive-file-001' }],
+      },
+      activities: [],
+      outputs: [],
+      stepResults: [
+        {
+          stepId: 'step1',
+          activityType: 'MOVE_FILE',
+          output: {
+            success: true,
+            files: [{ id: 'drive-file-001', name: 'Q4_Strategy_Plan.pdf' }],
+          },
+        },
+      ],
+      files: [{ id: 'drive-file-001', name: 'Q4_Strategy_Plan.pdf' }],
+    });
+
+    const processRes = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildProcessDocumentActionPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-2',
+      }),
+    });
+    expect(processRes.statusCode).toBe(200);
+
+    const turnSummaries = entries.filter((e) => e.event === 'cache_turn_summary');
+    const lastSummary = turnSummaries[turnSummaries.length - 1];
+    expect(lastSummary).toMatchObject({
+      event: 'cache_turn_summary',
+      actionName: 'processDocument',
+    });
+    if (lastSummary?.event === 'cache_turn_summary') {
+      expect(lastSummary.invalidatedTagPrefixes).toEqual(
+        expect.arrayContaining(['space-type:', 'space:', 'file:'])
+      );
+      expect(lastSummary.invalidatedTagsCount).toBeGreaterThanOrEqual(4);
+    }
+
+    // Bob's next turn must miss all 3 tag families and re-fetch upstream
+    await warmAllDriveCachesForUser(app, listFoldersSpy, {
+      userIdToken: 'token-bob',
+      userOAuthToken: 'ya29.bob-3',
+    });
+    expect(fetchSpacesSpy.mock.calls.length).toBeGreaterThan(fetchSpacesBeforeMutation);
+    expect(listFoldersSpy.mock.calls.length).toBeGreaterThan(listFoldersBeforeMutation);
+    expect(getFileSpy.mock.calls.length).toBeGreaterThan(getFileBeforeMutation);
+
+    // 2. Partial failure (success: false after Step 1 mutation) also invalidates bob's re-warmed cache
+    const fetchSpacesBeforePartial = fetchSpacesSpy.mock.calls.length;
+    const listFoldersBeforePartial = listFoldersSpy.mock.calls.length;
+    const getFileBeforePartial = getFileSpy.mock.calls.length;
+
+    vi.mocked(mockDocumentService.processDocument).mockResolvedValueOnce({
+      success: false,
+      errors: ['Step 2 log write failed'],
+      workflowName: 'file_communication',
+      stepResults: [
+        {
+          stepId: 'step1',
+          activityType: 'MOVE_FILE',
+          output: {
+            success: true,
+            files: [{ id: 'drive-file-001', name: 'Moved.pdf' }],
+          },
+        },
+      ],
+    });
+
+    const partialRes = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildProcessDocumentActionPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-3',
+      }),
+    });
+    expect(partialRes.statusCode).toBe(200);
+
+    await warmAllDriveCachesForUser(app, listFoldersSpy, {
+      userIdToken: 'token-bob',
+      userOAuthToken: 'ya29.bob-4',
+    });
+    expect(fetchSpacesSpy.mock.calls.length).toBeGreaterThan(fetchSpacesBeforePartial);
+    expect(listFoldersSpy.mock.calls.length).toBeGreaterThan(listFoldersBeforePartial);
+    expect(getFileSpy.mock.calls.length).toBeGreaterThan(getFileBeforePartial);
+  });
+
+  it('invalidates on post-dispatch throws and skips pre-workflow validation no-ops across Workspace Addon and POST /documents', async () => {
+    const entries: CacheTelemetryLogEntry[] = [];
+    const logger = new CacheTelemetryLogger({
+      enabled: true,
+      sink: (entry) => entries.push(entry),
+    });
+    const app = buildApp(logger);
+    await app.initialize();
+
+    const listFoldersSpy = vi.mocked(GoogleDriveClient.prototype.listFolders);
+    const fetchSpacesSpy = vi.mocked(mockStorageAdapter.fetchSpaces);
+    const getFileSpy = vi.mocked(mockDriveContextClient.getFile);
+
+    await warmAllDriveCachesForUser(app, listFoldersSpy, {
+      userIdToken: 'token-alice',
+      userOAuthToken: 'ya29.alice-0',
+    });
+    await warmAllDriveCachesForUser(app, listFoldersSpy, {
+      userIdToken: 'token-bob',
+      userOAuthToken: 'ya29.bob-1',
+    });
+
+    const fetchSpacesWarm = fetchSpacesSpy.mock.calls.length;
+    const listFoldersWarm = listFoldersSpy.mock.calls.length;
+    const getFileWarm = getFileSpy.mock.calls.length;
+
+    // 1. Pre-workflow validation no-op via Workspace Addon (no workflowName, no stepResults, no files)
+    vi.mocked(mockDocumentService.processDocument).mockResolvedValueOnce({
+      success: false,
+      errors: ['Missing required field'],
+    });
+    await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildProcessDocumentActionPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-1',
+      }),
+    });
+
+    // Bob still gets cache hits
+    await warmAllDriveCachesForUser(app, listFoldersSpy, {
+      userIdToken: 'token-bob',
+      userOAuthToken: 'ya29.bob-2',
+    });
+    expect(fetchSpacesSpy.mock.calls.length).toBe(fetchSpacesWarm);
+    expect(listFoldersSpy.mock.calls.length).toBe(listFoldersWarm);
+    expect(getFileSpy.mock.calls.length).toBe(getFileWarm);
+    expect(entries.filter((e) => e.event === 'cache_invalidation')).toHaveLength(0);
+
+    // 2. Post-dispatch throw on injected options.documentService invalidates bob's cache
+    vi.mocked(mockDocumentService.processDocument).mockRejectedValueOnce(
+      new Error('Drive API 503 after file move')
+    );
+    const throwRes = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildProcessDocumentActionPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-2',
+      }),
+    });
+    expect(throwRes.statusCode).toBe(200);
+
+    await warmAllDriveCachesForUser(app, listFoldersSpy, {
+      userIdToken: 'token-bob',
+      userOAuthToken: 'ya29.bob-3',
+    });
+    expect(fetchSpacesSpy.mock.calls.length).toBeGreaterThan(fetchSpacesWarm);
+    expect(listFoldersSpy.mock.calls.length).toBeGreaterThan(listFoldersWarm);
+    expect(getFileSpy.mock.calls.length).toBeGreaterThan(getFileWarm);
+
+    // 3. POST /documents with injected documentService emits INFO cache_invalidation log and invalidates bob
+    const fetchSpacesBeforePost = fetchSpacesSpy.mock.calls.length;
+    const listFoldersBeforePost = listFoldersSpy.mock.calls.length;
+    const getFileBeforePost = getFileSpy.mock.calls.length;
+
+    vi.mocked(mockDocumentService.processDocument).mockResolvedValueOnce({
+      success: true,
+      workflowName: 'file_communication',
+      data: {
+        type: 'communication-project',
+        data: {},
+        space: {
+          id: 'space-projects-1',
+          name: 'Active Projects',
+          typeId: 'projects',
+          abstractStorageId: 'folder-projects-1',
+        },
+        sourceFiles: [{ id: 'drive-file-001' }],
+      },
+      activities: [],
+      outputs: [],
+      files: [{ id: 'drive-file-001', name: 'Filed.pdf' }],
+    });
+
+    const postDocRes = await app.server.inject({
+      method: 'POST',
+      url: '/documents',
+      payload: {
+        type: 'communication-project',
+        data: {},
+        space: {
+          id: 'space-projects-1',
+          name: 'Active Projects',
+          typeId: 'projects',
+          abstractStorageId: 'folder-projects-1',
+        },
+        sourceFiles: [{ id: 'drive-file-001' }],
+      },
+    });
+    expect(postDocRes.statusCode).toBe(200);
+
+    const invalidationLogs = entries.filter((e) => e.event === 'cache_invalidation');
+    expect(invalidationLogs).toHaveLength(1);
+    expect(invalidationLogs[0]).toMatchObject({
+      severity: 'INFO',
+      event: 'cache_invalidation',
+      source: 'POST /documents',
+    });
+    if (invalidationLogs[0]?.event === 'cache_invalidation') {
+      expect(invalidationLogs[0].invalidatedTagPrefixes).toEqual(
+        expect.arrayContaining(['space-type:', 'space:', 'file:'])
+      );
+      expect(invalidationLogs[0].evictedEntries).toBeGreaterThan(0);
+    }
+
+    await warmAllDriveCachesForUser(app, listFoldersSpy, {
+      userIdToken: 'token-bob',
+      userOAuthToken: 'ya29.bob-4',
+    });
+    expect(fetchSpacesSpy.mock.calls.length).toBeGreaterThan(fetchSpacesBeforePost);
+    expect(listFoldersSpy.mock.calls.length).toBeGreaterThan(listFoldersBeforePost);
+    expect(getFileSpy.mock.calls.length).toBeGreaterThan(getFileBeforePost);
+  });
+
+  it('invalidates on factory-created DocumentService post-dispatch throw and skips pre-workflow validation no-op on POST /documents', async () => {
+    const entries: CacheTelemetryLogEntry[] = [];
+    const logger = new CacheTelemetryLogger({
+      enabled: true,
+      sink: (entry) => entries.push(entry),
+    });
+
+    const app = createApp({
+      manifestProvider,
+      authVerifier: mockAuthVerifier,
+      userIdTokenVerifier: mockUserIdTokenVerifier,
+      storageAdapter: mockStorageAdapter,
+      driveService: mockDriveService,
+      driveContextClient: mockDriveContextClient,
+      cacheTelemetryLogger: logger,
+    });
+    await app.initialize();
+
+    const listFoldersSpy = vi.mocked(GoogleDriveClient.prototype.listFolders);
+    const fetchSpacesSpy = vi.mocked(mockStorageAdapter.fetchSpaces);
+    const getFileSpy = vi.mocked(mockDriveContextClient.getFile);
+
+    await warmAllDriveCachesForUser(app, listFoldersSpy, {
+      userIdToken: 'token-alice',
+      userOAuthToken: 'ya29.alice-0',
+    });
+    await warmAllDriveCachesForUser(app, listFoldersSpy, {
+      userIdToken: 'token-bob',
+      userOAuthToken: 'ya29.bob-1',
+    });
+
+    const fetchSpacesWarm = fetchSpacesSpy.mock.calls.length;
+    const listFoldersWarm = listFoldersSpy.mock.calls.length;
+    const getFileWarm = getFileSpy.mock.calls.length;
+
+    // 1. Pre-workflow validation no-op on POST /documents (missing required fields)
+    const invalidRes = await app.server.inject({
+      method: 'POST',
+      url: '/documents',
+      payload: {
+        type: 'communication-project',
+        data: {},
+        space: {
+          id: 'space-projects-1',
+          name: 'Active Projects',
+          typeId: 'projects',
+          abstractStorageId: 'folder-projects-1',
+        },
+        sourceFiles: [{ id: 'drive-file-001' }],
+      },
+    });
+    expect(invalidRes.statusCode).toBe(400);
+    expect(entries.filter((e) => e.event === 'cache_invalidation')).toHaveLength(0);
+
+    await warmAllDriveCachesForUser(app, listFoldersSpy, {
+      userIdToken: 'token-bob',
+      userOAuthToken: 'ya29.bob-2',
+    });
+    expect(fetchSpacesSpy.mock.calls.length).toBe(fetchSpacesWarm);
+    expect(listFoldersSpy.mock.calls.length).toBe(listFoldersWarm);
+    expect(getFileSpy.mock.calls.length).toBe(getFileWarm);
+
+    // 2. Factory-created DocumentService executes activity dispatch and fails
+    vi.mocked(mockDriveService.resolveFolderPath).mockRejectedValueOnce(
+      new Error('Drive 500 during MOVE_FILE')
+    );
+
+    const validPayload = {
+      type: 'communication-project',
+      data: {
+        contact: 'Acme Corp',
+        date: '260921',
+        direction: 'IN',
+        description: 'Factory Invalidation',
+      },
+      space: {
+        id: 'space-projects-1',
+        name: 'Active Projects',
+        typeId: 'projects',
+        abstractStorageId: 'folder-projects-1',
+      },
+      sourceFiles: [{ id: 'drive-file-001' }],
+    };
+
+    const failedWorkflowRes = await app.server.inject({
+      method: 'POST',
+      url: '/documents?eventName=onSubmit',
+      payload: validPayload,
+    });
+    expect(failedWorkflowRes.statusCode).toBe(400);
+    expect(entries.filter((e) => e.event === 'cache_invalidation')).toHaveLength(1);
+
+    await warmAllDriveCachesForUser(app, listFoldersSpy, {
+      userIdToken: 'token-bob',
+      userOAuthToken: 'ya29.bob-3',
+    });
+    expect(fetchSpacesSpy.mock.calls.length).toBeGreaterThan(fetchSpacesWarm);
+    expect(listFoldersSpy.mock.calls.length).toBeGreaterThan(listFoldersWarm);
+    expect(getFileSpy.mock.calls.length).toBeGreaterThan(getFileWarm);
+  });
 });

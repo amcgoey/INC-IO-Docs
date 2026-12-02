@@ -257,6 +257,8 @@ export function createApp(options?: AppOptions): AppInstance {
       ];
     },
     ...(options?.lookupTimeoutMs !== undefined ? { lookupTimeoutMs: options.lookupTimeoutMs } : {}),
+    cacheStore: cacheWiring.store,
+    cacheTelemetryLogger: cacheWiring.telemetryLogger,
   });
 
   const appBaseUrl = options?.appBaseUrl ?? process.env.APP_BASE_URL;
