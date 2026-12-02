@@ -24,6 +24,15 @@ import { GoogleDocsClient, type GoogleDocsClientOptions } from '../src/infrastru
 import { GoogleSheetsClient, type GoogleSheetsClientOptions } from '../src/infrastructure/sheets';
 import { AppManifestProvider } from '../src/infrastructure/manifest/app-manifest-provider';
 import { ManifestUiAdapter } from '../src/features/schema-driven-ui/adapters/manifest.adapter';
+import { EnvTemplateRegistryAdapter } from '../src/features/document/adapters/env-template-registry.adapter';
+import { ManifestLookupSchemaAdapter } from '../src/features/lookup-options/adapters/manifest-lookup-schema.adapter';
+import { DocumentSpaceManifestRegistryAdapter } from '../src/features/document-space/adapters/document-space-manifest-registry';
+import { ManifestAdapter as UiProcessManifestAdapter } from '../src/features/ui-process-manager/adapters/manifest.adapter';
+import { DocumentService } from '../src/features/document/domain';
+import { DocumentSpaceService } from '../src/features/document-space/domain';
+import { LookupOptionsService } from '../src/features/lookup-options/domain';
+import { SchemaDrivenUiService } from '../src/features/schema-driven-ui/domain';
+import { WorkspaceAddonAdapter } from '../src/features/ui-process-manager/adapters/workspace-addon.adapter';
 import { getDocumentInfoWidgetName } from '../src/features/schema-driven-ui/blocks/document-info';
 import {
   getDocumentSpaceWidgetName,
@@ -3259,6 +3268,308 @@ describe('App integration tests', () => {
       } finally {
         parseSpy.mockRestore();
         validateSpy.mockRestore();
+      }
+    });
+
+    it('hydrates all singleton registry handles and shared HandlebarsAdapter via app.initialize() and reuses them across requests while per-request services remain fresh (#465)', async () => {
+      const manifestPath = path.resolve(__dirname, '../assets/manifest.json');
+      const { sheetsClient } = createSubmittalOptionTablesSheetsMock(manifestPath);
+
+      const templateInitSpy = vi.spyOn(EnvTemplateRegistryAdapter.prototype, 'initialize');
+      const lookupInitSpy = vi.spyOn(ManifestLookupSchemaAdapter.prototype, 'initialize');
+      const uiManifestInitSpy = vi.spyOn(ManifestUiAdapter.prototype, 'initialize');
+      const spaceInitSpy = vi.spyOn(DocumentSpaceManifestRegistryAdapter.prototype, 'initialize');
+      const uiProcessInitSpy = vi.spyOn(UiProcessManifestAdapter.prototype, 'initialize');
+
+      const seenLookupPorts = new Set<ManifestLookupSchemaAdapter>();
+      const origLookupGet = ManifestLookupSchemaAdapter.prototype.getDocumentSchema;
+      const lookupGetSpy = vi
+        .spyOn(ManifestLookupSchemaAdapter.prototype, 'getDocumentSchema')
+        .mockImplementation(function (this: ManifestLookupSchemaAdapter, key: string) {
+          seenLookupPorts.add(this);
+          return origLookupGet.call(this, key);
+        });
+
+      const seenUiAdapters = new Set<ManifestUiAdapter>();
+      const origUiGet = ManifestUiAdapter.prototype.getUiSchema;
+      const uiGetSpy = vi
+        .spyOn(ManifestUiAdapter.prototype, 'getUiSchema')
+        .mockImplementation(function (this: ManifestUiAdapter, key: string) {
+          seenUiAdapters.add(this);
+          return origUiGet.call(this, key);
+        });
+
+      const seenSpaceRegistries = new Set<DocumentSpaceManifestRegistryAdapter>();
+      const origSpaceGet = DocumentSpaceManifestRegistryAdapter.prototype.getDocumentSpaceTypes;
+      const spaceGetSpy = vi
+        .spyOn(DocumentSpaceManifestRegistryAdapter.prototype, 'getDocumentSpaceTypes')
+        .mockImplementation(function (this: DocumentSpaceManifestRegistryAdapter) {
+          seenSpaceRegistries.add(this);
+          return origSpaceGet.call(this);
+        });
+
+      const seenUiProcessPorts = new Set<UiProcessManifestAdapter>();
+      const origUiProcessGet = UiProcessManifestAdapter.prototype.getDocumentTypeSchemas;
+      const uiProcessGetSpy = vi
+        .spyOn(UiProcessManifestAdapter.prototype, 'getDocumentTypeSchemas')
+        .mockImplementation(function (this: UiProcessManifestAdapter, key: string) {
+          seenUiProcessPorts.add(this);
+          return origUiProcessGet.call(this, key);
+        });
+
+      const seenHandlebars = new Set<HandlebarsAdapter>();
+      const origEval = HandlebarsAdapter.prototype.evaluate;
+      const evalSpy = vi
+        .spyOn(HandlebarsAdapter.prototype, 'evaluate')
+        .mockImplementation(function (this: HandlebarsAdapter, tpl: string, ctx: Record<string, unknown>) {
+          seenHandlebars.add(this);
+          return origEval.call(this, tpl, ctx);
+        });
+
+      const seenDocServices = new Set<DocumentService>();
+      const seenTemplateRegistries = new Set<unknown>();
+      const origProcessDoc = DocumentService.prototype.processDocument;
+      const docProcessSpy = vi
+        .spyOn(DocumentService.prototype, 'processDocument')
+        .mockImplementation(function (this: DocumentService, ...args: Parameters<DocumentService['processDocument']>) {
+          seenDocServices.add(this);
+          seenTemplateRegistries.add(
+            (this as unknown as { templateRegistry?: unknown }).templateRegistry
+          );
+          return origProcessDoc.apply(this, args);
+        });
+
+      const seenSpaceServices = new Set<DocumentSpaceService>();
+      const origSpaceCollection = DocumentSpaceService.prototype.getCollection;
+      const spaceCollectionSpy = vi
+        .spyOn(DocumentSpaceService.prototype, 'getCollection')
+        .mockImplementation(function (this: DocumentSpaceService, typeId: string) {
+          seenSpaceServices.add(this);
+          return origSpaceCollection.call(this, typeId);
+        });
+
+      const seenLookupServices = new Set<LookupOptionsService>();
+      const origValidateDynamic = LookupOptionsService.prototype.validateFields;
+      const lookupValidateSpy = vi
+        .spyOn(LookupOptionsService.prototype, 'validateFields')
+        .mockImplementation(function (
+          this: LookupOptionsService,
+          ...args: Parameters<LookupOptionsService['validateFields']>
+        ) {
+          seenLookupServices.add(this);
+          return origValidateDynamic.apply(this, args);
+        });
+
+      const seenUiServices = new Set<SchemaDrivenUiService>();
+      const origGenerateView = SchemaDrivenUiService.prototype.generateView;
+      const uiGenerateSpy = vi
+        .spyOn(SchemaDrivenUiService.prototype, 'generateView')
+        .mockImplementation(function (
+          this: SchemaDrivenUiService,
+          ...args: Parameters<SchemaDrivenUiService['generateView']>
+        ) {
+          seenUiServices.add(this);
+          return origGenerateView.apply(this, args);
+        });
+
+      const seenWorkspaceAdapters = new Set<WorkspaceAddonAdapter>();
+      const origProcessUiEvent = WorkspaceAddonAdapter.prototype.processUiEvent;
+      const workspaceEventSpy = vi
+        .spyOn(WorkspaceAddonAdapter.prototype, 'processUiEvent')
+        .mockImplementation(function (
+          this: WorkspaceAddonAdapter,
+          ...args: Parameters<WorkspaceAddonAdapter['processUiEvent']>
+        ) {
+          seenWorkspaceAdapters.add(this);
+          return origProcessUiEvent.apply(this, args);
+        });
+
+      vi.spyOn(GoogleDriveClient.prototype, 'searchFiles').mockResolvedValue([
+        {
+          id: 'ffe-log-wiring-1',
+          name: 'Active Projects Document Log',
+          mimeType: 'application/vnd.google-apps.spreadsheet',
+        },
+      ]);
+      vi.spyOn(GoogleDriveClient.prototype, 'getFile').mockResolvedValue({
+        id: 'drive-file-wiring-1',
+        name: 'CG104-0 Berman Falk.pdf',
+        mimeType: 'application/pdf',
+        parents: ['root'],
+        webViewLink: 'https://drive.google.com/file/d/drive-file-wiring-1/view',
+      });
+      vi.spyOn(GoogleDriveClient.prototype, 'resolveFolderPath').mockResolvedValue({
+        id: 'resolved-folder-wiring-1',
+        name: 'CG104',
+        parents: ['root'],
+      });
+      vi.spyOn(GoogleDriveClient.prototype, 'findOrCreateFolder').mockResolvedValue({
+        id: 'resolved-folder-wiring-1',
+        name: 'CG104',
+        parents: ['root'],
+      });
+      vi.spyOn(GoogleDriveClient.prototype, 'move').mockResolvedValue({
+        id: 'drive-file-wiring-1',
+        name: 'CG104-0 Berman Falk - 260921 INC_REF.pdf',
+        parents: ['resolved-folder-wiring-1'],
+        webViewLink: 'https://drive.google.com/file/d/drive-file-wiring-1/view',
+      });
+      vi.spyOn(GoogleDriveClient.prototype, 'rename').mockResolvedValue({
+        id: 'drive-file-wiring-1',
+        name: 'CG104-0 Berman Falk - 260921 INC_REF.pdf',
+        parents: ['resolved-folder-wiring-1'],
+        webViewLink: 'https://drive.google.com/file/d/drive-file-wiring-1/view',
+      });
+
+      const rawManifestCallsAtBoot = vi.spyOn(AppManifestProvider.prototype, 'getRawManifest');
+      const readSchemaCallsAtBoot = vi.spyOn(AppManifestProvider.prototype, 'readParsedSchema');
+
+      try {
+        const app = createApp({
+          manifestPath,
+          skipSpaceValidation: true,
+          authVerifier: {
+            verifyToken: vi.fn().mockResolvedValue({
+              isValid: true,
+              payload: { email: 'user@inc.nyc', sub: 'user-1' },
+            }),
+          },
+          storageAdapter: {
+            fetchSpaces: vi.fn().mockResolvedValue([
+              {
+                id: 'space-1',
+                name: 'Active Projects',
+                typeId: 'projects',
+                abstractStorageId: 'drive-1',
+              },
+            ]),
+            resolveStorageLocation: vi.fn().mockResolvedValue({
+              provider: 'google_drive',
+              abstractStorageId: 'drive-1',
+            }),
+          },
+          sheetsClient,
+        });
+
+        expect(templateInitSpy).not.toHaveBeenCalled();
+        expect(lookupInitSpy).not.toHaveBeenCalled();
+        expect(uiManifestInitSpy).not.toHaveBeenCalled();
+        expect(spaceInitSpy).not.toHaveBeenCalled();
+        expect(uiProcessInitSpy).not.toHaveBeenCalled();
+
+        await app.initialize();
+
+        expect(templateInitSpy).toHaveBeenCalledTimes(1);
+        expect(lookupInitSpy).toHaveBeenCalledTimes(1);
+        expect(uiManifestInitSpy).toHaveBeenCalledTimes(1);
+        expect(spaceInitSpy).toHaveBeenCalledTimes(1);
+        expect(uiProcessInitSpy).toHaveBeenCalledTimes(1);
+
+        const rawCallsAfterBoot = rawManifestCallsAtBoot.mock.calls.length;
+        const schemaCallsAfterBoot = readSchemaCallsAtBoot.mock.calls.length;
+        expect(rawCallsAfterBoot).toBeGreaterThan(0);
+        expect(schemaCallsAfterBoot).toBeGreaterThan(0);
+
+        const buildPayload = () => ({
+          authorizationEventObject: { userOAuthToken: 'ya29.token' },
+          drive: { selectedItems: [{ id: 'drive-file-wiring-1', title: 'CG104-0 Berman Falk.pdf' }] },
+          commonEventObject: {
+            hostApp: 'DRIVE',
+            parameters: { action: 'processDocument' },
+            formInputs: {
+              SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
+              [getDocumentSpaceWidgetName('projects')]: {
+                stringInputs: { value: ['Active Projects'] },
+              },
+              [getDocumentTypeWidgetName('projects')]: {
+                stringInputs: { value: ['submittal-ffe'] },
+              },
+              SelectFiles: { stringInputs: { value: ['drive-file-wiring-1'] } },
+              [getDocumentInfoWidgetName('status', 'submittal-ffe')]: {
+                stringInputs: { value: ['Open'] },
+              },
+              [getDocumentInfoWidgetName('specTag', 'submittal-ffe')]: {
+                stringInputs: { value: ['CG104'] },
+              },
+              [getDocumentInfoWidgetName('revision', 'submittal-ffe')]: {
+                stringInputs: { value: ['0'] },
+              },
+              [getDocumentInfoWidgetName('specTitle', 'submittal-ffe')]: {
+                stringInputs: { value: ['BED - KING'] },
+              },
+              [getDocumentInfoWidgetName('vendor', 'submittal-ffe')]: {
+                stringInputs: { value: ['BM'] },
+              },
+              [getDocumentInfoWidgetName('date', 'submittal-ffe')]: {
+                stringInputs: { value: ['260921'] },
+              },
+              [getDocumentInfoWidgetName('contact', 'submittal-ffe')]: {
+                stringInputs: { value: ['INC'] },
+              },
+              [getDocumentInfoWidgetName('action', 'submittal-ffe')]: {
+                stringInputs: { value: ['REF'] },
+              },
+            },
+          },
+        });
+
+        const res1 = await app.server.inject({
+          method: 'POST',
+          url: '/workspace/action',
+          headers: { authorization: 'Bearer valid-jwt' },
+          payload: buildPayload(),
+        });
+        expect(res1.statusCode).toBe(200);
+
+        const res2 = await app.server.inject({
+          method: 'POST',
+          url: '/workspace/action',
+          headers: { authorization: 'Bearer valid-jwt' },
+          payload: buildPayload(),
+        });
+        expect(res2.statusCode).toBe(200);
+
+        // All singleton registries and shared HandlebarsAdapter hydrated once and reused across requests
+        expect(templateInitSpy).toHaveBeenCalledTimes(1);
+        expect(lookupInitSpy).toHaveBeenCalledTimes(1);
+        expect(uiManifestInitSpy).toHaveBeenCalledTimes(1);
+        expect(spaceInitSpy).toHaveBeenCalledTimes(1);
+        // uiProcessManifestPort.initialize() is idempotent across lazy-guard calls; zero extra manifest reads occur
+        expect(rawManifestCallsAtBoot).toHaveBeenCalledTimes(rawCallsAfterBoot);
+        expect(readSchemaCallsAtBoot).toHaveBeenCalledTimes(schemaCallsAfterBoot);
+
+        expect(seenTemplateRegistries.size).toBe(1);
+        expect(seenTemplateRegistries.has(app.templateRegistry)).toBe(true);
+        expect(seenLookupPorts.size).toBe(1);
+        expect(seenUiAdapters.size).toBe(1);
+        expect(seenSpaceRegistries.size).toBe(1);
+        expect(seenUiProcessPorts.size).toBe(1);
+        expect(seenHandlebars.size).toBe(1);
+
+        // Per-request services remain fresh per request
+        expect(seenDocServices.size).toBe(2);
+        expect(seenSpaceServices.size).toBe(2);
+        expect(seenLookupServices.size).toBe(2);
+        expect(seenUiServices.size).toBe(2);
+        expect(seenWorkspaceAdapters.size).toBe(2);
+      } finally {
+        templateInitSpy.mockRestore();
+        lookupInitSpy.mockRestore();
+        uiManifestInitSpy.mockRestore();
+        spaceInitSpy.mockRestore();
+        uiProcessInitSpy.mockRestore();
+        lookupGetSpy.mockRestore();
+        uiGetSpy.mockRestore();
+        spaceGetSpy.mockRestore();
+        uiProcessGetSpy.mockRestore();
+        evalSpy.mockRestore();
+        docProcessSpy.mockRestore();
+        spaceCollectionSpy.mockRestore();
+        lookupValidateSpy.mockRestore();
+        uiGenerateSpy.mockRestore();
+        workspaceEventSpy.mockRestore();
+        rawManifestCallsAtBoot.mockRestore();
+        readSchemaCallsAtBoot.mockRestore();
       }
     });
   });
