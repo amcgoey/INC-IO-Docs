@@ -233,7 +233,7 @@ export function normalizeCompactAlnumCandidate(candidate: string): string | unde
 }
 
 const REVISION_MARKER_REGEX =
-  /(?<=^|[\s_.-])(?:(v|ver\.?|version)[\s_.-]*(\d+)(?:\.(\d+))?|(rev\.?|revision)(?:[\s_.-]*(\d{1,2})|[\s_.-]+(\d{1,2}[A-Za-z]?|[A-Za-z]\d{0,2}))|(r)(?:[\s_.]*(\d{1,2})|[\s_.]+([A-Za-z])))(?![A-Za-z0-9]|\.\d)/gi;
+  /(?<=^|[\s_./-])(?:(v|ver\.?|version)[\s_.-]*(\d+)(?:\.(\d+))?|(rev\.?|revision)(?:[\s_.-]*(\d{1,3})|[\s_.-]+(\d{1,3}[A-Za-z]?|[A-Za-z]\d{0,3}))|(r)(?:[\s_.]*(\d{1,3})|[\s_.]+([A-Za-z])))(?![A-Za-z0-9]|\.\d)/gi;
 
 function normalizeRevisionCandidate(candidate: string): string | undefined {
   const trimmed = candidate.trim();
@@ -241,9 +241,9 @@ function normalizeRevisionCandidate(candidate: string): string | undefined {
     return undefined;
   }
 
-  // Tight code-suffix token (e.g. "-A", "A", "-0", "0", "-R", "R", "-12", "12")
-  if (/^-?(?:\d{1,2}|[A-Za-z])$/.test(trimmed)) {
-    return trimmed.startsWith('-') ? trimmed.slice(1) : trimmed;
+  // Tight code-suffix token (e.g. "-A", ".1", "/A", "001", "-12", "12")
+  if (/^[-./]?(?:\d{1,3}|[A-Za-z])$/.test(trimmed)) {
+    return /^[-./]/.test(trimmed) ? trimmed.slice(1) : trimmed;
   }
 
   for (const match of trimmed.matchAll(REVISION_MARKER_REGEX)) {

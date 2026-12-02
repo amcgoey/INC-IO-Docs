@@ -4596,6 +4596,111 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
         }
       });
 
+      it('normalizes dot/slash/3-digit revision tokens (.1, .0, .01, .001, .A, /1, /A, -001, R001, Rev 001) and rejects .2026, /2026, -2026, .11.15, /11/26, .2.3', async () => {
+        const registry = {
+          initialize: vi.fn(),
+          getParseSchema: vi.fn().mockResolvedValue({
+            extractors: [
+              {
+                source: 'drive' as const,
+                fields: {
+                  revision: { from: 'drive.fileNameStem' as const, normalize: 'revision' as const },
+                },
+              },
+            ],
+          }),
+          getTargetSchema: vi.fn().mockResolvedValue({
+            fields: [{ key: 'revision', type: 'string', minLength: 1 }],
+          }),
+        };
+
+        const markerCases: Array<{ name: string; expected: string | undefined }> = [
+          { name: '083113-001_R001_Access_Door.pdf', expected: '001' },
+          { name: '083113-001_Rev 001_Access_Door.pdf', expected: '001' },
+          { name: '083113-001/R1_Access_Door.pdf', expected: '1' },
+          { name: '083113-001.Rev 001_Access_Door.pdf', expected: '001' },
+          { name: '083113-001.2026.pdf', expected: undefined },
+          { name: '083113-001/2026.pdf', expected: undefined },
+          { name: '083113-001-2026.pdf', expected: undefined },
+          { name: '083113-001.11.15.pdf', expected: undefined },
+          { name: '083113-001/11/26.pdf', expected: undefined },
+          { name: '083113-001.2.3.pdf', expected: undefined },
+        ];
+
+        for (const c of markerCases) {
+          const drivePort: DriveSourceContextPort = {
+            getItemHierarchy: vi.fn().mockResolvedValue({
+              item: { id: 'f-rev-dot', name: c.name, mimeType: 'application/pdf' },
+              ancestors: [],
+            }),
+          };
+          const service = new SourceParserService(drivePort, mockSpaceConfigPort, {
+            parseSchemaRegistry: registry,
+          });
+          const res = await service.extractFields({
+            documentTypeKey: 'submittal-arch',
+            context: { items: [{ id: 'f-rev-dot' }] },
+          });
+          expect(res.fields.revision, c.name).toBe(c.expected);
+        }
+
+        const suffixRegistry = {
+          initialize: vi.fn(),
+          getParseSchema: vi.fn().mockResolvedValue({
+            extractors: [
+              {
+                source: 'drive' as const,
+                fields: {
+                  revision: {
+                    from: 'drive.fileNameStem' as const,
+                    pattern: '\\d{6}-\\d{1,3}([-./](?:\\d{1,3}|[A-Za-z]))(?![A-Za-z0-9]|[-./]\\d)',
+                    group: 1,
+                    normalize: 'revision' as const,
+                  },
+                },
+              },
+            ],
+          }),
+          getTargetSchema: vi.fn().mockResolvedValue({
+            fields: [{ key: 'revision', type: 'string', minLength: 1 }],
+          }),
+        };
+
+        const suffixCases: Array<{ name: string; expected: string | undefined }> = [
+          { name: '083113-1.1 Access Door.pdf', expected: '1' },
+          { name: '083113-1.0 Access Door.pdf', expected: '0' },
+          { name: '083113-1.01 Access Door.pdf', expected: '01' },
+          { name: '083113-1.001 Access Door.pdf', expected: '001' },
+          { name: '083113-1.A Access Door.pdf', expected: 'A' },
+          { name: '083113-1/1 Access Door.pdf', expected: '1' },
+          { name: '083113-1/A Access Door.pdf', expected: 'A' },
+          { name: '083113-1-001 Access Door.pdf', expected: '001' },
+          { name: '083113-1.2026 Access Door.pdf', expected: undefined },
+          { name: '083113-1/2026 Access Door.pdf', expected: undefined },
+          { name: '083113-1-2026 Access Door.pdf', expected: undefined },
+          { name: '083113-1.11.15 Access Door.pdf', expected: undefined },
+          { name: '083113-1/11/26 Access Door.pdf', expected: undefined },
+          { name: '083113-1.2.3 Access Door.pdf', expected: undefined },
+        ];
+
+        for (const c of suffixCases) {
+          const drivePort: DriveSourceContextPort = {
+            getItemHierarchy: vi.fn().mockResolvedValue({
+              item: { id: 'f-suf-dot', name: c.name, mimeType: 'application/pdf' },
+              ancestors: [],
+            }),
+          };
+          const service = new SourceParserService(drivePort, mockSpaceConfigPort, {
+            parseSchemaRegistry: suffixRegistry,
+          });
+          const res = await service.extractFields({
+            documentTypeKey: 'submittal-arch',
+            context: { items: [{ id: 'f-suf-dot' }] },
+          });
+          expect(res.fields.revision, c.name).toBe(c.expected);
+        }
+      });
+
       it('applies cleanFilenameText stripping extensions only on drive.fileName and attachmentName without truncating .Inc/.Ltd in email.subjectClean', async () => {
         const registry = {
           initialize: vi.fn(),
