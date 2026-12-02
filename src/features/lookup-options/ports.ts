@@ -238,10 +238,19 @@ export interface DocumentLogOptionSourcePort {
   }): Promise<DocumentLogOptionTablesBatchResult>;
 }
 
+export type DeepReadonly<T> = T extends (...args: never[]) => unknown
+  ? T
+  : T extends readonly (infer U)[]
+    ? readonly DeepReadonly<U>[]
+    : T extends object
+      ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+      : T;
+
 export interface LookupManifestPort {
+  initialize?(): Promise<void>;
   getDocumentSchema(
     documentTypeKey: string
-  ): Promise<LookupDocumentSchema | undefined> | LookupDocumentSchema | undefined;
+  ): Promise<DeepReadonly<LookupDocumentSchema> | undefined> | DeepReadonly<LookupDocumentSchema> | undefined;
 }
 
 export interface LookupOptionsPort {

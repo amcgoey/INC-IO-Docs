@@ -303,6 +303,7 @@ export function createApp(options?: AppOptions): AppInstance {
   const initialize = async () => {
     await sourceParserWiring.parseSchemaRegistry.initialize();
     await documentLogWiring.logSchemaRegistry.initialize();
+    await lookupOptionsWiring.manifestPort.initialize?.();
     if (compiledSchemaRegistry) {
       await compiledSchemaRegistry.initialize();
     }

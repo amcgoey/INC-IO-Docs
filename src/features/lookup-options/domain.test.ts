@@ -979,4 +979,20 @@ describe('LookupOptionsService (LookupOptionsPort seam)', () => {
       }
     });
   });
+
+  it('delegates schema reads directly to manifestPort without a redundant schemaCache', async () => {
+    const manifestPort = createManifestPort({ 'communication-project': commSchema });
+    const service = new LookupOptionsService(manifestPort);
+
+    await service.resolveOptions(
+      { space: { id: 'sp-1', abstractStorageId: 'drive-1' }, documentTypeKey: 'communication-project' },
+      ['direction']
+    );
+    await service.resolveOptions(
+      { space: { id: 'sp-1', abstractStorageId: 'drive-1' }, documentTypeKey: 'communication-project' },
+      ['direction']
+    );
+
+    expect(manifestPort.getDocumentSchema).toHaveBeenCalledTimes(2);
+  });
 });

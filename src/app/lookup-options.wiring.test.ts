@@ -1085,4 +1085,39 @@ describe('lookup-options.wiring', () => {
       expect(filesList).toHaveBeenCalledTimes(1);
     });
   });
+
+  it('exposes manifestPort from createLookupOptionsWiring and shares it with createLookupOptionsService (#462)', async () => {
+    const getRawManifest = vi.fn().mockResolvedValue({
+      documentTypes: ['./document-types/communication-project.json'],
+    });
+    const readParsedSchema = vi.fn().mockResolvedValue({
+      key: 'communication-project',
+      documentSchema: {
+        fields: [{ key: 'direction' }],
+        options: {
+          direction: [{ key: 'IN', name: 'Incoming' }],
+        },
+      },
+    });
+
+    const wiring = createLookupOptionsWiring({
+      manifestProvider: { getRawManifest, readParsedSchema },
+    });
+
+    await wiring.manifestPort.initialize?.();
+    expect(getRawManifest).toHaveBeenCalledTimes(1);
+    expect(readParsedSchema).toHaveBeenCalledTimes(1);
+
+    const sharedService = createLookupOptionsService({
+      manifestPort: wiring.manifestPort,
+    });
+    const res = await sharedService.resolveOptions(
+      { documentTypeKey: 'communication-project' },
+      ['direction']
+    );
+
+    expect(res.direction.status).toBe('ready');
+    expect(getRawManifest).toHaveBeenCalledTimes(1);
+    expect(readParsedSchema).toHaveBeenCalledTimes(1);
+  });
 });

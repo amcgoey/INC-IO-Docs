@@ -1,4 +1,5 @@
 import type {
+  DeepReadonly,
   DocumentLogOptionSourcePort,
   DocumentLogOptionTablesBatchResult,
   DriveOptionSourcePort,
@@ -38,7 +39,7 @@ function getSpaceStorageId(space?: LookupSpaceContext): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
-function readTupleProperty(tuple: LookupOptionTuple, prop: string): string | undefined {
+function readTupleProperty(tuple: DeepReadonly<LookupOptionTuple>, prop: string): string | undefined {
   const value = tuple[prop];
   if (value === undefined || value === null) {
     return undefined;
@@ -49,7 +50,7 @@ function readTupleProperty(tuple: LookupOptionTuple, prop: string): string | und
 }
 
 function deduplicateTuplesByKey(
-  tuples: readonly LookupOptionTuple[],
+  tuples: readonly DeepReadonly<LookupOptionTuple>[],
   keyProp: string
 ): { uniqueTuples: LookupOptionTuple[]; duplicateNormalizedKeys: Set<string> } {
   const uniqueTuples: LookupOptionTuple[] = [];
@@ -59,7 +60,7 @@ function deduplicateTuplesByKey(
   for (const tuple of tuples) {
     const keyVal = readTupleProperty(tuple, keyProp);
     if (!keyVal) {
-      uniqueTuples.push(tuple);
+      uniqueTuples.push(tuple as LookupOptionTuple);
       continue;
     }
     const normKey = keyVal.toLowerCase();
@@ -68,7 +69,7 @@ function deduplicateTuplesByKey(
       continue;
     }
     seenKeys.add(normKey);
-    uniqueTuples.push(tuple);
+    uniqueTuples.push(tuple as LookupOptionTuple);
   }
 
   return { uniqueTuples, duplicateNormalizedKeys };
@@ -79,8 +80,8 @@ function deduplicateTuplesByKey(
  * appending `" (KEY)"` only when multiple distinct keys share the same display name.
  */
 export function formatLookupOptionItems(
-  tuples: readonly LookupOptionTuple[],
-  fieldOptions?: Pick<LookupFieldOptions, 'key' | 'name'>
+  tuples: readonly DeepReadonly<LookupOptionTuple>[],
+  fieldOptions?: Pick<DeepReadonly<LookupFieldOptions>, 'key' | 'name'>
 ): LookupOptionItem[] {
   const { key: keyProp = 'key', name: nameProp } = fieldOptions ?? {};
 
@@ -163,7 +164,7 @@ interface InternalSourceResolution {
   resolution: LookupSourceResolution;
   duplicateNormalizedKeys: Set<string>;
   truncated: boolean;
-  optionSource?: LookupOptionSource | undefined;
+  optionSource?: DeepReadonly<LookupOptionSource> | undefined;
 }
 
 type InternalDocumentLogBatchOutcome =
@@ -180,7 +181,6 @@ export interface LookupOptionsServiceDeps {
 
 export class LookupOptionsService implements LookupOptionsPort {
   private readonly timeoutMs: number;
-  private readonly schemaCache = new Map<string, Promise<LookupDocumentSchema | undefined>>();
   private readonly sourceCache = new Map<string, Promise<InternalSourceResolution>>();
   private readonly documentLogBatchCache = new Map<string, Promise<InternalDocumentLogBatchOutcome>>();
   private readonly validationCache = new Map<string, Promise<LookupFieldValidationResult>>();
@@ -197,7 +197,6 @@ export class LookupOptionsService implements LookupOptionsPort {
       this.sourceCache.clear();
       this.documentLogBatchCache.clear();
       this.validationCache.clear();
-      this.schemaCache.clear();
       return;
     }
 
@@ -227,10 +226,6 @@ export class LookupOptionsService implements LookupOptionsPort {
       if (matchesScope(key)) {
         this.validationCache.delete(key);
       }
-    }
-
-    if (scopeDocType) {
-      this.schemaCache.delete(scopeDocType);
     }
   }
 
@@ -370,7 +365,7 @@ export class LookupOptionsService implements LookupOptionsPort {
 
   private async validateSingleField(
     context: LookupOptionsCallContext,
-    schema: LookupDocumentSchema | undefined,
+    schema: DeepReadonly<LookupDocumentSchema> | undefined,
     query: LookupFieldValidationQuery
   ): Promise<LookupFieldValidationResult> {
     const optionSource = schema?.optionSources?.[query.sourceKey];
@@ -551,22 +546,14 @@ export class LookupOptionsService implements LookupOptionsPort {
     };
   }
 
-  private getSchema(documentTypeKey: string): Promise<LookupDocumentSchema | undefined> {
+  private getSchema(documentTypeKey: string): Promise<DeepReadonly<LookupDocumentSchema> | undefined> {
     const trimmedKey = documentTypeKey.trim();
-    let cached = this.schemaCache.get(trimmedKey);
-    if (!cached) {
-      cached = Promise.resolve(this.manifestPort.getDocumentSchema(trimmedKey)).catch((error) => {
-        this.schemaCache.delete(trimmedKey);
-        throw error;
-      });
-      this.schemaCache.set(trimmedKey, cached);
-    }
-    return cached;
+    return Promise.resolve(this.manifestPort.getDocumentSchema(trimmedKey));
   }
 
   private resolveSingleSource(
     context: LookupOptionsCallContext,
-    schema: LookupDocumentSchema,
+    schema: DeepReadonly<LookupDocumentSchema>,
     sourceKey: string
   ): Promise<InternalSourceResolution> {
     const spaceStorageId = getSpaceStorageId(context.space) ?? '';
@@ -606,7 +593,7 @@ export class LookupOptionsService implements LookupOptionsPort {
 
   private async executeResolveSingleSource(
     context: LookupOptionsCallContext,
-    schema: LookupDocumentSchema,
+    schema: DeepReadonly<LookupDocumentSchema>,
     sourceKey: string,
     spaceStorageId: string
   ): Promise<InternalSourceResolution> {
