@@ -19,7 +19,9 @@ export interface DriveIntegrationContext {
  * Creates and initializes an isolated AppInstance wired with standard Drive test
  * auth and space storage mocks.
  */
-export async function createDriveIntegrationContext(): Promise<DriveIntegrationContext> {
+export async function createDriveIntegrationContext(options?: {
+  beforeInitialize?: (manifestProvider: AppManifestProvider) => void;
+}): Promise<DriveIntegrationContext> {
   const mockAuthVerifier: WorkspaceAuthVerifierPort = {
     verifyToken: vi.fn().mockImplementation(async (header?: string) => {
       if (header && header.startsWith('Bearer valid-')) {
@@ -73,6 +75,7 @@ export async function createDriveIntegrationContext(): Promise<DriveIntegrationC
 
   const manifestPath = path.resolve(__dirname, '../../assets/manifest.json');
   const manifestProvider = new AppManifestProvider({ manifestPath });
+  options?.beforeInitialize?.(manifestProvider);
   const app = createApp({
     manifestProvider,
     authVerifier: mockAuthVerifier,

@@ -27,7 +27,7 @@ import {
   createLookupOptionsWiring,
   type LookupOptionsWiring,
 } from './lookup-options.wiring';
-import type { RawManifestProviderPort } from '../features/ui-process-manager';
+import type { ManifestAdapter, RawManifestProviderPort } from '../features/ui-process-manager';
 import type { WorkspaceConfigProviderPort } from '../infrastructure/workspace-addon/config';
 import type {
   ActivityHandler,
@@ -117,12 +117,17 @@ export function createRetryableInitializer(init: () => Promise<void>): () => Pro
   };
 }
 
+export interface WorkspaceAddonWiringResult {
+  uiProcessManifestPort?: ManifestAdapter | undefined;
+}
+
 export function wireWorkspaceAddonRoutes(
   options: WorkspaceAddonWiringOptions
-): void {
+): WorkspaceAddonWiringResult {
   const authVerifier: WorkspaceAuthVerifierPort = options.authVerifier ?? new GoogleJwtVerifier();
 
   let uiOrchestrator = options.uiOrchestrator;
+  let uiProcessManifestPort: ManifestAdapter | undefined;
   if (!uiOrchestrator) {
     const manifestProvider: RawManifestProviderPort = options.manifestProvider ?? {
       getRawManifest: async () => ({}),
@@ -374,6 +379,7 @@ export function wireWorkspaceAddonRoutes(
       evaluateFormChange,
     });
     uiOrchestrator = uiProcessWiring.requestScopedWrapper;
+    uiProcessManifestPort = uiProcessWiring.manifestPort;
   }
 
   registerWorkspaceAddonRoutes(options.server, {
@@ -381,6 +387,10 @@ export function wireWorkspaceAddonRoutes(
     uiOrchestrator: uiOrchestrator!,
     appBaseUrl: options.appBaseUrl,
   });
+
+  return {
+    uiProcessManifestPort,
+  };
 }
 
 

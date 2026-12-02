@@ -45,9 +45,9 @@ export const SchemaOrKeysSchema = Type.Union([
   Type.Record(Type.String(), Type.Unknown()),
 ]);
 export type SchemaOrKeys =
-  | string[]
-  | { fields?: Array<{ key: string }> | Record<string, unknown> }
-  | Record<string, unknown>;
+  | readonly string[]
+  | { readonly fields?: readonly { readonly key: string }[] | Readonly<Record<string, unknown>> }
+  | Readonly<Record<string, unknown>>;
 
 /**
  * Recursively inspects a JSONLogic AST to extract all referenced field names
@@ -195,7 +195,11 @@ interface GraphSortResult {
 
 function buildAndSortGraph(
   schemaOrKeys?: SchemaOrKeys,
-  uiSchema?: { layout?: string[]; fields?: Record<string, unknown>; evaluationOrder?: string[] }
+  uiSchema?: {
+    readonly layout?: readonly string[];
+    readonly fields?: Readonly<Record<string, unknown>>;
+    readonly evaluationOrder?: readonly string[];
+  }
 ): GraphSortResult {
   if (schemaOrKeys !== undefined && !Value.Check(SchemaOrKeysSchema, schemaOrKeys)) {
     const errors = [...Value.Errors(SchemaOrKeysSchema, schemaOrKeys)]
@@ -373,7 +377,7 @@ function buildAndSortGraph(
  * Throws an error if any field is missing, duplicated, or if a dependency is violated.
  */
 function validateExplicitEvaluationOrder(
-  explicitOrder: string[],
+  explicitOrder: readonly string[],
   allFieldKeys: string[],
   adjacency: Map<string, string[]>
 ): void {
@@ -416,7 +420,11 @@ function validateExplicitEvaluationOrder(
  */
 export function computeEvaluationOrder(
   schemaOrKeys?: SchemaOrKeys,
-  uiSchema?: { layout?: string[]; fields?: Record<string, unknown>; evaluationOrder?: string[] }
+  uiSchema?: {
+    readonly layout?: readonly string[];
+    readonly fields?: Readonly<Record<string, unknown>>;
+    readonly evaluationOrder?: readonly string[];
+  }
 ): string[] {
   return buildAndSortGraph(schemaOrKeys, uiSchema).evaluationOrder;
 }
@@ -427,11 +435,15 @@ export function computeEvaluationOrder(
  * Returns a shallow copy containing evaluationOrder to avoid mutating input references.
  */
 export function ensureEvaluationOrder<
-  T extends { layout?: string[]; fields?: Record<string, unknown>; evaluationOrder?: string[] }
+  T extends {
+    readonly layout?: readonly string[];
+    readonly fields?: Readonly<Record<string, unknown>>;
+    readonly evaluationOrder?: readonly string[];
+  }
 >(
   container?: T,
   schemaOrKeys?: SchemaOrKeys
-): (T & { evaluationOrder?: string[] }) | undefined {
+): (T & { evaluationOrder?: readonly string[] }) | undefined {
   if (!container) {
     return container;
   }
@@ -460,5 +472,5 @@ export function ensureEvaluationOrder<
     };
   }
 
-  return container as T & { evaluationOrder?: string[] };
+  return container as T & { evaluationOrder?: readonly string[] };
 }

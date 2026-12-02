@@ -179,13 +179,20 @@ export interface RawManifestProviderPort {
 }
 
 export interface UiProcessManifestPort {
+  initialize?(): Promise<void>;
   resolveDocumentTypeKey(nameOrKey: string): Promise<string | undefined>;
-  getAllDocumentTypes(): Promise<Array<{ key: string; name?: string | undefined; displayName?: string | undefined }>>;
+  getAllDocumentTypes(): Promise<
+    readonly {
+      readonly key: string;
+      readonly name?: string | undefined;
+      readonly displayName?: string | undefined;
+    }[]
+  >;
   getDocumentTypeSchemas(key: string): Promise<{
-    docSchema?: unknown;
-    uiSchema?: unknown;
-    allowEmptySourceFiles?: boolean | undefined;
-    maxSourceFiles?: number | undefined;
+    readonly docSchema?: unknown;
+    readonly uiSchema?: unknown;
+    readonly allowEmptySourceFiles?: boolean | undefined;
+    readonly maxSourceFiles?: number | undefined;
   }>;
 }
 

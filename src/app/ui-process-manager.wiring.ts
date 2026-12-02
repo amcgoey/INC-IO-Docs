@@ -571,6 +571,7 @@ export function createUiProcessRequestWrapper(
 export interface UiProcessManagerWiring {
   orchestrator: WorkspaceAddonAdapter;
   requestScopedWrapper: RequestScopedUiWrapper;
+  manifestPort: ManifestAdapter;
 }
 
 function mapGmailMessageToDescriptor(
@@ -906,5 +907,6 @@ export function createUiProcessManagerWiring(
   return {
     orchestrator,
     requestScopedWrapper,
+    manifestPort,
   };
 }

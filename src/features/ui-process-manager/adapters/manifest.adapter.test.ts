@@ -68,16 +68,19 @@ describe('ManifestAdapter', () => {
       }),
       readParsedSchema: vi.fn().mockResolvedValue({
         key: 'doc1',
-        documentSchema: { title: 'Doc 1' },
-        documentUiSchema: { fields: ['a'] },
+        documentSchema: { fields: [{ key: 'a' }] },
+        documentUiSchema: { fields: { a: { label: 'A' } } },
       }),
     };
 
     const adapter = new ManifestAdapter(mockProvider);
     const schemas = await adapter.getDocumentTypeSchemas('doc1');
 
-    expect(schemas.docSchema).toEqual({ title: 'Doc 1' });
-    expect(schemas.uiSchema).toEqual({ fields: ['a'] });
+    expect(schemas.docSchema).toEqual({ fields: [{ key: 'a' }] });
+    expect(schemas.uiSchema).toEqual({
+      fields: { a: { label: 'A' } },
+      evaluationOrder: ['a'],
+    });
 
     const empty = await adapter.getDocumentTypeSchemas('non-existent');
     expect(empty).toEqual({});
@@ -138,6 +141,85 @@ describe('ManifestAdapter', () => {
 
     expect(submittalSchemas.maxSourceFiles).toBe(1);
     expect(commSchemas.maxSourceFiles).toBeUndefined();
+  });
+
+  it('hydrates once via idempotent, concurrency-safe initialize(), caches getDocumentTypeSchemas, and deepFreezes results', async () => {
+    const getRawManifest = vi.fn().mockResolvedValue({
+      documentTypes: ['schemas/doc1.json'],
+    });
+    const readParsedSchema = vi.fn().mockResolvedValue({
+      key: 'doc1',
+      name: 'Doc 1',
+      documentSchema: { fields: [{ key: 'base' }, { key: 'derived' }] },
+      documentUiSchema: {
+        layout: ['derived', 'base'],
+        fields: {
+          derived: { computeValue: { var: 'data.base' } },
+        },
+      },
+    });
+
+    const adapter = new ManifestAdapter({ getRawManifest, readParsedSchema });
+
+    await Promise.all([adapter.initialize(), adapter.initialize()]);
+    await adapter.initialize();
+
+    expect(getRawManifest).toHaveBeenCalledTimes(1);
+    expect(readParsedSchema).toHaveBeenCalledTimes(1);
+
+    const schemas1 = await adapter.getDocumentTypeSchemas('doc1');
+    const schemas2 = await adapter.getDocumentTypeSchemas('doc1');
+    await adapter.getAllDocumentTypes();
+
+    expect(getRawManifest).toHaveBeenCalledTimes(1);
+    expect(readParsedSchema).toHaveBeenCalledTimes(1);
+    expect(schemas1).toBe(schemas2);
+    expect((schemas1.uiSchema as { evaluationOrder?: string[] }).evaluationOrder).toEqual([
+      'base',
+      'derived',
+    ]);
+    expect(Object.isFrozen(schemas1)).toBe(true);
+    expect(Object.isFrozen(schemas1.docSchema)).toBe(true);
+    expect(Object.isFrozen(schemas1.uiSchema)).toBe(true);
+    expect(
+      Object.isFrozen((schemas1.uiSchema as { evaluationOrder?: string[] }).evaluationOrder)
+    ).toBe(true);
+  });
+
+  it('fails fast on circular dependencies in documentUiSchema outside file-read try/catch and allows retry', async () => {
+    let shouldCycle = true;
+    const mockProvider: RawManifestProviderPort = {
+      getRawManifest: vi.fn().mockResolvedValue({
+        documentTypes: ['schemas/cyclic.json'],
+      }),
+      readParsedSchema: vi.fn().mockImplementation(async () => ({
+        key: 'cyclic',
+        documentSchema: { fields: [{ key: 'a' }, { key: 'b' }] },
+        documentUiSchema: shouldCycle
+          ? {
+              layout: ['a', 'b'],
+              fields: {
+                a: { computeValue: { var: 'data.b' } },
+                b: { computeValue: { var: 'data.a' } },
+              },
+            }
+          : {
+              layout: ['a', 'b'],
+              fields: {
+                b: { computeValue: { var: 'data.a' } },
+              },
+            },
+      })),
+    };
+
+    const adapter = new ManifestAdapter(mockProvider);
+
+    await expect(adapter.initialize()).rejects.toThrow(/Circular dependency detected/);
+
+    shouldCycle = false;
+    await expect(adapter.initialize()).resolves.toBeUndefined();
+    const schemas = await adapter.getDocumentTypeSchemas('cyclic');
+    expect((schemas.uiSchema as { evaluationOrder?: string[] }).evaluationOrder).toEqual(['a', 'b']);
   });
 });
 

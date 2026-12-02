@@ -268,7 +268,7 @@ export function createApp(options?: AppOptions): AppInstance {
     ...(options?.docsClient !== undefined ? { docsClient: options.docsClient } : {}),
   });
 
-  wireWorkspaceAddonRoutes({
+  const workspaceAddonWiring = wireWorkspaceAddonRoutes({
     server,
     documentService: options?.documentService,
     documentSpaceService: options?.documentSpaceService,
@@ -303,6 +303,9 @@ export function createApp(options?: AppOptions): AppInstance {
   const initialize = async () => {
     await sourceParserWiring.parseSchemaRegistry.initialize();
     await documentLogWiring.logSchemaRegistry.initialize();
+    if (workspaceAddonWiring.uiProcessManifestPort) {
+      await workspaceAddonWiring.uiProcessManifestPort.initialize();
+    }
     if (compiledSchemaRegistry) {
       await compiledSchemaRegistry.initialize();
     }

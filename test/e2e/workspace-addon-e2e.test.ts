@@ -993,14 +993,31 @@ describe('Workspace Addon UI E2E Test Suite', () => {
     });
 
     it('returns error update card with status message when all items in SelectFiles are unchecked on processDocument and allowEmptySourceFiles is false', async () => {
-      const originalRead = manifestProvider.readParsedSchema.bind(manifestProvider);
-      vi.spyOn(manifestProvider, 'readParsedSchema').mockImplementation(async (relPath: string) => {
-        const parsed = (await originalRead(relPath)) as Record<string, unknown>;
-        return {
-          ...parsed,
-          allowEmptySourceFiles: false,
-        };
+      const localManifestProvider = new AppManifestProvider({
+        manifestPath: path.resolve(__dirname, '../../assets/manifest.json'),
       });
+      const originalRead = localManifestProvider.readParsedSchema.bind(localManifestProvider);
+      vi.spyOn(localManifestProvider, 'readParsedSchema').mockImplementation(
+        async (relPath: string) => {
+          const parsed = (await originalRead(relPath)) as Record<string, unknown>;
+          return relPath.includes('communication-project')
+            ? { ...parsed, allowEmptySourceFiles: false }
+            : parsed;
+        }
+      );
+
+      const localApp = createApp({
+        manifestProvider: localManifestProvider,
+        authVerifier: mockAuthVerifier,
+        storageAdapter: mockStorageAdapter,
+        driveService: mockDriveService,
+        driveContextClient: {
+          getFile: (fileId: string) => mockDriveService.getFile(fileId),
+          listSharedDrives: vi.fn().mockResolvedValue({ drives: [] }),
+        },
+        documentService: mockDocumentService,
+      });
+      await localApp.initialize();
 
       const inputs = baseProcessInputs();
       delete (inputs as Record<string, unknown>).SelectFiles;
@@ -1028,7 +1045,7 @@ describe('Workspace Addon UI E2E Test Suite', () => {
         },
       };
 
-      const response = await injectWorkspaceRequest(app.server, {
+      const response = await injectWorkspaceRequest(localApp.server, {
         method: 'POST',
         url: '/workspace/action',
         headers: {
@@ -1278,14 +1295,31 @@ describe('Workspace Addon UI E2E Test Suite', () => {
     });
 
     it('aborts submission and returns pre-submit validation error card when submitting processDocument without selected items and allowEmptySourceFiles is false', async () => {
-      const originalRead = manifestProvider.readParsedSchema.bind(manifestProvider);
-      vi.spyOn(manifestProvider, 'readParsedSchema').mockImplementation(async (relPath: string) => {
-        const parsed = (await originalRead(relPath)) as Record<string, unknown>;
-        return {
-          ...parsed,
-          allowEmptySourceFiles: false,
-        };
+      const localManifestProvider = new AppManifestProvider({
+        manifestPath: path.resolve(__dirname, '../../assets/manifest.json'),
       });
+      const originalRead = localManifestProvider.readParsedSchema.bind(localManifestProvider);
+      vi.spyOn(localManifestProvider, 'readParsedSchema').mockImplementation(
+        async (relPath: string) => {
+          const parsed = (await originalRead(relPath)) as Record<string, unknown>;
+          return relPath.includes('communication-project')
+            ? { ...parsed, allowEmptySourceFiles: false }
+            : parsed;
+        }
+      );
+
+      const localApp = createApp({
+        manifestProvider: localManifestProvider,
+        authVerifier: mockAuthVerifier,
+        storageAdapter: mockStorageAdapter,
+        driveService: mockDriveService,
+        driveContextClient: {
+          getFile: (fileId: string) => mockDriveService.getFile(fileId),
+          listSharedDrives: vi.fn().mockResolvedValue({ drives: [] }),
+        },
+        documentService: mockDocumentService,
+      });
+      await localApp.initialize();
 
       const processPayload = {
         authorizationEventObject: {
@@ -1304,7 +1338,7 @@ describe('Workspace Addon UI E2E Test Suite', () => {
         },
       };
 
-      const response = await injectWorkspaceRequest(app.server, {
+      const response = await injectWorkspaceRequest(localApp.server, {
         method: 'POST',
         url: '/workspace/action',
         headers: {
