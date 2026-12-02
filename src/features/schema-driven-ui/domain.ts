@@ -1,4 +1,5 @@
 import { Type, type Static, type TSchema, type TTuple } from '@sinclair/typebox';
+import { TypeCompiler, type TypeCheck } from '@sinclair/typebox/compiler';
 import { Value } from '@sinclair/typebox/value';
 import type {
   UiManifestPort,
@@ -344,6 +345,22 @@ function validateOrThrow<T extends TSchema>(schema: T, value: unknown, errorMess
   }
 }
 
+function createLazyValidator<T extends TSchema>(
+  schema: T
+): (value: unknown, errorMessagePrefix: string) => void {
+  let compiled: TypeCheck<T> | undefined;
+  return (value: unknown, errorMessagePrefix: string): void => {
+    compiled ??= TypeCompiler.Compile(schema);
+    if (!compiled.Check(value)) {
+      const errors = [...compiled.Errors(value)].map((e) => `${e.path}: ${e.message}`);
+      throw new Error(`${errorMessagePrefix}: ${errors.join(', ')}`);
+    }
+  };
+}
+
+const validateGenerateViewRequest = createLazyValidator(GenerateViewRequestSchema);
+const validateUiView = createLazyValidator(UiViewModel);
+
 export function isDynamicLookupField(
   options: unknown,
   docSchema?: { optionSources?: Record<string, unknown> | undefined }
@@ -390,7 +407,7 @@ export class SchemaDrivenUiService {
   }
 
   async generateView(request: GenerateViewRequest): Promise<UiView> {
-    validateOrThrow(GenerateViewRequestSchema, request, 'Invalid GenerateViewRequest');
+    validateGenerateViewRequest(request, 'Invalid GenerateViewRequest');
 
     const adapter = this.adapters.get(request.viewId);
     if (!adapter) {
@@ -540,7 +557,7 @@ export class SchemaDrivenUiService {
 
     const view = await adapter.composeView(adapterContext);
 
-    validateOrThrow(UiViewModel, view, 'Generated UiView failed validation');
+    validateUiView(view, 'Generated UiView failed validation');
 
     return view;
   }

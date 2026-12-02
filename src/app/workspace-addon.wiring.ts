@@ -33,6 +33,7 @@ import type {
   ActivityHandler,
   CompiledSchemaRegistryPort,
   DocumentSchemaRegistryPort,
+  TemplateRegistryPort,
   TemplateEvaluatorPort,
   AppConfigurationProviderPort,
 } from '../features/document/ports';
@@ -72,6 +73,7 @@ export interface WorkspaceAddonWiringOptions {
   appBaseUrl?: string | undefined;
   compiledSchemaRegistry?: CompiledSchemaRegistryPort | undefined;
   documentSchemaRegistry?: DocumentSchemaRegistryPort | undefined;
+  templateRegistry?: TemplateRegistryPort | undefined;
   templateEvaluator?: TemplateEvaluatorPort | undefined;
   driveClient?: GoogleDriveClient | undefined;
   gmailClient?: GoogleGmailClient | undefined;
@@ -235,6 +237,9 @@ export function wireWorkspaceAddonRoutes(
           documentSchemaRegistry: options.documentSchemaRegistry,
           templateEvaluator: options.templateEvaluator ?? new HandlebarsAdapter(),
           compiledSchemaRegistry: options.compiledSchemaRegistry,
+          ...(options.templateRegistry !== undefined
+            ? { templateRegistry: options.templateRegistry }
+            : {}),
           configProvider: appConfigProvider,
           driveClient: options.driveClient,
           gmailClient,
