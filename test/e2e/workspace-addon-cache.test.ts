@@ -8,6 +8,7 @@ import {
   GoogleDriveClient,
   GoogleDriveFileTooLargeError,
 } from '../../src/infrastructure/drive/drive-client';
+import { GoogleSheetsClient } from '../../src/infrastructure/sheets';
 import { GoogleGmailClient } from '../../src/infrastructure/gmail/gmail-client';
 import { GoogleDocsClient } from '../../src/infrastructure/docs';
 import { PdfProcessor } from '../../src/infrastructure/pdf/pdf-processor';
@@ -1868,6 +1869,212 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace + SourceParser)', ()
       });
       expect(turn3.statusCode).toBe(200);
       expect(searchFilesSpy.mock.calls.length).toBe(callsTurn1 * 2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('caches DocumentLog Sheets readRows for 60s across warm turns and isolates users', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    try {
+      const app = buildApp();
+      await app.initialize();
+
+      vi.spyOn(GoogleDriveClient.prototype, 'searchFiles').mockResolvedValue([
+        { id: 'log-1', name: 'Project Document Log', parents: ['expected-folder-1'] },
+      ]);
+      vi.spyOn(GoogleDriveClient.prototype, 'getFile').mockResolvedValue({
+        id: 'expected-folder-1',
+        name: 'Submittals',
+        parents: ['folder-projects-1'],
+      });
+      vi.spyOn(GoogleDriveClient.prototype, 'resolveFolderPath').mockResolvedValue({
+        id: 'expected-folder-1',
+        name: 'Submittals',
+        parents: ['folder-projects-1'],
+      });
+
+      const readTableSpy = vi
+        .spyOn(GoogleSheetsClient.prototype, 'readTable')
+        .mockResolvedValue({
+          headers: ['Spec Section', 'Title'],
+          formulaColumns: [],
+          rows: [{ rowNumber: 3, values: { 'Spec Section': '03 30 00', Title: 'Concrete' } }],
+        });
+      const readNamedRangesBatchSpy = vi
+        .spyOn(GoogleSheetsClient.prototype, 'readNamedRangesBatch')
+        .mockImplementation(async (req) => {
+          const out: Record<
+            string,
+            { status: 'found'; values: string[][] }
+          > = {};
+          for (const target of req.targets) {
+            out[target.key] = { status: 'found', values: [['A'], ['B']] };
+          }
+          return out;
+        });
+
+      const buildLogRowsPayload = (userIdToken: string, userOAuthToken: string) => {
+        const base = buildDocumentLogSpaceSelectedPayload({ userIdToken, userOAuthToken });
+        return {
+          ...base,
+          commonEventObject: {
+            ...base.commonEventObject,
+            formInputs: {
+              ...base.commonEventObject.formInputs,
+              section: { stringInputs: { value: ['03 30 00'] } },
+              number: { stringInputs: { value: ['001'] } },
+            },
+          },
+        };
+      };
+
+      const turn1 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildLogRowsPayload('token-alice', 'ya29.alice-1'),
+      });
+      expect(turn1.statusCode).toBe(200);
+      const tableCallsTurn1 = readTableSpy.mock.calls.length;
+      const namedRangeCallsTurn1 = readNamedRangesBatchSpy.mock.calls.length;
+      expect(tableCallsTurn1).toBeGreaterThanOrEqual(1);
+      expect(namedRangeCallsTurn1).toBeGreaterThanOrEqual(1);
+
+      // Warm turn 2 for Alice within 60s -> 0 Sheets reads
+      vi.advanceTimersByTime(30_000);
+      const turn2 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildLogRowsPayload('token-alice', 'ya29.alice-2'),
+      });
+      expect(turn2.statusCode).toBe(200);
+      expect(readTableSpy.mock.calls.length).toBe(tableCallsTurn1);
+      expect(readNamedRangesBatchSpy.mock.calls.length).toBe(namedRangeCallsTurn1);
+
+      // Different user (Bob) -> misses Alice's cache
+      const bobTurn1 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildLogRowsPayload('token-bob', 'ya29.bob-1'),
+      });
+      expect(bobTurn1.statusCode).toBe(200);
+      expect(readTableSpy.mock.calls.length).toBe(tableCallsTurn1 * 2);
+
+      // At 60s: Alice's readRows (60s TTL) expires while readNamedRanges (120s TTL) stays warm
+      vi.advanceTimersByTime(30_000);
+      const turn3 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildLogRowsPayload('token-alice', 'ya29.alice-3'),
+      });
+      expect(turn3.statusCode).toBe(200);
+      expect(readTableSpy.mock.calls.length).toBe(tableCallsTurn1 * 3);
+      expect(readNamedRangesBatchSpy.mock.calls.length).toBe(namedRangeCallsTurn1 * 2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('caches DocumentLog _Config readNamedRanges per target (120s found, 30s missing_range) with single-batch miss fetch', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    try {
+      const app = buildApp();
+      await app.initialize();
+
+      vi.spyOn(GoogleDriveClient.prototype, 'searchFiles').mockResolvedValue([
+        { id: 'log-1', name: 'Project Document Log', parents: ['expected-folder-1'] },
+      ]);
+      vi.spyOn(GoogleDriveClient.prototype, 'getFile').mockResolvedValue({
+        id: 'expected-folder-1',
+        name: 'Submittals',
+        parents: ['folder-projects-1'],
+      });
+      vi.spyOn(GoogleDriveClient.prototype, 'resolveFolderPath').mockResolvedValue({
+        id: 'expected-folder-1',
+        name: 'Submittals',
+        parents: ['folder-projects-1'],
+      });
+      vi.spyOn(GoogleSheetsClient.prototype, 'readTable').mockResolvedValue({
+        headers: ['Spec Section', 'Title'],
+        formulaColumns: [],
+        rows: [],
+      });
+
+      let firstTargetKey: string | undefined;
+      const readNamedRangesBatchSpy = vi
+        .spyOn(GoogleSheetsClient.prototype, 'readNamedRangesBatch')
+        .mockImplementation(async (req) => {
+          const out: Record<
+            string,
+            | { status: 'found'; values: string[][] }
+            | { status: 'missing_range'; errorMessage: string }
+          > = {};
+          for (const [idx, target] of req.targets.entries()) {
+            if (firstTargetKey === undefined && idx === 0) {
+              firstTargetKey = target.key;
+            }
+            if (target.key === firstTargetKey && readNamedRangesBatchSpy.mock.calls.length === 1) {
+              out[target.key] = {
+                status: 'missing_range',
+                errorMessage: 'Named range missing',
+              };
+            } else {
+              out[target.key] = { status: 'found', values: [['Option 1']] };
+            }
+          }
+          return out;
+        });
+
+      // Turn 1: warms 1 missing_range (30s) and remaining found (120s)
+      const turn1 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-1',
+        }),
+      });
+      expect(turn1.statusCode).toBe(200);
+      expect(readNamedRangesBatchSpy).toHaveBeenCalledTimes(1);
+      const totalTargetsCount = readNamedRangesBatchSpy.mock.calls[0]![0].targets.length;
+      expect(totalTargetsCount).toBeGreaterThanOrEqual(2);
+
+      // At 29s: both found and missing_range targets are still cached
+      vi.advanceTimersByTime(29_000);
+      const turn2 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-2',
+        }),
+      });
+      expect(turn2.statusCode).toBe(200);
+      expect(readNamedRangesBatchSpy).toHaveBeenCalledTimes(1);
+
+      // At 30s: only the negative missing_range target expired -> single-batch fetch with only that 1 target
+      vi.advanceTimersByTime(1_000);
+      const turn3 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-3',
+        }),
+      });
+      expect(turn3.statusCode).toBe(200);
+      expect(readNamedRangesBatchSpy).toHaveBeenCalledTimes(2);
+      expect(readNamedRangesBatchSpy.mock.calls[1]![0].targets).toHaveLength(1);
+      expect(readNamedRangesBatchSpy.mock.calls[1]![0].targets[0]!.key).toBe(firstTargetKey);
     } finally {
       vi.useRealTimers();
     }
