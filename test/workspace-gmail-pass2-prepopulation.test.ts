@@ -3003,22 +3003,40 @@ describe('Workspace Gmail Pass 2 Pre-Population & Cover-Sheet Integration', () =
   });
 
   describe('Submittal dot/slash revision delimiters and title separators', () => {
-    it('extracts section, number, revision, and title from subject "24003-01, 38 East 35th Street: Submittal Distributed 083113-1.1, 3rd Floor - Access Door Layout"', async () => {
+    async function runGmailPrepopulation(opts: {
+      idSuffix: string;
+      docTypeKey: 'submittal-arch' | 'submittal-ffe';
+      subject: string;
+      labels?: string[] | undefined;
+      attachment?: string | undefined;
+    }) {
       mockDocumentLogSearch({ sharedDriveId: 'shared-drive-proj-root', name: 'Active Projects Document Log' });
+      const messageId = `msg-${opts.idSuffix}`;
+      const threadId = `th-${opts.idSuffix}`;
       ctx.mockGmailClient.getThread = vi.fn().mockResolvedValue({
-        id: 'th-dot-rev-1',
+        id: threadId,
         messages: [
           {
-            id: 'msg-dot-rev-1',
-            threadId: 'th-dot-rev-1',
-            subject: '24003-01, 38 East 35th Street: Submittal Distributed 083113-1.1, 3rd Floor - Access Door Layout',
+            id: messageId,
+            threadId,
+            subject: opts.subject,
             date: 'Mon, 20 Oct 2026 14:22:00 -0400',
             from: 'Peter McGovern <pmcgovern@vendor.com>',
             to: 'Project Team <team@inc.nyc>',
-            labels: ['INBOX', 'Active Projects'],
+            labels: opts.labels ?? ['INBOX', 'Active Projects'],
             plainTextBody: 'Attached is the submittal.',
             inlineImages: [],
-            attachments: [],
+            attachments: opts.attachment
+              ? [
+                  {
+                    partId: `part-${opts.idSuffix}`,
+                    attachmentId: `att-${opts.idSuffix}`,
+                    filename: opts.attachment,
+                    mimeType: 'application/pdf',
+                    size: 1024,
+                  },
+                ]
+              : [],
           },
         ],
       });
@@ -3030,8 +3048,8 @@ describe('Workspace Gmail Pass 2 Pre-Population & Cover-Sheet Integration', () =
         payload: {
           hostApp: 'GMAIL',
           gmail: {
-            messageId: 'msg-dot-rev-1',
-            threadId: 'th-dot-rev-1',
+            messageId,
+            threadId,
             accessToken: 'ya29.live-token',
           },
         },
@@ -3041,9 +3059,17 @@ describe('Workspace Gmail Pass 2 Pre-Population & Cover-Sheet Integration', () =
       const body = JSON.parse(res.payload) as GoogleWorkspaceActionResponse;
       const card = body.action?.navigations?.[0]?.pushCard;
       const docInfoSec = card?.sections.find((s) => s.header === 'Document Data');
-      const getField = (key: string) =>
-        docInfoSec?.widgets.find((w) => w.textInput?.name === getDocumentInfoWidgetName(key, 'submittal-arch'))?.textInput
-          ?.value;
+      return (key: string) =>
+        docInfoSec?.widgets.find((w) => w.textInput?.name === getDocumentInfoWidgetName(key, opts.docTypeKey))
+          ?.textInput?.value;
+    }
+
+    it('extracts section, number, revision, and title from subject "24003-01, 38 East 35th Street: Submittal Distributed 083113-1.1, 3rd Floor - Access Door Layout"', async () => {
+      const getField = await runGmailPrepopulation({
+        idSuffix: 'dot-rev-1',
+        docTypeKey: 'submittal-arch',
+        subject: '24003-01, 38 East 35th Street: Submittal Distributed 083113-1.1, 3rd Floor - Access Door Layout',
+      });
 
       expect(getField('section')).toBe('083113');
       expect(getField('number')).toBe('001');
@@ -3051,9 +3077,10 @@ describe('Workspace Gmail Pass 2 Pre-Population & Cover-Sheet Integration', () =
       expect(getField('title')).toBe('3rd Floor - Access Door Layout');
     });
 
-    it('extracts dot/slash/3-digit revisions and varied title separators across subject and attachmentName for submittal-arch, while rejecting dates/years/extensions', async () => {
+    it('extracts dot/slash/3-digit revisions and varied title separators across subject, labels, and attachmentName for submittal-arch, while rejecting dates/years/extensions', async () => {
       const cases: Array<{
         subject: string;
+        labels?: string[];
         attachment?: string;
         expected: { section: string; number: string; revision: string | undefined; title: string | undefined };
       }> = [
@@ -3071,8 +3098,18 @@ describe('Workspace Gmail Pass 2 Pre-Population & Cover-Sheet Integration', () =
         },
         {
           subject: 'Submittal',
+          labels: ['INBOX', '083113-1.1, 3rd Floor - Access Door Layout'],
+          expected: { section: '083113', number: '001', revision: '1', title: '3rd Floor - Access Door Layout' },
+        },
+        {
+          subject: 'Submittal',
           attachment: '083113-001.1_Access_Door_Layout.pdf',
           expected: { section: '083113', number: '001', revision: '1', title: 'Access Door Layout' },
+        },
+        {
+          subject: 'Submittal',
+          attachment: '083113-001.1.pdf',
+          expected: { section: '083113', number: '001', revision: '1', title: undefined },
         },
         {
           subject: '083113-001.2026, Access Door Layout',
@@ -3083,6 +3120,10 @@ describe('Workspace Gmail Pass 2 Pre-Population & Cover-Sheet Integration', () =
           expected: { section: '083113', number: '001', revision: undefined, title: undefined },
         },
         {
+          subject: '083113-001/11/26, Access Door Layout',
+          expected: { section: '083113', number: '001', revision: undefined, title: undefined },
+        },
+        {
           subject: 'Submittal',
           attachment: '083113-001.pdf',
           expected: { section: '083113', number: '001', revision: undefined, title: undefined },
@@ -3090,130 +3131,48 @@ describe('Workspace Gmail Pass 2 Pre-Population & Cover-Sheet Integration', () =
       ];
 
       for (const [idx, c] of cases.entries()) {
-        mockDocumentLogSearch({ sharedDriveId: 'shared-drive-proj-root', name: 'Active Projects Document Log' });
-        const messageId = `msg-dot-arch-${idx}`;
-        const threadId = `th-dot-arch-${idx}`;
-        ctx.mockGmailClient.getThread = vi.fn().mockResolvedValue({
-          id: threadId,
-          messages: [
-            {
-              id: messageId,
-              threadId,
-              subject: c.subject,
-              date: 'Mon, 20 Oct 2026 14:22:00 -0400',
-              from: 'Peter McGovern <pmcgovern@vendor.com>',
-              to: 'Project Team <team@inc.nyc>',
-              labels: ['INBOX', 'Active Projects'],
-              plainTextBody: 'Attached is the submittal.',
-              inlineImages: [],
-              attachments: c.attachment
-                ? [
-                    {
-                      partId: `part-${idx}`,
-                      attachmentId: `att-${idx}`,
-                      filename: c.attachment,
-                      mimeType: 'application/pdf',
-                      size: 1024,
-                    },
-                  ]
-                : [],
-            },
-          ],
+        const getField = await runGmailPrepopulation({
+          idSuffix: `dot-arch-${idx}`,
+          docTypeKey: 'submittal-arch',
+          subject: c.subject,
+          labels: c.labels,
+          attachment: c.attachment,
         });
 
-        const res = await ctx.app.server.inject({
-          method: 'POST',
-          url: '/workspace/gmail-contextual',
-          headers: { authorization: 'Bearer valid-jwt-token' },
-          payload: {
-            hostApp: 'GMAIL',
-            gmail: {
-              messageId,
-              threadId,
-              accessToken: 'ya29.live-token',
-            },
-          },
-        });
-
-        expect(res.statusCode).toBe(200);
-        const body = JSON.parse(res.payload) as GoogleWorkspaceActionResponse;
-        const card = body.action?.navigations?.[0]?.pushCard;
-        const docInfoSec = card?.sections.find((s) => s.header === 'Document Data');
-        const getField = (key: string) =>
-          docInfoSec?.widgets.find((w) => w.textInput?.name === getDocumentInfoWidgetName(key, 'submittal-arch'))
-            ?.textInput?.value;
-
-        expect(getField('section'), c.attachment ?? c.subject).toBe(c.expected.section);
-        expect(getField('number'), c.attachment ?? c.subject).toBe(c.expected.number);
-        expect(getField('revision'), c.attachment ?? c.subject).toBe(c.expected.revision);
-        if (c.expected.title !== undefined) {
-          expect(getField('title'), c.attachment ?? c.subject).toBe(c.expected.title);
-        }
+        const label = c.attachment ?? c.labels?.[1] ?? c.subject;
+        expect(getField('section'), label).toBe(c.expected.section);
+        expect(getField('number'), label).toBe(c.expected.number);
+        expect(getField('revision'), label).toBe(c.expected.revision);
+        expect(getField('title'), label).toBe(c.expected.title);
       }
     });
 
-    it('extracts dot/slash/3-digit revisions for submittal-ffe and rejects .2026', async () => {
-      const cases: Array<{ filename: string; expectedRevision: string | undefined }> = [
+    it('extracts dot/slash/3-digit revisions across attachmentName and email.labels for submittal-ffe and rejects .2026', async () => {
+      const cases: Array<{
+        filename?: string;
+        labels?: string[];
+        expectedRevision: string | undefined;
+      }> = [
         { filename: 'CG104.1 Berman Falk Cut Sheet.pdf', expectedRevision: '1' },
         { filename: 'CG104/A Berman Falk Cut Sheet.pdf', expectedRevision: 'A' },
         { filename: 'CG104.001 Berman Falk Cut Sheet.pdf', expectedRevision: '001' },
         { filename: 'CG104.2026 Berman Falk Cut Sheet.pdf', expectedRevision: undefined },
+        { labels: ['INBOX', 'Active Projects', 'CG104.1'], expectedRevision: '1' },
+        { labels: ['INBOX', 'Active Projects', 'CG104/A'], expectedRevision: 'A' },
       ];
 
       for (const [idx, c] of cases.entries()) {
-        mockDocumentLogSearch({ sharedDriveId: 'shared-drive-proj-root', name: 'Active Projects Document Log' });
-        const messageId = `msg-dot-ffe-${idx}`;
-        const threadId = `th-dot-ffe-${idx}`;
-        ctx.mockGmailClient.getThread = vi.fn().mockResolvedValue({
-          id: threadId,
-          messages: [
-            {
-              id: messageId,
-              threadId,
-              subject: 'Submittal FF&E',
-              date: 'Mon, 20 Oct 2026 14:22:00 -0400',
-              from: 'Peter McGovern <pmcgovern@vendor.com>',
-              to: 'Project Team <team@inc.nyc>',
-              labels: ['INBOX', 'Active Projects'],
-              plainTextBody: 'Attached is the cut sheet.',
-              inlineImages: [],
-              attachments: [
-                {
-                  partId: `part-ffe-${idx}`,
-                  attachmentId: `att-ffe-${idx}`,
-                  filename: c.filename,
-                  mimeType: 'application/pdf',
-                  size: 1024,
-                },
-              ],
-            },
-          ],
+        const getField = await runGmailPrepopulation({
+          idSuffix: `dot-ffe-${idx}`,
+          docTypeKey: 'submittal-ffe',
+          subject: 'Submittal FF&E',
+          labels: c.labels,
+          attachment: c.filename,
         });
 
-        const res = await ctx.app.server.inject({
-          method: 'POST',
-          url: '/workspace/gmail-contextual',
-          headers: { authorization: 'Bearer valid-jwt-token' },
-          payload: {
-            hostApp: 'GMAIL',
-            gmail: {
-              messageId,
-              threadId,
-              accessToken: 'ya29.live-token',
-            },
-          },
-        });
-
-        expect(res.statusCode).toBe(200);
-        const body = JSON.parse(res.payload) as GoogleWorkspaceActionResponse;
-        const card = body.action?.navigations?.[0]?.pushCard;
-        const docInfoSec = card?.sections.find((s) => s.header === 'Document Data');
-        const getField = (key: string) =>
-          docInfoSec?.widgets.find((w) => w.textInput?.name === getDocumentInfoWidgetName(key, 'submittal-ffe'))
-            ?.textInput?.value;
-
-        expect(getField('specTag'), c.filename).toBe('CG104');
-        expect(getField('revision'), c.filename).toBe(c.expectedRevision);
+        const label = c.filename ?? c.labels?.[1] ?? '';
+        expect(getField('specTag'), label).toBe('CG104');
+        expect(getField('revision'), label).toBe(c.expectedRevision);
       }
     });
   });
