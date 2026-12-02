@@ -4,6 +4,7 @@ import {
   SourceParserService,
   DriveSourceContextAdapter,
   CachingDriveSourceContextClientAdapter,
+  CachingFormExtractorAdapter,
   DriveFormExtractorAdapter,
   ParseSchemaRegistryAdapter,
   type SourceParserPort,
@@ -226,13 +227,15 @@ export function createSourceParserWiring(
     const rawCredential = context.userOAuthToken ?? context.gmail?.accessToken;
     const requestAuth = rawCredential ? createOAuth2Client(rawCredential) : undefined;
     const clients = resolveDriveClients(options, requestAuth);
-    const contextClient = options.getCacheSession
-      ? new CachingDriveSourceContextClientAdapter(
-          clients.contextClient,
-          options.getCacheSession(context)
-        )
+    const cacheSession = options.getCacheSession?.(context);
+    const contextClient = cacheSession
+      ? new CachingDriveSourceContextClientAdapter(clients.contextClient, cacheSession)
       : clients.contextClient;
     const contextAdapter = new DriveSourceContextAdapter(contextClient);
+    const baseFormExtractor = buildFormExtractor(clients.mediaClient, requestAuth);
+    const formExtractor = cacheSession
+      ? new CachingFormExtractorAdapter(baseFormExtractor, cacheSession)
+      : baseFormExtractor;
     const canonicalOptionsProvider =
       overrides?.canonicalOptionsProvider ??
       (options.getCanonicalOptionsProvider ? options.getCanonicalOptionsProvider(context) : options.canonicalOptionsProvider);
@@ -240,7 +243,7 @@ export function createSourceParserWiring(
       parseSchemaRegistry,
       predicateEvaluator,
       formTemplateParser,
-      formExtractor: buildFormExtractor(clients.mediaClient, requestAuth),
+      formExtractor,
       ...(configPort !== undefined ? { configPort } : {}),
       ...(canonicalOptionsProvider !== undefined ? { canonicalOptionsProvider } : {}),
     });
