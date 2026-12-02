@@ -14,6 +14,9 @@ export interface CacheSetOptions {
 }
 
 export interface CacheStoreStats {
+  entries: number;
+  bytes: number;
+  evictionsDelta: number;
   size: number;
   totalBytes: number;
   maxBytes: number;
@@ -68,7 +71,7 @@ function validateTtlMs(ttlMs: number): void {
   }
 }
 
-function estimateEntryBytes(key: string, value: unknown): number {
+export function estimateCacheEntryBytes(key: string, value: unknown): number {
   const keyBytes = Buffer.byteLength(key, 'utf8');
   let serialized: string | undefined;
   try {
@@ -90,6 +93,7 @@ export class CacheStore {
   private hits = 0;
   private misses = 0;
   private evictions = 0;
+  private lastReportedEvictions = 0;
   private invalidationEpoch = 0;
 
   constructor(options?: CacheStoreOptions) {
@@ -120,7 +124,7 @@ export class CacheStore {
   set<T>(key: string, value: T, options: CacheSetOptions): boolean {
     validateTtlMs(options.ttlMs);
 
-    const bytes = estimateEntryBytes(key, value);
+    const bytes = estimateCacheEntryBytes(key, value);
     if (bytes > LIVE_API_CACHE_MAX_ENTRY_BYTES || bytes > this.maxBytes) {
       return false;
     }
@@ -188,12 +192,21 @@ export class CacheStore {
     return evicted;
   }
 
+  getEntryBytes(key: string): number | undefined {
+    return this.entries.get(key)?.bytes;
+  }
+
   getInvalidationEpoch(): number {
     return this.invalidationEpoch;
   }
 
   getStats(): CacheStoreStats {
+    const evictionsDelta = this.evictions - this.lastReportedEvictions;
+    this.lastReportedEvictions = this.evictions;
     return {
+      entries: this.entries.size,
+      bytes: this.totalBytes,
+      evictionsDelta,
       size: this.entries.size,
       totalBytes: this.totalBytes,
       maxBytes: this.maxBytes,

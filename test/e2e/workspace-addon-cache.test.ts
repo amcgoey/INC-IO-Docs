@@ -10,6 +10,10 @@ import type {
 } from '../../src/infrastructure/workspace-addon/api';
 import type { DocumentSpaceStoragePort } from '../../src/features/document-space/ports';
 import type { DriveServicePort, DocumentServicePort } from '../../src/features/document/ports';
+import {
+  CacheTelemetryLogger,
+  type CacheTelemetryLogEntry,
+} from '../../src/infrastructure/cache/cache-telemetry';
 import { injectWorkspaceRequest } from './utils/workspace-request';
 
 describe('Workspace Addon Live API Cache E2E (DocumentSpace tracer bullet)', () => {
@@ -22,7 +26,7 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace tracer bullet)', () 
   };
   let manifestProvider: AppManifestProvider;
 
-  function buildApp(): AppInstance {
+  function buildApp(cacheTelemetryLogger?: CacheTelemetryLogger): AppInstance {
     return createApp({
       manifestProvider,
       authVerifier: mockAuthVerifier,
@@ -34,6 +38,7 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace tracer bullet)', () 
         listSharedDrives: vi.fn().mockResolvedValue({ drives: [] }),
       },
       documentService: mockDocumentService,
+      ...(cacheTelemetryLogger !== undefined ? { cacheTelemetryLogger } : {}),
     });
   }
 
@@ -272,5 +277,175 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace tracer bullet)', () 
       }),
     });
     expect(vi.mocked(mockStorageAdapter.fetchSpaces).mock.calls.length).toBe(callsAfterTurn1 * 2);
+  });
+
+  it('emits zero-PII INFO cache_turn_summary and opt-in DEBUG logs across normal and thrown turns', async () => {
+    vi.stubEnv('GOOGLE_CLOUD_PROJECT', 'inc-io-prod');
+    vi.stubEnv('CACHE_DEBUG_LOGS', 'true');
+    const captured: CacheTelemetryLogEntry[] = [];
+    const telemetryLogger = new CacheTelemetryLogger({
+      sink: (entry) => captured.push(entry),
+    });
+
+    const app = buildApp(telemetryLogger);
+    await app.initialize();
+    captured.length = 0;
+
+    // Turn 1: cold miss with x-cloud-trace-context
+    const turn1 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/drive-items-selected',
+      headers: {
+        authorization: 'Bearer valid-system-token',
+        'x-cloud-trace-context': '105445aa7843bc8bf206b12000100000/1;o=1',
+      },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-secret-oauth-1',
+      }),
+    });
+    expect(turn1.statusCode).toBe(200);
+
+    const turn1Summaries = captured.filter((e) => e.event === 'cache_turn_summary');
+    expect(turn1Summaries).toHaveLength(1);
+    expect(turn1Summaries[0]).toMatchObject({
+      severity: 'INFO',
+      event: 'cache_turn_summary',
+      'logging.googleapis.com/trace': 'projects/inc-io-prod/traces/105445aa7843bc8bf206b12000100000',
+      endpoint: '/workspace/drive-items-selected',
+      actionName: null,
+      cacheMode: 'enabled',
+      invalidatedTagPrefixes: [],
+      invalidatedTagsCount: 0,
+    });
+    if (turn1Summaries[0]?.event === 'cache_turn_summary') {
+      expect(turn1Summaries[0].namespaces['document-space:spaces']?.misses).toBeGreaterThan(0);
+      expect(turn1Summaries[0].store.entries).toBeGreaterThan(0);
+      expect(turn1Summaries[0].store.bytes).toBeGreaterThan(0);
+    }
+
+    const turn1Debug = captured.filter((e) => e.event === 'cache_operation');
+    expect(turn1Debug.length).toBeGreaterThan(0);
+    for (const debugEntry of turn1Debug) {
+      expect(Object.keys(debugEntry).sort()).toEqual([
+        'entryBytes',
+        'event',
+        'loaderMs',
+        'namespace',
+        'outcome',
+        'severity',
+      ]);
+    }
+
+    // Turn 2: warm hit with GOOGLE_CLOUD_PROJECT unset (fallback to raw traceId)
+    captured.length = 0;
+    vi.stubEnv('GOOGLE_CLOUD_PROJECT', '');
+    const turn2 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/drive-items-selected',
+      headers: {
+        authorization: 'Bearer valid-system-token',
+        'x-cloud-trace-context': 'rawtrace998877/2;o=1',
+      },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-secret-oauth-2',
+      }),
+    });
+    expect(turn2.statusCode).toBe(200);
+
+    const turn2Summaries = captured.filter((e) => e.event === 'cache_turn_summary');
+    expect(turn2Summaries).toHaveLength(1);
+    expect(turn2Summaries[0]).toMatchObject({
+      'logging.googleapis.com/trace': 'rawtrace998877',
+      cacheMode: 'enabled',
+    });
+    if (turn2Summaries[0]?.event === 'cache_turn_summary') {
+      expect(turn2Summaries[0].namespaces['document-space:spaces']?.hits).toBeGreaterThan(0);
+      expect(turn2Summaries[0].namespaces['document-space:spaces']?.misses).toBe(0);
+    }
+
+    // Turn 3: thrown orchestrator / storage error still emits exactly one INFO cache_turn_summary via try/finally
+    captured.length = 0;
+    vi.mocked(mockStorageAdapter.fetchSpaces).mockRejectedValueOnce(new Error('Drive 503 outage'));
+    const turn3 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/drive-items-selected',
+      headers: {
+        authorization: 'Bearer valid-system-token',
+        'x-cloud-trace-context': 'errortrace1122/3;o=1',
+      },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-bob',
+        userOAuthToken: 'ya29.bob-secret-oauth-3',
+      }),
+    });
+    expect(turn3.statusCode).toBe(200);
+
+    const turn3Summaries = captured.filter((e) => e.event === 'cache_turn_summary');
+    expect(turn3Summaries).toHaveLength(1);
+    if (turn3Summaries[0]?.event === 'cache_turn_summary') {
+      expect(turn3Summaries[0].namespaces['document-space:spaces']?.errors).toBe(1);
+    }
+
+    // Turn 4: thrown orchestrator turn (when documentSpaceService throws during processUiEvent)
+    // still emits exactly one INFO cache_turn_summary via try/finally
+    captured.length = 0;
+    const throwingApp = createApp({
+      manifestProvider,
+      authVerifier: mockAuthVerifier,
+      userIdTokenVerifier: mockUserIdTokenVerifier,
+      documentSpaceService: {
+        initialize: vi.fn(),
+        validateEndToEnd: vi.fn().mockResolvedValue([]),
+        getAllTypes: () => {
+          throw new Error('Unexpected orchestrator crash');
+        },
+        getCollection: vi.fn(),
+      } as never,
+      driveService: mockDriveService,
+      driveContextClient: {
+        getFile: (fileId: string) => mockDriveService.getFile(fileId),
+        listSharedDrives: vi.fn().mockResolvedValue({ drives: [] }),
+      },
+      documentService: mockDocumentService,
+      cacheTelemetryLogger: telemetryLogger,
+    });
+    await throwingApp.initialize();
+    const turn4 = await injectWorkspaceRequest(throwingApp.server, {
+      method: 'POST',
+      url: '/workspace/drive-items-selected',
+      headers: {
+        authorization: 'Bearer valid-system-token',
+        'x-cloud-trace-context': 'crashtrace4455/4;o=1',
+      },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-crash',
+      }),
+    });
+    expect(turn4.statusCode).toBe(200);
+    expect(turn4.payload).toContain('Unexpected orchestrator crash');
+    const turn4Summaries = captured.filter((e) => e.event === 'cache_turn_summary');
+    expect(turn4Summaries).toHaveLength(1);
+    expect(turn4Summaries[0]).toMatchObject({
+      severity: 'INFO',
+      event: 'cache_turn_summary',
+      'logging.googleapis.com/trace': 'crashtrace4455',
+      endpoint: '/workspace/drive-items-selected',
+      cacheMode: 'enabled',
+    });
+
+    // Zero-PII & zero-token assertion across all emitted logs
+    const serialized = JSON.stringify(captured);
+    expect(serialized).not.toContain('alice-sub');
+    expect(serialized).not.toContain('bob-sub');
+    expect(serialized).not.toContain('token-alice');
+    expect(serialized).not.toContain('token-bob');
+    expect(serialized).not.toContain('ya29.');
+    expect(serialized).not.toContain('Q4_Strategy_Plan.pdf');
+    expect(serialized).not.toContain('Active Projects');
+    expect(serialized).not.toContain('Client Proposals');
+    expect(serialized).not.toContain('folder-projects-1');
   });
 });

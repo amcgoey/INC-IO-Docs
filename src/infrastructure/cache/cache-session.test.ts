@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { CacheStore } from './cache-store';
+import { CacheStore, LIVE_API_CACHE_MAX_ENTRY_BYTES } from './cache-store';
 import { CacheSession } from './cache-session';
+import { CacheTelemetryLogger, type CacheTelemetryLogEntry } from './cache-telemetry';
+import { buildCacheKey } from './cache-key';
 
 describe('CacheSession', () => {
   beforeEach(() => {
@@ -125,5 +127,135 @@ describe('CacheSession', () => {
     const result = await pending;
     expect(result).toEqual(['stale']);
     expect(store.get('user:alice:document-space:projects')).toBeUndefined();
+  });
+
+  it('tracks per-namespace hits, misses, bypasses, coalesced, errors, loaderMs, and tag prefixes in getSummary()', async () => {
+    const store = new CacheStore();
+    const session = new CacheSession({ store, principalKey: 'user:alice' });
+
+    const spacesKey = buildCacheKey('document-space:spaces', ['projects', 'cfg-1']);
+    await session.getOrLoad(spacesKey, async () => [{ id: 's1' }], {
+      ttlMs: 60_000,
+      tags: ['space-type:projects'],
+    });
+    await session.getOrLoad(spacesKey, async () => [{ id: 's1' }], {
+      ttlMs: 60_000,
+      tags: ['space-type:projects'],
+    });
+
+    let resolveCoalesced!: (v: string[]) => void;
+    const coalescedLoader = vi.fn(
+      () =>
+        new Promise<string[]>((resolve) => {
+          resolveCoalesced = resolve;
+        })
+    );
+    const foldersKey = buildCacheKey('lookup-options:drive-folders', ['folder-123']);
+    const p1 = session.getOrLoad(foldersKey, coalescedLoader, { ttlMs: 60_000 });
+    const p2 = session.getOrLoad(foldersKey, coalescedLoader, { ttlMs: 60_000 });
+    resolveCoalesced(['f1']);
+    await Promise.all([p1, p2]);
+
+    const errKey = buildCacheKey('source-parser:drive-file', ['file-999']);
+    await expect(
+      session.getOrLoad(
+        errKey,
+        async () => {
+          throw new Error('Upstream 503');
+        },
+        { ttlMs: 60_000 }
+      )
+    ).rejects.toThrow('Upstream 503');
+
+    session.recordInvalidation(['space:folder-123', 'file:file-999']);
+
+    const summary = session.getSummary();
+    expect(summary.cacheMode).toBe('enabled');
+    expect(summary.namespaces['document-space:spaces']).toMatchObject({
+      hits: 1,
+      misses: 1,
+      bypasses: 0,
+      coalesced: 0,
+      errors: 0,
+    });
+    expect(summary.namespaces['document-space:spaces']!.loaderMs).toBeGreaterThanOrEqual(0);
+    expect(summary.namespaces['lookup-options:drive-folders']).toMatchObject({
+      hits: 0,
+      misses: 1,
+      bypasses: 0,
+      coalesced: 1,
+      errors: 0,
+    });
+    expect(summary.namespaces['source-parser:drive-file']).toMatchObject({
+      hits: 0,
+      misses: 0,
+      bypasses: 0,
+      coalesced: 0,
+      errors: 1,
+    });
+    expect(summary.invalidatedTagPrefixes).toEqual(['space:', 'file:']);
+    expect(summary.invalidatedTagsCount).toBe(2);
+    expect(JSON.stringify(summary)).not.toContain('folder-123');
+    expect(JSON.stringify(summary)).not.toContain('file-999');
+  });
+
+  it('tracks bypass cacheMode and emits DEBUG operation logs for all outcomes without leaking keys', async () => {
+    vi.stubEnv('CACHE_DEBUG_LOGS', 'true');
+    const captured: CacheTelemetryLogEntry[] = [];
+    const telemetryLogger = new CacheTelemetryLogger({ sink: (entry) => captured.push(entry) });
+    const store = new CacheStore();
+
+    // Pre-populate store
+    const normalSession = new CacheSession({
+      store,
+      principalKey: 'user:secret-alice-sub',
+      telemetryLogger,
+    });
+    const spaceKey = buildCacheKey('document-space:spaces', ['projects', 'secret-space-id']);
+    await normalSession.getOrLoad(spaceKey, async () => [{ id: 'old' }], { ttlMs: 60_000 });
+    await normalSession.getOrLoad(spaceKey, async () => [{ id: 'old' }], { ttlMs: 60_000 });
+
+    // Oversized entry
+    const bigKey = buildCacheKey('source-parser:drive-file', ['big-file-id']);
+    await normalSession.getOrLoad(
+      bigKey,
+      async () => ({ data: 'x'.repeat(LIVE_API_CACHE_MAX_ENTRY_BYTES + 1) }),
+      { ttlMs: 60_000 }
+    );
+
+    // Negative outcome
+    const negKey = buildCacheKey('lookup-options:drive-folders', ['missing-folder']);
+    await normalSession.getOrLoad(
+      negKey,
+      async () => ({ status: 'path_not_found' }),
+      { ttlMs: 30_000, isNegative: (v) => v.status === 'path_not_found' }
+    );
+
+    // Bypass session
+    const bypassSession = new CacheSession({
+      store,
+      principalKey: 'user:secret-alice-sub',
+      bypassRead: true,
+      telemetryLogger,
+    });
+    expect(bypassSession.cacheMode).toBe('bypass');
+    const refreshed = await bypassSession.getOrLoad(spaceKey, async () => [{ id: 'fresh' }], {
+      ttlMs: 60_000,
+    });
+    expect(refreshed).toEqual([{ id: 'fresh' }]);
+    expect(bypassSession.getSummary().namespaces['document-space:spaces']?.bypasses).toBe(1);
+
+    const outcomes = captured.map((e) => (e.event === 'cache_operation' ? e.outcome : undefined));
+    expect(outcomes).toContain('miss');
+    expect(outcomes).toContain('hit');
+    expect(outcomes).toContain('oversized');
+    expect(outcomes).toContain('negative');
+    expect(outcomes).toContain('bypass');
+
+    const serialized = JSON.stringify(captured);
+    expect(serialized).not.toContain('secret-alice-sub');
+    expect(serialized).not.toContain('secret-space-id');
+    expect(serialized).not.toContain('big-file-id');
+    expect(serialized).not.toContain('missing-folder');
   });
 });

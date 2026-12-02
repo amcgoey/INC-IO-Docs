@@ -8,6 +8,10 @@ import {
   getDocumentTypeWidgetName,
 } from '../features/schema-driven-ui/blocks/document-type-selection';
 import { wireWorkspaceAddonRoutes } from './workspace-addon.wiring';
+import {
+  CacheTelemetryLogger,
+  type CacheTelemetryLogEntry,
+} from '../infrastructure/cache/cache-telemetry';
 import { createSchemaDrivenUiWiring } from './schema-driven-ui.wiring';
 import { createUiProcessManagerWiring } from './ui-process-manager.wiring';
 import { createDocumentLogWiring } from './document-log.wiring';
@@ -1145,6 +1149,57 @@ describe('workspace-addon.wiring (S3)', () => {
 
       expect(response.statusCode).toBe(401);
       expect(uiOrchestrator.processUiEvent).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('cache turn telemetry wrapper', () => {
+    it('emits exactly one INFO cache_turn_summary per request via try/finally even when uiOrchestrator throws', async () => {
+      vi.stubEnv('GOOGLE_CLOUD_PROJECT', 'test-gcp-project');
+      const captured: CacheTelemetryLogEntry[] = [];
+      const cacheTelemetryLogger = new CacheTelemetryLogger({
+        sink: (entry) => captured.push(entry),
+      });
+
+      const server = createHttpServer();
+      wireWorkspaceAddonRoutes({
+        server,
+        authVerifier: createAuthVerifier(),
+        userIdTokenVerifier: {
+          verifyUserIdToken: vi.fn().mockResolvedValue({ isValid: true, sub: 'alice-sub' }),
+        },
+        cacheTelemetryLogger,
+        uiOrchestrator: {
+          processUiEvent: vi.fn().mockRejectedValue(new Error('Boom in orchestrator')),
+        },
+      });
+
+      const response = await server.inject({
+        method: 'POST',
+        url: '/workspace/action',
+        headers: {
+          authorization: 'Bearer valid-jwt',
+          'x-cloud-trace-context': 'trace-abc-123/456;o=1',
+        },
+        payload: {
+          authorizationEventObject: {
+            userIdToken: 'valid.user.id.token',
+          },
+          commonEventObject: {
+            parameters: { action: 'submit' },
+          },
+        },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(captured).toHaveLength(1);
+      expect(captured[0]).toMatchObject({
+        severity: 'INFO',
+        event: 'cache_turn_summary',
+        'logging.googleapis.com/trace': 'projects/test-gcp-project/traces/trace-abc-123',
+        endpoint: '/workspace/action',
+        actionName: 'submit',
+        cacheMode: 'enabled',
+      });
     });
   });
 });
