@@ -1427,4 +1427,172 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace + SourceParser)', ()
     expect(listFoldersSpy.mock.calls.length).toBeGreaterThan(listFoldersWarm);
     expect(getFileSpy.mock.calls.length).toBeGreaterThan(getFileWarm);
   });
+
+  function buildDocumentLogSpaceSelectedPayload(options: {
+    userIdToken?: string;
+    userOAuthToken: string;
+    action?: string;
+  }) {
+    return {
+      authorizationEventObject: {
+        userOAuthToken: options.userOAuthToken,
+        ...(options.userIdToken !== undefined ? { userIdToken: options.userIdToken } : {}),
+      },
+      commonEventObject: {
+        parameters: {
+          action: options.action ?? 'onSpaceChange',
+        },
+        formInputs: {
+          SelectDocumentSpaceType: {
+            stringInputs: { value: ['projects'] },
+          },
+          SelectDocumentSpace_projects: {
+            stringInputs: { value: ['Active Projects'] },
+          },
+          SelectDocumentType_projects: {
+            stringInputs: { value: ['submittal-arch'] },
+          },
+        },
+      },
+      drive: {
+        selectedItems: [
+          {
+            id: 'drive-file-001',
+            title: 'Q4_Strategy_Plan.pdf',
+            mimeType: 'application/pdf',
+          },
+        ],
+      },
+    };
+  }
+
+  it('reuses DocumentLog Drive discovery (searchSpreadsheets, getFile, resolveFolderPath) across warm turns and isolates users', async () => {
+    const app = buildApp();
+    await app.initialize();
+
+    const searchFilesSpy = vi
+      .spyOn(GoogleDriveClient.prototype, 'searchFiles')
+      .mockResolvedValue([
+        { id: 'log-1', name: 'Project Document Log', parents: ['parent-1'] },
+        { id: 'log-2', name: 'Project Document Log Archive', parents: ['parent-2'] },
+      ]);
+    const getFileSpy = vi
+      .spyOn(GoogleDriveClient.prototype, 'getFile')
+      .mockImplementation(async (fileId: string) => ({
+        id: fileId,
+        name: fileId === 'parent-1' ? 'Submittals' : 'Other',
+        parents: ['folder-projects-1'],
+      }));
+    const resolveFolderPathSpy = vi
+      .spyOn(GoogleDriveClient.prototype, 'resolveFolderPath')
+      .mockResolvedValue({
+        id: 'expected-folder-1',
+        name: 'Submittals',
+        parents: ['folder-projects-1'],
+      });
+
+    // Alice turn 1: warms discovery cache
+    const aliceTurn1 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDocumentLogSpaceSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-1',
+      }),
+    });
+    expect(aliceTurn1.statusCode).toBe(200);
+    const searchCallsTurn1 = searchFilesSpy.mock.calls.length;
+    const getFileCallsTurn1 = getFileSpy.mock.calls.length;
+    const resolveFolderCallsTurn1 = resolveFolderPathSpy.mock.calls.length;
+    expect(searchCallsTurn1).toBeGreaterThan(0);
+    expect(getFileCallsTurn1).toBeGreaterThan(0);
+    expect(resolveFolderCallsTurn1).toBeGreaterThan(0);
+
+    // Alice turn 2: warm hit (0 additional Drive discovery calls)
+    const aliceTurn2 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDocumentLogSpaceSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-2',
+      }),
+    });
+    expect(aliceTurn2.statusCode).toBe(200);
+    expect(searchFilesSpy.mock.calls.length).toBe(searchCallsTurn1);
+    expect(getFileSpy.mock.calls.length).toBe(getFileCallsTurn1);
+    expect(resolveFolderPathSpy.mock.calls.length).toBe(resolveFolderCallsTurn1);
+
+    // Bob turn 1: isolated principalKey misses cache and queries Drive
+    const bobTurn1 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDocumentLogSpaceSelectedPayload({
+        userIdToken: 'token-bob',
+        userOAuthToken: 'ya29.bob-1',
+      }),
+    });
+    expect(bobTurn1.statusCode).toBe(200);
+    expect(searchFilesSpy.mock.calls.length).toBe(searchCallsTurn1 * 2);
+    expect(getFileSpy.mock.calls.length).toBe(getFileCallsTurn1 * 2);
+    expect(resolveFolderPathSpy.mock.calls.length).toBe(resolveFolderCallsTurn1 * 2);
+  });
+
+  it('negative-caches empty DocumentLog searchSpreadsheets results for 30s', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    try {
+      const app = buildApp();
+      await app.initialize();
+
+      const searchFilesSpy = vi
+        .spyOn(GoogleDriveClient.prototype, 'searchFiles')
+        .mockResolvedValue([]);
+
+      const turn1 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-1',
+        }),
+      });
+      expect(turn1.statusCode).toBe(200);
+      const callsTurn1 = searchFilesSpy.mock.calls.length;
+      expect(callsTurn1).toBeGreaterThan(0);
+
+      // Within 30s: negative cache hit
+      vi.advanceTimersByTime(29_999);
+      const turn2 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-2',
+        }),
+      });
+      expect(turn2.statusCode).toBe(200);
+      expect(searchFilesSpy.mock.calls.length).toBe(callsTurn1);
+
+      // At 30s: negative cache expired, re-fetches
+      vi.advanceTimersByTime(1);
+      const turn3 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-3',
+        }),
+      });
+      expect(turn3.statusCode).toBe(200);
+      expect(searchFilesSpy.mock.calls.length).toBe(callsTurn1 * 2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

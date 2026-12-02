@@ -7,7 +7,6 @@ import {
   LogStorageInaccessibleError,
   type DocumentLogBulkAdminPort,
   type DocumentLogPort,
-  type LogDiscoveryPort,
   type LogSchemaRegistryPort,
   type LogStoragePort,
   type LogTemplateEvaluatorPort,
@@ -34,10 +33,13 @@ import {
   isRateLimitOrQuotaError,
 } from '../infrastructure/google/retry';
 import type { WorkspaceExecutionContext } from '../infrastructure/workspace-addon/context';
+import type { CacheSession } from '../infrastructure/cache/cache-session';
 import type { UiProcessDocumentLogPort } from '../features/ui-process-manager';
 import type { UiContextQueryPort } from '../features/schema-driven-ui/ports';
 import type { DocumentSpaceService } from '../features/document-space/domain';
 import { UiContextQueryAdapter } from './ui-context-query.adapter';
+import { createDriveDiscoveryAdapter } from '../features/document-log/adapters/google-drive-discovery.adapter';
+import { CachingLogDiscoveryAdapter } from '../features/document-log/adapters/caching-log-discovery.adapter';
 
 export interface DocumentLogServiceRequestOverrides {
   driveClient?: GoogleDriveClient | undefined;
@@ -69,6 +71,7 @@ export interface DocumentLogWiringOptions {
   templateEvaluator?: unknown;
   documentLogService?: DocumentLogPort | undefined;
   documentLogBulkAdmin?: DocumentLogBulkAdminPort | undefined;
+  getCacheSession?: ((context: WorkspaceExecutionContext) => CacheSession) | undefined;
 }
 
 export interface DocumentLogWiring {
@@ -171,90 +174,6 @@ function resolveTemplateEvaluator(candidate: unknown): LogTemplateEvaluatorPort 
     return candidate as LogTemplateEvaluatorPort;
   }
   return undefined;
-}
-
-function createDriveDiscoveryAdapter(driveClient: GoogleDriveClient): LogDiscoveryPort {
-  return {
-    searchSpreadsheets: async (query, options) => {
-      const searchParams = {
-        targetName: query.targetName,
-        ...(query.exactMatch !== undefined ? { exactMatch: query.exactMatch } : {}),
-        ...(query.sharedDriveId !== undefined ? { sharedDriveId: query.sharedDriveId } : {}),
-        ...(query.mimeTypes !== undefined ? { mimeTypes: query.mimeTypes } : {}),
-      };
-      const files = options?.signal
-        ? await driveClient.searchFiles(searchParams, { signal: options.signal })
-        : await driveClient.searchFiles(searchParams);
-      return files.map((file) => ({
-        id: file.id,
-        name: file.name,
-        ...(file.parents !== undefined ? { parents: file.parents } : {}),
-        ...(file.webViewLink !== undefined ? { webViewLink: file.webViewLink } : {}),
-        ...(file.modifiedTime !== undefined ? { modifiedTime: file.modifiedTime } : {}),
-      }));
-    },
-    ...(typeof driveClient.getFile === 'function'
-      ? {
-          getFile: async (fileId, options) => {
-            const file = options?.signal
-              ? await driveClient.getFile(fileId, { signal: options.signal })
-              : await driveClient.getFile(fileId);
-            return {
-              id: file.id,
-              name: file.name,
-              ...(file.parents !== undefined ? { parents: file.parents } : {}),
-              ...(file.driveId !== undefined ? { driveId: file.driveId } : {}),
-              ...(file.mimeType !== undefined ? { mimeType: file.mimeType } : {}),
-              ...(file.webViewLink !== undefined ? { webViewLink: file.webViewLink } : {}),
-              ...(file.modifiedTime !== undefined ? { modifiedTime: file.modifiedTime } : {}),
-            };
-          },
-        }
-      : {}),
-    ...(typeof driveClient.resolveFolderPath === 'function'
-      ? {
-          resolveFolderPath: async (rootFolderId, pathSegments, options) => {
-            const folder = options?.signal
-              ? await driveClient.resolveFolderPath(rootFolderId, pathSegments, {
-                  signal: options.signal,
-                })
-              : await driveClient.resolveFolderPath(rootFolderId, pathSegments);
-            return {
-              id: folder.id,
-              name: folder.name,
-            };
-          },
-        }
-      : {}),
-    ...(typeof driveClient.ensureFolderPath === 'function'
-      ? {
-          ensureFolderPath: async (rootFolderId, pathSegments) => {
-            const folder = await driveClient.ensureFolderPath(rootFolderId, pathSegments);
-            return {
-              id: folder.id,
-              name: folder.name,
-            };
-          },
-        }
-      : {}),
-    ...(typeof driveClient.duplicate === 'function'
-      ? {
-          copyFile: async (templateFileId, options) => {
-            const file = await driveClient.duplicate(templateFileId, {
-              targetFolderId: options.targetFolderId,
-              newName: options.newName,
-            });
-            return {
-              id: file.id,
-              name: file.name,
-              ...(file.parents !== undefined ? { parents: file.parents } : {}),
-              ...(file.webViewLink !== undefined ? { webViewLink: file.webViewLink } : {}),
-              ...(file.modifiedTime !== undefined ? { modifiedTime: file.modifiedTime } : {}),
-            };
-          },
-        }
-      : {}),
-  };
 }
 
 const SHEETS_ERROR_NAME_REGEX = /^GoogleSheets[A-Za-z]*Error$/;
@@ -504,9 +423,14 @@ export function createDocumentLogWiring(
         ? new GoogleSheetsClient({ auth: requestAuth, configProvider: sheetsConfigProvider })
         : defaultSheetsClient);
 
+    const rawDiscoveryPort = createDriveDiscoveryAdapter(reqDriveClient);
+    const discoveryPort = options.getCacheSession
+      ? new CachingLogDiscoveryAdapter(rawDiscoveryPort, options.getCacheSession(context))
+      : rawDiscoveryPort;
+
     return new DocumentLogService(
       logSchemaRegistry,
-      createDriveDiscoveryAdapter(reqDriveClient),
+      discoveryPort,
       createSheetsStorageAdapter(reqSheetsClient),
       templateEvaluator,
       templateParser,
