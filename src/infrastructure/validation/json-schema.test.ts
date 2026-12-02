@@ -4,6 +4,7 @@ import {
   parseJson,
   formatValidationErrors,
   validateAndCleanSchema,
+  deepFreeze,
 } from './json-schema';
 
 describe('json-schema utilities', () => {
@@ -72,6 +73,53 @@ describe('json-schema utilities', () => {
       expect(() =>
         validateAndCleanSchema(SimpleSchema, input, 'Invalid schema structure')
       ).toThrow(/Invalid schema structure: \/title:/i);
+    });
+  });
+
+  describe('deepFreeze', () => {
+    it('recursively freezes nested objects and arrays and returns the same reference', () => {
+      const input = {
+        name: 'manifest',
+        items: [{ id: 1, tags: ['a', 'b'] }],
+        meta: { nested: { flag: true } },
+      };
+
+      const frozen = deepFreeze(input);
+
+      expect(frozen).toBe(input);
+      expect(Object.isFrozen(frozen)).toBe(true);
+      expect(Object.isFrozen(frozen.items)).toBe(true);
+      expect(Object.isFrozen(frozen.items[0])).toBe(true);
+      expect(Object.isFrozen(frozen.items[0].tags)).toBe(true);
+      expect(Object.isFrozen(frozen.meta)).toBe(true);
+      expect(Object.isFrozen(frozen.meta.nested)).toBe(true);
+
+      expect(() => {
+        (frozen as { name: string }).name = 'mutated';
+      }).toThrow(TypeError);
+      expect(() => {
+        (frozen.items as unknown[]).push({ id: 2, tags: [] });
+      }).toThrow(TypeError);
+      expect(() => {
+        (frozen.items[0].tags as string[]).push('c');
+      }).toThrow(TypeError);
+      expect(() => {
+        (frozen.meta.nested as { flag: boolean }).flag = false;
+      }).toThrow(TypeError);
+    });
+
+    it('handles primitives, null, undefined, and circular references safely', () => {
+      expect(deepFreeze('hello')).toBe('hello');
+      expect(deepFreeze(42)).toBe(42);
+      expect(deepFreeze(null)).toBeNull();
+      expect(deepFreeze(undefined)).toBeUndefined();
+
+      const circular: { name: string; self?: unknown } = { name: 'root' };
+      circular.self = circular;
+
+      const frozen = deepFreeze(circular);
+      expect(Object.isFrozen(frozen)).toBe(true);
+      expect(frozen.self).toBe(frozen);
     });
   });
 });

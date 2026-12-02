@@ -42,3 +42,43 @@ export function validateAndCleanSchema<T extends TSchema>(
   }
   return cleaned as Static<T>;
 }
+
+/**
+ * Recursively marks object properties and arrays as `readonly`.
+ */
+export type DeepReadonly<T> = T extends (...args: never[]) => unknown
+  ? T
+  : T extends readonly (infer U)[]
+    ? readonly DeepReadonly<U>[]
+    : T extends object
+      ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+      : T;
+
+function deepFreezeInternal(value: unknown, visited: WeakSet<object>): void {
+  if (value === null || typeof value !== 'object') {
+    return;
+  }
+  if (visited.has(value)) {
+    return;
+  }
+  visited.add(value);
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      deepFreezeInternal(item, visited);
+    }
+  } else {
+    for (const key of Object.keys(value)) {
+      deepFreezeInternal((value as Record<string, unknown>)[key], visited);
+    }
+  }
+  Object.freeze(value);
+}
+
+/**
+ * Recursively freezes an object or array in place and returns it typed as `DeepReadonly<T>`.
+ */
+export function deepFreeze<T>(value: T): DeepReadonly<T> {
+  deepFreezeInternal(value, new WeakSet<object>());
+  return value as DeepReadonly<T>;
+}
