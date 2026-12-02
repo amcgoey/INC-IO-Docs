@@ -3,6 +3,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { OAuth2Client } from 'google-auth-library';
 import { PDFDocument } from 'pdf-lib';
 import { createApp, type AppInstance } from '../../src/app/server';
+import { createAppCacheWiring } from '../../src/app/cache.wiring';
+import { createDocumentLogWiring } from '../../src/app/document-log.wiring';
+import { wireWorkspaceAddonRoutes } from '../../src/app/workspace-addon.wiring';
+import { createHttpServer } from '../../src/infrastructure/http';
 import { AppManifestProvider } from '../../src/infrastructure/manifest/app-manifest-provider';
 import {
   GoogleDriveClient,
@@ -2588,6 +2592,468 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace + SourceParser)', ()
       expect(mockMessagesGet).toHaveBeenCalledTimes(3);
 
       warnSpy.mockRestore();
+    });
+  });
+
+  describe('DocumentLog driven-port mutation invalidation (#482)', () => {
+    it('WRITE_LOG (insertRow) invalidates log:<spreadsheetId> across all users on success and failure', async () => {
+      const entries: CacheTelemetryLogEntry[] = [];
+      const logger = new CacheTelemetryLogger({
+        enabled: true,
+        sink: (entry) => entries.push(entry),
+      });
+
+      const app = createApp({
+        manifestProvider,
+        authVerifier: mockAuthVerifier,
+        userIdTokenVerifier: mockUserIdTokenVerifier,
+        storageAdapter: mockStorageAdapter,
+        driveService: mockDriveService,
+        driveContextClient: mockDriveContextClient,
+        cacheTelemetryLogger: logger,
+      });
+      await app.initialize();
+
+      vi.spyOn(GoogleDriveClient.prototype, 'searchFiles').mockResolvedValue([
+        { id: 'log-e2e-1', name: 'Active Projects Document Log', parents: ['expected-folder-1'] },
+      ]);
+      vi.spyOn(GoogleDriveClient.prototype, 'getFile').mockResolvedValue({
+        id: 'expected-folder-1',
+        name: '1 Admin',
+        parents: ['folder-projects-1'],
+      });
+      vi.spyOn(GoogleDriveClient.prototype, 'resolveFolderPath').mockResolvedValue({
+        id: 'expected-folder-1',
+        name: '1 Admin',
+        parents: ['folder-projects-1'],
+      });
+
+      const readTableSpy = vi
+        .spyOn(GoogleSheetsClient.prototype, 'readTable')
+        .mockResolvedValue({
+          headers: ['Status', 'Section', 'Number', 'Revision', 'Title', 'Date', 'Contact', 'Action'],
+          formulaColumns: [],
+          rows: [],
+        });
+      const readNamedRangesBatchSpy = vi
+        .spyOn(GoogleSheetsClient.prototype, 'readNamedRangesBatch')
+        .mockImplementation(async (req) => {
+          const out: Record<string, { status: 'found'; values: string[][] }> = {};
+          for (const target of req.targets) {
+            if (target.rangeName === 'Options_Submittal_Arch_Statuses') {
+              out[target.key] = { status: 'found', values: [['Status'], ['Open'], ['---']] };
+            } else if (target.rangeName === 'Options_Submittal_Arch_Contacts') {
+              out[target.key] = {
+                status: 'found',
+                values: [['Key', 'Name'], ['PMG', 'Pavarini McGovern'], ['---']],
+              };
+            } else if (target.rangeName === 'Options_Submittal_Arch_Actions') {
+              out[target.key] = {
+                status: 'found',
+                values: [['Key', 'Name', 'Order', 'Suffix'], ['APP', 'Approved', '2', 'APP'], ['---']],
+              };
+            } else if (target.rangeName === 'Options_Submittal_Arch_CSI_Divisions') {
+              out[target.key] = {
+                status: 'found',
+                values: [['Division Number', 'Division Folder'], ['07', '07 - Thermal and Moisture Protection'], ['---']],
+              };
+            } else {
+              out[target.key] = { status: 'found', values: [['Key', 'Name'], ['A', 'B'], ['---']] };
+            }
+          }
+          return out;
+        });
+      const insertIntoGroupedListSpy = vi
+        .spyOn(GoogleSheetsClient.prototype, 'insertIntoGroupedList')
+        .mockResolvedValueOnce({ rowNumber: 8, action: 'inserted', sheetId: 1 })
+        .mockRejectedValueOnce(new Error('Sheets 500 during WRITE_LOG'));
+
+      const buildBobWarmPayload = (userOAuthToken: string) => {
+        const base = buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-bob',
+          userOAuthToken,
+        });
+        return {
+          ...base,
+          commonEventObject: {
+            ...base.commonEventObject,
+            formInputs: {
+              ...base.commonEventObject.formInputs,
+              section: { stringInputs: { value: ['03 30 00'] } },
+              number: { stringInputs: { value: ['001'] } },
+            },
+          },
+        };
+      };
+
+      // Bob warms readRows + readNamedRanges via onSpaceChange
+      const bobWarm = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildBobWarmPayload('ya29.bob-1'),
+      });
+      expect(bobWarm.statusCode).toBe(200);
+      const readTableWarmCount = readTableSpy.mock.calls.length;
+      expect(readTableWarmCount).toBeGreaterThan(0);
+
+      // Confirm Bob hits warm cache before Alice writes
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildBobWarmPayload('ya29.bob-2'),
+      });
+      expect(readTableSpy.mock.calls.length).toBe(readTableWarmCount);
+
+      // Alice triggers WRITE_LOG via POST /documents?eventName=onSubmit
+      const writePayload = {
+        type: 'submittal-arch',
+        data: {
+          status: 'Open',
+          section: '071200',
+          number: '001',
+          revision: '0',
+          title: 'Waterproofing',
+          date: '260204',
+          contact: 'PMG',
+          action: 'APP',
+        },
+        space: {
+          id: 'space-projects-1',
+          name: 'Active Projects',
+          typeId: 'projects',
+          abstractStorageId: 'folder-projects-1',
+        },
+        sourceFiles: [{ id: 'drive-file-001', name: 'Spec.pdf' }],
+      };
+      const aliceWrite = await app.server.inject({
+        method: 'POST',
+        url: '/documents?eventName=onSubmit',
+        payload: writePayload,
+      });
+      expect(aliceWrite.statusCode).toBe(200);
+      expect(insertIntoGroupedListSpy).toHaveBeenCalledTimes(1);
+
+      // Bob's next turn must miss readRows and re-fetch
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildBobWarmPayload('ya29.bob-3'),
+      });
+      expect(readTableSpy.mock.calls.length).toBeGreaterThan(readTableWarmCount);
+      const readTableAfterSuccess = readTableSpy.mock.calls.length;
+
+      // Failed WRITE_LOG also invalidates via try/finally
+      const aliceFailedWrite = await app.server.inject({
+        method: 'POST',
+        url: '/documents?eventName=onSubmit',
+        payload: writePayload,
+      });
+      expect(aliceFailedWrite.statusCode).toBe(400);
+      expect(insertIntoGroupedListSpy).toHaveBeenCalledTimes(2);
+
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildBobWarmPayload('ya29.bob-4'),
+      });
+      expect(readTableSpy.mock.calls.length).toBeGreaterThan(readTableAfterSuccess);
+      expect(readNamedRangesBatchSpy).toBeDefined();
+    });
+
+    it('copyDocumentLog skips invalidation on created:false and pre-write failure, and invalidates across users once writes start', async () => {
+      const entries: CacheTelemetryLogEntry[] = [];
+      const logger = new CacheTelemetryLogger({
+        enabled: true,
+        sink: (entry) => entries.push(entry),
+      });
+      const app = buildApp(logger);
+      await app.initialize();
+
+      let searchMode: 'existing' | 'throw' | 'missing' | 'created' = 'existing';
+      const searchFilesSpy = vi
+        .spyOn(GoogleDriveClient.prototype, 'searchFiles')
+        .mockImplementation(async () => {
+          if (searchMode === 'throw') {
+            throw new Error('Drive 503 pre-write');
+          }
+          if (searchMode === 'missing') {
+            return [];
+          }
+          if (searchMode === 'created') {
+            return [
+              { id: 'log-copy-2', name: 'Active Projects Document Log', parents: ['expected-folder-1'] },
+            ];
+          }
+          return [
+            { id: 'log-copy-1', name: 'Active Projects Document Log', parents: ['expected-folder-1'] },
+          ];
+        });
+
+      vi.spyOn(GoogleDriveClient.prototype, 'getFile').mockResolvedValue({
+        id: 'expected-folder-1',
+        name: '1 Admin',
+        parents: ['folder-projects-1'],
+      });
+      vi.spyOn(GoogleDriveClient.prototype, 'resolveFolderPath').mockResolvedValue({
+        id: 'expected-folder-1',
+        name: '1 Admin',
+        parents: ['folder-projects-1'],
+      });
+      vi.spyOn(GoogleDriveClient.prototype, 'ensureFolderPath').mockResolvedValue({
+        id: 'expected-folder-1',
+        name: '1 Admin',
+        parents: ['folder-projects-1'],
+      });
+      vi.spyOn(GoogleDriveClient.prototype, 'duplicate')
+        .mockRejectedValueOnce(new Error('Drive 500 during copyFile'))
+        .mockResolvedValueOnce({
+          id: 'log-copy-2',
+          name: 'Active Projects Document Log',
+          parents: ['expected-folder-1'],
+        });
+      vi.spyOn(GoogleSheetsClient.prototype, 'readTable').mockResolvedValue({
+        headers: ['Status', 'Section', 'Number', 'Revision', 'Title', 'Date', 'Contact', 'Action'],
+        formulaColumns: [],
+        rows: [],
+      });
+      vi.spyOn(GoogleSheetsClient.prototype, 'readNamedRangesBatch').mockResolvedValue({});
+
+      // 1. Bob warms discovery
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-bob',
+          userOAuthToken: 'ya29.bob-1',
+        }),
+      });
+      expect(searchFilesSpy).toHaveBeenCalledTimes(1);
+
+      // 2. Alice copyDocumentLog -> created: false -> must NOT invalidate Bob
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-1',
+          action: 'copyDocumentLog',
+        }),
+      });
+      expect(searchFilesSpy).toHaveBeenCalledTimes(2);
+
+      // Bob still hits warm cache
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-bob',
+          userOAuthToken: 'ya29.bob-2',
+        }),
+      });
+      expect(searchFilesSpy).toHaveBeenCalledTimes(2);
+
+      // 3. Carol copyDocumentLog -> pre-write failure -> must NOT invalidate Bob
+      const baseVerify = mockUserIdTokenVerifier.verifyUserIdToken;
+      mockUserIdTokenVerifier.verifyUserIdToken = vi.fn().mockImplementation(async (token: string) => {
+        if (token === 'token-carol') return { isValid: true, sub: 'carol-sub', aud: 'test-client-id' };
+        if (token === 'token-dave') return { isValid: true, sub: 'dave-sub', aud: 'test-client-id' };
+        return baseVerify(token);
+      });
+
+      searchMode = 'throw';
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-carol',
+          userOAuthToken: 'ya29.carol-1',
+          action: 'copyDocumentLog',
+        }),
+      });
+      const afterCarol = searchFilesSpy.mock.calls.length;
+
+      // Bob still hits warm cache
+      searchMode = 'existing';
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-bob',
+          userOAuthToken: 'ya29.bob-3',
+        }),
+      });
+      expect(searchFilesSpy).toHaveBeenCalledTimes(afterCarol);
+
+      // 4. Dave copyDocumentLog -> mid-write failure -> MUST invalidate Bob
+      searchMode = 'missing';
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-dave',
+          userOAuthToken: 'ya29.dave-1',
+          action: 'copyDocumentLog',
+        }),
+      });
+      const afterDave = searchFilesSpy.mock.calls.length;
+
+      // Bob's next turn misses and re-fetches
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-bob',
+          userOAuthToken: 'ya29.bob-4',
+        }),
+      });
+      expect(searchFilesSpy.mock.calls.length).toBeGreaterThan(afterDave);
+      const afterBobRewarm = searchFilesSpy.mock.calls.length;
+
+      // 5. Alice copyDocumentLog -> created: true -> MUST invalidate Bob
+      searchMode = 'missing';
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-2',
+          action: 'copyDocumentLog',
+        }),
+      });
+      const afterAliceCreate = searchFilesSpy.mock.calls.length;
+
+      // Bob's next turn misses and re-fetches
+      searchMode = 'created';
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-bob',
+          userOAuthToken: 'ya29.bob-5',
+        }),
+      });
+      expect(searchFilesSpy.mock.calls.length).toBeGreaterThan(afterAliceCreate);
+      expect(afterBobRewarm).toBeGreaterThan(afterDave);
+    });
+
+    it('writeLogBatch invalidates log:<spreadsheetId> across all users via workspace-addon wiring', async () => {
+      const cacheWiring = createAppCacheWiring();
+      const readTableSpy = vi
+        .spyOn(GoogleSheetsClient.prototype, 'readTable')
+        .mockResolvedValue({
+          headers: ['Status', 'Section', 'Number', 'Revision', 'Title', 'Date', 'Contact', 'Action'],
+          formulaColumns: [],
+          rows: [],
+        });
+      vi.spyOn(GoogleSheetsClient.prototype, 'readNamedRangesBatch').mockResolvedValue({});
+      vi.spyOn(GoogleSheetsClient.prototype, 'writeGroupedListBatch').mockResolvedValue({
+        writtenRows: 1,
+        groupCount: 1,
+        sheetId: 12,
+        firstRowNumber: 6,
+        lastRowNumber: 6,
+      });
+
+      const docLogWiring = createDocumentLogWiring({
+        manifestProvider,
+        cacheStore: cacheWiring.store,
+        getCacheSession: cacheWiring.getSession,
+      });
+      await docLogWiring.logSchemaRegistry.initialize();
+
+      const server = createHttpServer();
+      wireWorkspaceAddonRoutes({
+        server,
+        authVerifier: mockAuthVerifier,
+        userIdTokenVerifier: mockUserIdTokenVerifier,
+        manifestProvider,
+        documentSpaceService: {
+          getSpaceTypes: async () => [
+            {
+              id: 'projects',
+              displayName: 'Projects',
+              allowedDocumentTypes: ['submittal-arch'],
+              storageConfig: { provider: 'google_drive', fetchMethod: 'shared_drives' },
+            },
+          ],
+          getSpacesByType: async () => [
+            {
+              id: 'space-projects-1',
+              typeId: 'projects',
+              name: 'Active Projects',
+              abstractStorageId: 'folder-projects-1',
+            },
+          ],
+        } as unknown as import('../../src/features/document-space/domain').DocumentSpaceService,
+        documentLogWiring: docLogWiring,
+        cacheStore: cacheWiring.store,
+        cacheTelemetryLogger: cacheWiring.telemetryLogger,
+        getCacheSession: cacheWiring.getSession,
+      });
+
+      // Warm Bob's readRows for log-batch-e2e
+      await docLogWiring.getPerRequestService({ principalKey: 'user:bob-sub' }).readLog({
+        documentTypeKey: 'submittal-arch',
+        selectedLogId: 'log-batch-e2e',
+      });
+      expect(readTableSpy).toHaveBeenCalledTimes(1);
+
+      // Warm hit for Bob
+      await docLogWiring.getPerRequestService({ principalKey: 'user:bob-sub' }).readLog({
+        documentTypeKey: 'submittal-arch',
+        selectedLogId: 'log-batch-e2e',
+      });
+      expect(readTableSpy).toHaveBeenCalledTimes(1);
+
+      // Admin bulk write invalidates log:log-batch-e2e
+      await docLogWiring.documentLogBulkAdmin.writeLogBatch({
+        documentTypeKey: 'submittal-arch',
+        space: {
+          id: 'space-projects-1',
+          typeId: 'projects',
+          name: 'Active Projects',
+          abstractStorageId: 'folder-projects-1',
+        },
+        selectedLogId: 'log-batch-e2e',
+        items: [
+          {
+            document: {
+              type: 'submittal-arch',
+              data: {
+                status: 'Closed',
+                section: '033000',
+                number: '001',
+                revision: '0',
+                title: 'Concrete',
+                date: '260115',
+                contact: 'STR',
+                action: 'APP',
+              },
+            },
+          },
+        ],
+      });
+
+      // Bob's next read must miss and re-fetch
+      await docLogWiring.getPerRequestService({ principalKey: 'user:bob-sub' }).readLog({
+        documentTypeKey: 'submittal-arch',
+        selectedLogId: 'log-batch-e2e',
+      });
+      expect(readTableSpy).toHaveBeenCalledTimes(2);
+      await server.stop();
     });
   });
 });

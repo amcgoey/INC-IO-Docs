@@ -6589,6 +6589,59 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       ...overrides,
     });
 
+    it('guards onLogCopied callback on copyResult.created === true', async () => {
+      const spaceProvider: UiProcessSpaceProviderPort = {
+        getAllTypes: mockSpaceProvider.getAllTypes,
+        getCollection: vi.fn().mockResolvedValue({
+          spaces: [
+            {
+              id: 'proj-main-id',
+              name: 'Project Main',
+              abstractStorageId: 'drive-main-id',
+            },
+          ],
+        }),
+      };
+      const documentLogPort: UiProcessDocumentLogPort = {
+        requiresDocumentLog: vi.fn().mockReturnValue(true),
+        resolveLog: vi.fn().mockResolvedValue({
+          status: 'resolved',
+          candidate: { id: 'log-1', name: 'Project Main Document Log' },
+        }),
+        copyLog: vi
+          .fn()
+          .mockResolvedValueOnce({
+            created: false,
+            candidate: { id: 'log-1', name: 'Project Main Document Log' },
+            folderPath: '1 Admin',
+          })
+          .mockResolvedValueOnce({
+            created: true,
+            candidate: { id: 'log-2', name: 'Project Main Document Log' },
+            folderPath: '1 Admin',
+          }),
+      };
+      const onLogCopied = vi.fn();
+
+      const adapter = new WorkspaceAddonAdapter({
+        spaceProvider,
+        configProvider: mockConfigProvider,
+        manifestPort: mockManifestPort,
+        documentLogPort,
+        onLogCopied,
+      });
+
+      const existingRes = (await adapter.processUiEvent(buildCopyEvent())) as UiProcessRenderResult;
+      expect(existingRes.notification).toContain('Document Log already exists');
+      expect(onLogCopied).not.toHaveBeenCalled();
+
+      const createdRes = (await adapter.processUiEvent(buildCopyEvent())) as UiProcessRenderResult;
+      expect(createdRes.notification).toContain('Created');
+      expect(onLogCopied).toHaveBeenCalledTimes(2);
+      expect(onLogCopied).toHaveBeenNthCalledWith(1, 'drive-main-id');
+      expect(onLogCopied).toHaveBeenNthCalledWith(2, 'proj-main-id');
+    });
+
     it('returns updateCard error preserving formData when documentLogPort is not configured', async () => {
       const adapter = new WorkspaceAddonAdapter({
         spaceProvider: mockSpaceProvider,
