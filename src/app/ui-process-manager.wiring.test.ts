@@ -6,6 +6,8 @@ import {
   mapUiViewToWorkspaceUiView,
 } from './ui-process-manager.wiring';
 import { createGmailPortForToken } from '../features/ui-process-manager/adapters/google-gmail.adapter';
+import { CacheStore } from '../infrastructure/cache/cache-store';
+import { CacheSession } from '../infrastructure/cache/cache-session';
 import { translateUiViewToWorkspaceCard } from '../infrastructure/workspace-addon/translator';
 import type { WorkspaceExecutionContext } from '../infrastructure/workspace-addon/context';
 import type { DocumentSpaceService } from '../features/document-space/domain';
@@ -1611,7 +1613,7 @@ describe('ui-process-manager.wiring (CQRS Loop)', () => {
       expect(passedContext?.gmail?.accessToken).toBe('tok-gmail-test');
     });
 
-    it('forwards skipCache: true from refresh event to gmailClient.getThread and gmailClient.getMessage', async () => {
+    it('bypasses cached Gmail thread via CacheSession.bypassRead on refresh without passing skipCache to gmailClient', async () => {
       const mockGetThread = vi.fn().mockResolvedValue({
         id: 'th-skip-wiring',
         messages: [
@@ -1635,15 +1637,22 @@ describe('ui-process-manager.wiring (CQRS Loop)', () => {
         getMessage: mockGetMessage,
       } as unknown as GoogleGmailClient;
 
+      const store = new CacheStore();
+
       const wiring = createUiProcessManagerWiring({
         configProvider: mockConfigProvider,
         documentSpaceService: mockDocumentSpaceService,
         manifestProvider: mockManifestProvider,
         gmailClient: mockGmailClient,
+        getCacheSession: (ctx) =>
+          new CacheSession({
+            store,
+            principalKey: 'user:alice',
+            bypassRead: ctx.actionName === 'refresh' || ctx.actionName === 'startOver',
+          }),
       });
 
-      const refreshReq: WorkspaceExecutionContext = {
-        actionName: 'refresh',
+      const baseReq: WorkspaceExecutionContext = {
         hostApp: 'GMAIL',
         gmail: {
           messageId: 'msg-w-1',
@@ -1652,15 +1661,56 @@ describe('ui-process-manager.wiring (CQRS Loop)', () => {
         },
       };
 
-      await wiring.requestScopedWrapper.processUiEvent(refreshReq);
+      await wiring.requestScopedWrapper.processUiEvent(baseReq);
+      await wiring.requestScopedWrapper.processUiEvent(baseReq);
+      expect(mockGetThread).toHaveBeenCalledTimes(1);
 
-      expect(mockGetThread).toHaveBeenCalledWith(
-        'th-skip-wiring',
-        expect.objectContaining({
-          auth: 'tok-refresh-wiring',
-          skipCache: true,
-        })
-      );
+      await wiring.requestScopedWrapper.processUiEvent({
+        ...baseReq,
+        actionName: 'refresh',
+      });
+      expect(mockGetThread).toHaveBeenCalledTimes(2);
+      expect(mockGetThread).toHaveBeenLastCalledWith('th-skip-wiring', {
+        auth: 'tok-refresh-wiring',
+        resolveLabelMap: expect.any(Function),
+      });
+    });
+
+    it('wraps injected gmailPort with CachingUiProcessGmailAdapter when getCacheSession is set even without token', async () => {
+      const mockGetThreadMessages = vi.fn().mockResolvedValue([
+        {
+          id: 'msg-inj-1',
+          from: 'Alice <alice@example.com>',
+          date: 'Mon, 19 Oct 2026 10:00:00 +0000',
+          attachments: [{ id: 'att-inj-1', title: 'Inj.pdf', mimeType: 'application/pdf' }],
+        },
+      ]);
+      const injectedGmailPort: UiProcessGmailPort = {
+        getMessageAttachments: vi.fn(),
+        getThreadMessages: mockGetThreadMessages,
+      };
+
+      const store = new CacheStore();
+
+      const wiring = createUiProcessManagerWiring({
+        configProvider: mockConfigProvider,
+        documentSpaceService: mockDocumentSpaceService,
+        manifestProvider: mockManifestProvider,
+        gmailPort: injectedGmailPort,
+        getCacheSession: () => new CacheSession({ store, principalKey: 'user:alice' }),
+      });
+
+      const reqWithoutToken: WorkspaceExecutionContext = {
+        hostApp: 'GMAIL',
+        gmail: {
+          messageId: 'msg-inj-1',
+          threadId: 'th-inj-1',
+        },
+      };
+
+      await wiring.requestScopedWrapper.processUiEvent(reqWithoutToken);
+      await wiring.requestScopedWrapper.processUiEvent(reqWithoutToken);
+      expect(mockGetThreadMessages).toHaveBeenCalledTimes(1);
     });
 
     it('passes through enriched message metadata (threadId, subject, to, cc, plainTextBody, htmlBody) in createGmailPortForToken (Ticket #292)', async () => {

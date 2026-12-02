@@ -2194,7 +2194,7 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace + SourceParser)', ()
 
       const aliceSummaries = entries.filter((e) => e.event === 'cache_turn_summary');
       expect(aliceSummaries[1]?.namespaces['gmail']).toEqual(
-        expect.objectContaining({ hits: 1, misses: 0 })
+        expect.objectContaining({ hits: 1, misses: 1 })
       );
 
       // Turn 3 (Bob): isolated principalKey -> calls users.labels.list for Bob
@@ -2351,6 +2351,242 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace + SourceParser)', ()
       });
       expect(recoveredTurn.statusCode).toBe(200);
       expect(mockLabelsList).toHaveBeenCalledTimes(2);
+      warnSpy.mockRestore();
+    });
+
+    it('caches Gmail threads and message details per principalKey, bypasses on Refresh/Start Over, preserves warm entries on error, and isolates users', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const mockThreadsGet = vi
+        .fn()
+        .mockResolvedValueOnce({
+          data: {
+            id: 'th-shared',
+            messages: [
+              {
+                id: 'msg-th-1',
+                threadId: 'th-shared',
+                labelIds: ['INBOX'],
+                payload: { headers: [{ name: 'Subject', value: 'Alice Warm Thread' }] },
+              },
+            ],
+          },
+        })
+        .mockResolvedValueOnce({
+          data: {
+            id: 'th-shared',
+            messages: [
+              {
+                id: 'msg-th-1',
+                threadId: 'th-shared',
+                labelIds: ['INBOX'],
+                payload: { headers: [{ name: 'Subject', value: 'Alice Refreshed Thread' }] },
+              },
+            ],
+          },
+        })
+        .mockRejectedValueOnce(new Error('Upstream Gmail 503 on Start Over'))
+        .mockResolvedValueOnce({
+          data: {
+            id: 'th-shared',
+            messages: [
+              {
+                id: 'msg-th-1',
+                threadId: 'th-shared',
+                labelIds: ['INBOX'],
+                payload: { headers: [{ name: 'Subject', value: 'Bob Thread' }] },
+              },
+            ],
+          },
+        });
+
+      const mockMessagesGet = vi
+        .fn()
+        .mockResolvedValueOnce({
+          data: {
+            id: 'msg-direct-1',
+            labelIds: ['INBOX'],
+            payload: { headers: [{ name: 'Subject', value: 'Alice Direct Warm' }] },
+          },
+        })
+        .mockResolvedValueOnce({
+          data: {
+            id: 'msg-direct-1',
+            labelIds: ['INBOX'],
+            payload: { headers: [{ name: 'Subject', value: 'Alice Direct Refreshed' }] },
+          },
+        })
+        .mockResolvedValueOnce({
+          data: {
+            id: 'msg-direct-1',
+            labelIds: ['INBOX'],
+            payload: { headers: [{ name: 'Subject', value: 'Bob Direct' }] },
+          },
+        });
+
+      const mockGmail = {
+        users: {
+          threads: { get: mockThreadsGet },
+          messages: { get: mockMessagesGet },
+          labels: { list: vi.fn().mockResolvedValue({ data: { labels: [] } }) },
+        },
+      } as unknown as MockGmailSdk;
+      const gmailClient = new GoogleGmailClient({
+        gmail: mockGmail,
+        retryOptions: { maxRetries: 0 },
+      });
+      vi.spyOn(
+        gmailClient as unknown as { getGmail: () => MockGmailSdk },
+        'getGmail'
+      ).mockReturnValue(mockGmail);
+
+      const app = createApp({
+        manifestProvider,
+        authVerifier: mockAuthVerifier,
+        userIdTokenVerifier: mockUserIdTokenVerifier,
+        storageAdapter: mockStorageAdapter,
+        driveService: mockDriveService,
+        driveContextClient: mockDriveContextClient,
+        documentService: mockDocumentService,
+        gmailClient,
+      });
+      await app.initialize();
+
+      // 1. Alice thread warm-up + warm hit
+      const th1 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-1',
+          messageId: 'msg-th-1',
+          threadId: 'th-shared',
+        }),
+      });
+      expect(th1.statusCode).toBe(200);
+      expect(mockThreadsGet).toHaveBeenCalledTimes(1);
+
+      const th2 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-2',
+          messageId: 'msg-th-1',
+          threadId: 'th-shared',
+        }),
+      });
+      expect(th2.statusCode).toBe(200);
+      expect(mockThreadsGet).toHaveBeenCalledTimes(1);
+
+      // 2. Refresh bypasses cache without skipCache
+      const thRefresh = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-3',
+          messageId: 'msg-th-1',
+          threadId: 'th-shared',
+          action: 'refresh',
+        }),
+      });
+      expect(thRefresh.statusCode).toBe(200);
+      expect(mockThreadsGet).toHaveBeenCalledTimes(2);
+
+      // 3. Start Over bypass fails -> error not cached, warm entry preserved
+      const thStartOverErr = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-4',
+          messageId: 'msg-th-1',
+          threadId: 'th-shared',
+          action: 'startOver',
+        }),
+      });
+      expect(thStartOverErr.statusCode).toBe(200);
+      expect(mockThreadsGet).toHaveBeenCalledTimes(3);
+
+      const thStillWarm = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-5',
+          messageId: 'msg-th-1',
+          threadId: 'th-shared',
+        }),
+      });
+      expect(thStillWarm.statusCode).toBe(200);
+      expect(mockThreadsGet).toHaveBeenCalledTimes(3);
+
+      // 4. Bob is isolated by principalKey on same threadId
+      const bobTh = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-bob',
+          userOAuthToken: 'ya29.bob-1',
+          messageId: 'msg-th-1',
+          threadId: 'th-shared',
+        }),
+      });
+      expect(bobTh.statusCode).toBe(200);
+      expect(mockThreadsGet).toHaveBeenCalledTimes(4);
+
+      // 5. Direct message details (no threadId): warm hit, refresh bypass, Bob isolation
+      mockMessagesGet.mockClear();
+      const buildDirectPayload = (opts: { userIdToken: string; userOAuthToken: string; action?: string }) => ({
+        authorizationEventObject: {
+          userOAuthToken: opts.userOAuthToken,
+          userIdToken: opts.userIdToken,
+        },
+        gmail: {
+          messageId: 'msg-direct-1',
+          accessToken: opts.userOAuthToken,
+        },
+        ...(opts.action !== undefined
+          ? { commonEventObject: { parameters: { action: opts.action } } }
+          : {}),
+      });
+
+      expect((await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDirectPayload({ userIdToken: 'token-alice', userOAuthToken: 'ya29.a1' }),
+      })).statusCode).toBe(200);
+      expect((await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDirectPayload({ userIdToken: 'token-alice', userOAuthToken: 'ya29.a2' }),
+      })).statusCode).toBe(200);
+      expect(mockMessagesGet).toHaveBeenCalledTimes(1);
+
+      expect((await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDirectPayload({ userIdToken: 'token-alice', userOAuthToken: 'ya29.a3', action: 'refresh' }),
+      })).statusCode).toBe(200);
+      expect(mockMessagesGet).toHaveBeenCalledTimes(2);
+
+      expect((await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDirectPayload({ userIdToken: 'token-bob', userOAuthToken: 'ya29.b1' }),
+      })).statusCode).toBe(200);
+      expect(mockMessagesGet).toHaveBeenCalledTimes(3);
+
       warnSpy.mockRestore();
     });
   });

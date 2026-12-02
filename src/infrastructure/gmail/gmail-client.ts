@@ -252,31 +252,16 @@ export function parseMessageDetails(
 
 export class GoogleGmailClient {
   private readonly defaultGmail: gmail_v1.Gmail;
-  private readonly defaultAuthToken?: string | undefined;
   private readonly retryOptions: GmailRetryOptions;
-  private readonly cacheTtlMs: number;
-  private readonly cacheMaxEntries: number;
-  private readonly clock: () => number;
-  private readonly cache = new Map<
-    string,
-    { promise: Promise<GmailMessageDetails>; expiresAt: number }
-  >();
 
   constructor(options: GoogleGmailClientOptions = {}) {
     this.retryOptions = options.retryOptions ?? {};
-    this.cacheTtlMs = options.cacheOptions?.ttlMs ?? 60_000;
-    this.cacheMaxEntries = Math.max(1, options.cacheOptions?.maxEntries ?? 100);
-    this.clock = options.cacheOptions?.clock ?? Date.now;
 
     if (options.gmail) {
       this.defaultGmail = options.gmail;
     } else if (typeof options.auth === 'string') {
-      this.defaultAuthToken = options.auth;
       this.defaultGmail = this.createGmailClientFromToken(options.auth);
     } else if (options.auth) {
-      if ('credentials' in options.auth && typeof options.auth.credentials?.access_token === 'string') {
-        this.defaultAuthToken = options.auth.credentials.access_token;
-      }
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       this.defaultGmail = gmail({ version: 'v1', auth: options.auth as any });
     } else {
@@ -284,98 +269,11 @@ export class GoogleGmailClient {
     }
   }
 
-  clearCache(): void {
-    this.cache.clear();
-  }
-
-  getCacheSize(): number {
-    return this.cache.size;
-  }
-
-  private getAuthCacheKey(options?: GmailOperationOptions): string {
-    const token = options?.accessToken ?? options?.auth;
-    if (typeof token === 'string' && token.trim().length > 0) {
-      return token.trim();
-    }
-    if (typeof token === 'object' && token !== null) {
-      const client = token as {
-        credentials?: { access_token?: string | null; id_token?: string | null };
-        apiKey?: string;
-      };
-      const candidate =
-        client.credentials?.access_token ??
-        client.credentials?.id_token ??
-        (client as { apiKey?: string }).apiKey;
-      if (typeof candidate === 'string' && candidate.trim().length > 0) {
-        return candidate.trim();
-      }
-    }
-    if (typeof this.defaultAuthToken === 'string' && this.defaultAuthToken.trim().length > 0) {
-      return this.defaultAuthToken.trim();
-    }
-    return '__default__';
-  }
-
-  private setCacheEntry(
-    key: string,
-    promise: Promise<GmailMessageDetails>,
-    expiresAt: number
-  ): void {
-    const now = this.clock();
-    this.cache.delete(key);
-
-    // Prune expired entries to maintain bounds
-    for (const [k, entry] of this.cache.entries()) {
-      if (now > entry.expiresAt) {
-        this.cache.delete(k);
-      }
-    }
-
-    // Evict oldest (least recently used) entries if at capacity
-    while (this.cache.size >= this.cacheMaxEntries) {
-      const oldestKey = this.cache.keys().next().value;
-      if (!oldestKey) break;
-      this.cache.delete(oldestKey);
-    }
-
-    const newEntry = { promise, expiresAt };
-
-    promise.catch(() => {
-      if (this.cache.get(key) === newEntry) {
-        this.cache.delete(key);
-      }
-    });
-
-    this.cache.set(key, newEntry);
-  }
-
   async getMessage(
     messageId: string,
     options?: GmailOperationOptions
   ): Promise<GmailMessageDetails> {
-    const key = `${this.getAuthCacheKey(options)}\0${messageId.trim()}`;
-    const now = this.clock();
-
-    if (!options?.skipCache) {
-      const existing = this.cache.get(key);
-      if (existing) {
-        if (now <= existing.expiresAt) {
-          // Cache hit: move to end for LRU order
-          this.cache.delete(key);
-          this.cache.set(key, existing);
-          return existing.promise;
-        }
-        // Expired entry
-        this.cache.delete(key);
-      }
-    } else {
-      this.cache.delete(key);
-    }
-
-    const expiresAt = now + this.cacheTtlMs;
-    const promise = this.fetchMessageDetails(messageId, options);
-    this.setCacheEntry(key, promise, expiresAt);
-    return promise;
+    return this.fetchMessageDetails(messageId, options);
   }
 
   private createGmailClientFromToken(token: string): gmail_v1.Gmail {
@@ -500,17 +398,6 @@ export class GoogleGmailClient {
     const messages = rawMessages.map((msg) =>
       parseMessageDetails(msg, msg.id ?? undefined, labelMap)
     );
-
-    // Warm per-message cache with bounded LRU eviction
-    const authKey = this.getAuthCacheKey(options);
-    const now = this.clock();
-    const expiresAt = now + this.cacheTtlMs;
-
-    for (const msg of messages) {
-      if (!msg.id || msg.id.trim().length === 0) continue;
-      const msgKey = `${authKey}\0${msg.id.trim()}`;
-      this.setCacheEntry(msgKey, Promise.resolve(msg), expiresAt);
-    }
 
     return {
       id: res.data.id ?? threadId,
