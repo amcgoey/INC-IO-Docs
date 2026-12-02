@@ -249,6 +249,7 @@ export interface DocumentSchemaRegistryPort {
 export interface CompiledSchemaRegistryPort {
   initialize(): Promise<void>;
   get(key: string): TypeCheck<TSchema> | undefined;
+  getFieldValidator?(docTypeKey: string, fieldKey: string): TypeCheck<TSchema> | undefined;
 }
 
 export interface RawManifestProviderPort {
