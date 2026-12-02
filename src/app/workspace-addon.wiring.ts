@@ -69,6 +69,7 @@ import {
   createDocumentLogWiring,
   type DocumentLogWiring,
 } from './document-log.wiring';
+import { wrapDocumentServiceWithInvalidation } from './document-invalidation';
 
 export interface WorkspaceAddonWiringOptions {
   server: HttpServer;
@@ -282,39 +283,59 @@ export function wireWorkspaceAddonRoutes(
     }
 
     let createDocumentService = options.createDocumentService;
-    if (!createDocumentService) {
-      if (options.documentService) {
-        createDocumentService = () => options.documentService!;
-      } else if (options.documentSchemaRegistry && options.compiledSchemaRegistry) {
-        createDocumentService = createDocumentServiceFactory({
-          manifestProvider,
-          documentSchemaRegistry: options.documentSchemaRegistry,
-          templateEvaluator: sharedTemplateEvaluator,
-          compiledSchemaRegistry: options.compiledSchemaRegistry,
-          ...(options.templateRegistry !== undefined
-            ? { templateRegistry: options.templateRegistry }
-            : {}),
-          configProvider: appConfigProvider,
-          driveClient: options.driveClient,
-          gmailClient,
-          pdfProcessor: options.pdfProcessor,
-          getDynamicValidator: (requestContext) =>
-            lookupOptionsWiring.createDynamicValidator(requestContext),
-          getOptionTablePort: (requestContext) =>
-            lookupOptionsWiring.createOptionTableResolver(requestContext),
-          ...(createDocumentSpaceService
-            ? { getDocumentSpaceService: (ctx) => createDocumentSpaceService!(ctx) }
-            : options.documentSpaceService
-              ? { getDocumentSpaceService: () => options.documentSpaceService! }
-              : {}),
-          ...(options.lookupTimeoutMs !== undefined
-            ? { lookupTimeoutMs: options.lookupTimeoutMs }
-            : {}),
-          ...(createAdditionalActivityHandlers !== undefined
-            ? { createAdditionalActivityHandlers }
-            : {}),
+    if (createDocumentService) {
+      const rawCreateDocumentService = createDocumentService;
+      createDocumentService = async (
+        context: WorkspaceExecutionContext,
+        requestContext?: WorkspaceExecutionContext
+      ) => {
+        const service = await rawCreateDocumentService(context, requestContext);
+        return wrapDocumentServiceWithInvalidation(service, {
+          cacheStore,
+          session: getCacheSession(requestContext ?? context),
         });
-      }
+      };
+    } else if (options.documentService) {
+      const injectedService = options.documentService;
+      createDocumentService = (
+        context: WorkspaceExecutionContext,
+        requestContext?: WorkspaceExecutionContext
+      ) =>
+        wrapDocumentServiceWithInvalidation(injectedService, {
+          cacheStore,
+          session: getCacheSession(requestContext ?? context),
+        });
+    } else if (options.documentSchemaRegistry && options.compiledSchemaRegistry) {
+      createDocumentService = createDocumentServiceFactory({
+        manifestProvider,
+        documentSchemaRegistry: options.documentSchemaRegistry,
+        templateEvaluator: sharedTemplateEvaluator,
+        compiledSchemaRegistry: options.compiledSchemaRegistry,
+        ...(options.templateRegistry !== undefined
+          ? { templateRegistry: options.templateRegistry }
+          : {}),
+        configProvider: appConfigProvider,
+        driveClient: options.driveClient,
+        gmailClient,
+        pdfProcessor: options.pdfProcessor,
+        getDynamicValidator: (requestContext) =>
+          lookupOptionsWiring.createDynamicValidator(requestContext),
+        getOptionTablePort: (requestContext) =>
+          lookupOptionsWiring.createOptionTableResolver(requestContext),
+        ...(createDocumentSpaceService
+          ? { getDocumentSpaceService: (ctx) => createDocumentSpaceService!(ctx) }
+          : options.documentSpaceService
+            ? { getDocumentSpaceService: () => options.documentSpaceService! }
+            : {}),
+        ...(options.lookupTimeoutMs !== undefined
+          ? { lookupTimeoutMs: options.lookupTimeoutMs }
+          : {}),
+        cacheStore,
+        getCacheSession,
+        ...(createAdditionalActivityHandlers !== undefined
+          ? { createAdditionalActivityHandlers }
+          : {}),
+      });
     }
 
     const documentSpaceService: DocumentSpaceService | undefined =

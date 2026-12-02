@@ -485,4 +485,72 @@ describe('CacheSession', () => {
     expect(loader).toHaveBeenCalledTimes(2);
     expect(store.get('user:alice:document-space:projects')).toEqual([{ id: 'recovered-space' }]);
   });
+
+  it('skips CacheStore.set and refreshedKeys recording on Refresh when invalidateByTags advances epoch for entry tags during load', async () => {
+    const store = new CacheStore();
+    const refreshSession = new CacheSession({
+      store,
+      principalKey: 'user:alice',
+      bypassRead: true,
+    });
+
+    let resolveFirst!: (value: Array<{ id: string }>) => void;
+    const loader = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Array<{ id: string }>>((resolve) => {
+            resolveFirst = resolve;
+          })
+      )
+      .mockResolvedValueOnce([{ id: 'fresh-after-invalidation' }]);
+
+    const firstPending = refreshSession.getOrLoad('document-space:projects', loader, {
+      ttlMs: 300_000,
+      tags: ['space-type:projects'],
+    });
+
+    store.invalidateByTags(['space-type:projects']);
+    resolveFirst([{ id: 'stale-before-invalidation' }]);
+
+    const first = await firstPending;
+    expect(first).toEqual([{ id: 'stale-before-invalidation' }]);
+    expect(store.get('user:alice:document-space:projects')).toBeUndefined();
+
+    // Because refreshedKeys was not recorded, a second read in the same Refresh session still calls loader
+    const second = await refreshSession.getOrLoad('document-space:projects', loader, {
+      ttlMs: 300_000,
+      tags: ['space-type:projects'],
+    });
+    expect(second).toEqual([{ id: 'fresh-after-invalidation' }]);
+    expect(loader).toHaveBeenCalledTimes(2);
+    expect(store.get('user:alice:document-space:projects')).toEqual([
+      { id: 'fresh-after-invalidation' },
+    ]);
+  });
+
+  it('still stores entry when invalidateByTags only touches unrelated tags during in-flight load', async () => {
+    const store = new CacheStore();
+    const session = new CacheSession({ store, principalKey: 'user:alice' });
+
+    let resolveLoader!: (value: string[]) => void;
+    const loader = vi.fn(
+      () =>
+        new Promise<string[]>((resolve) => {
+          resolveLoader = resolve;
+        })
+    );
+
+    const pending = session.getOrLoad('document-space:projects', loader, {
+      ttlMs: 300_000,
+      tags: ['space-type:projects'],
+    });
+
+    store.invalidateByTags(['space:unrelated-space']);
+    resolveLoader(['fresh-projects']);
+
+    const result = await pending;
+    expect(result).toEqual(['fresh-projects']);
+    expect(store.get('user:alice:document-space:projects')).toEqual(['fresh-projects']);
+  });
 });
