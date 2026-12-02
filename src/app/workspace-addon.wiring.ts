@@ -218,6 +218,7 @@ export function wireWorkspaceAddonRoutes(
             sheetsClient: options.sheetsClient,
             templateEvaluator: sharedTemplateEvaluator,
             documentLogService: options.documentLogService,
+            cacheStore,
             getCacheSession,
           })
         : undefined);

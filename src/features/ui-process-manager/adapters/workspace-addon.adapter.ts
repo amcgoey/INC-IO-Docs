@@ -1049,10 +1049,12 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
 
       try {
         const copyResult = await this.options.documentLogPort.copyLog(space);
-        const primarySpaceId = space.abstractStorageId ?? space.id;
-        this.options.onLogCopied?.(primarySpaceId);
-        if (space.id && space.id !== primarySpaceId) {
-          this.options.onLogCopied?.(space.id);
+        if (copyResult.created === true) {
+          const primarySpaceId = space.abstractStorageId ?? space.id;
+          this.options.onLogCopied?.(primarySpaceId);
+          if (space.id && space.id !== primarySpaceId) {
+            this.options.onLogCopied?.(space.id);
+          }
         }
         const notification = copyResult.created
           ? `Created "${copyResult.candidate.name}" in "${copyResult.folderPath}".`

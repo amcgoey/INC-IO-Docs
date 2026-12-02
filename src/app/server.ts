@@ -182,6 +182,7 @@ export function createApp(options?: AppOptions): AppInstance {
     configProvider: resolvedConfigProvider,
     templateEvaluator,
     documentLogService: options?.documentLogService,
+    cacheStore: cacheWiring.store,
     getCacheSession: cacheWiring.getSession,
   });
 

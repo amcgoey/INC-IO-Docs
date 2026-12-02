@@ -21,6 +21,8 @@ import {
 } from '../infrastructure/sheets';
 import { GoogleDriveClient } from '../infrastructure/drive/drive-client';
 import { HandlebarsAdapter } from '../infrastructure/template-engine/handlebars-adapter';
+import { CacheStore } from '../infrastructure/cache/cache-store';
+import { CacheSession } from '../infrastructure/cache/cache-session';
 
 describe('document-log.wiring', () => {
   afterEach(() => {
@@ -1903,5 +1905,363 @@ describe('document-log.wiring', () => {
     expect(result.rowNumber).toBe(8);
     expect(parseSpy).toHaveBeenCalled();
     expect(evaluateSpy).toHaveBeenCalled();
+  });
+
+  it('invalidates log:<spreadsheetId> instance-wide on insertRow success and failure and records on active CacheSession', async () => {
+    const cacheStore = new CacheStore();
+    const sessions = new WeakMap<WorkspaceExecutionContext, CacheSession>();
+    const getCacheSession = (context: WorkspaceExecutionContext): CacheSession => {
+      let session = sessions.get(context);
+      if (!session) {
+        session = new CacheSession({
+          store: cacheStore,
+          principalKey: context.principalKey,
+        });
+        sessions.set(context, session);
+      }
+      return session;
+    };
+
+    const readTable = vi.fn().mockResolvedValue({ headers: [], rows: [] });
+    const readNamedRangesBatch = vi.fn().mockResolvedValue({});
+    const insertIntoGroupedList = vi
+      .fn()
+      .mockResolvedValueOnce({ rowNumber: 8, action: 'inserted', sheetId: 1 })
+      .mockRejectedValueOnce(new Error('Sheets 500 during insertRow'));
+
+    const wiring = createDocumentLogWiring({
+      manifestProvider: createManifestProvider(),
+      sheetsClient: {
+        readTable,
+        insertIntoGroupedList,
+        readNamedRange: vi.fn(),
+        writeNamedRange: vi.fn(),
+        readNamedRangesBatch,
+      } as unknown as SheetsClient,
+      cacheStore,
+      getCacheSession,
+    });
+    await wiring.logSchemaRegistry.initialize();
+
+    const bobCtx: WorkspaceExecutionContext = { principalKey: 'user:bob' };
+
+    // Warm Bob's readRows cache for spreadsheet 'log-shared-1'
+    const bobService = wiring.getPerRequestService(bobCtx);
+    await bobService.readLog({
+      documentTypeKey: 'submittal-arch',
+      selectedLogId: 'log-shared-1',
+    });
+    expect(readTable).toHaveBeenCalledTimes(1);
+
+    // Warm hit for Bob before Alice writes
+    await wiring.getPerRequestService(bobCtx).readLog({
+      documentTypeKey: 'submittal-arch',
+      selectedLogId: 'log-shared-1',
+    });
+    expect(readTable).toHaveBeenCalledTimes(1);
+
+    // Alice writes to 'log-shared-1' -> invalidates log:log-shared-1 across all users
+    const aliceWriteCtx: WorkspaceExecutionContext = { principalKey: 'user:alice' };
+    await wiring.getPerRequestService(aliceWriteCtx).writeLog({
+      document: {
+        type: 'submittal-arch',
+        data: {
+          status: 'Open',
+          section: '071200',
+          number: '001',
+          revision: '0',
+          title: 'Waterproofing',
+          date: '260204',
+          contact: 'PMG',
+          action: 'REC',
+        },
+      },
+      selectedLogId: 'log-shared-1',
+    });
+
+    expect(getCacheSession(aliceWriteCtx).getSummary().invalidatedTagPrefixes).toContain('log:');
+
+    // Bob's next read must miss and re-fetch
+    const bobAfterSuccessCtx: WorkspaceExecutionContext = { principalKey: 'user:bob' };
+    await wiring.getPerRequestService(bobAfterSuccessCtx).readLog({
+      documentTypeKey: 'submittal-arch',
+      selectedLogId: 'log-shared-1',
+    });
+    expect(readTable).toHaveBeenCalledTimes(2);
+
+    // Alice's insertRow fails -> try/finally still invalidates log:log-shared-1
+    const aliceFailCtx: WorkspaceExecutionContext = { principalKey: 'user:alice' };
+    await expect(
+      wiring.getPerRequestService(aliceFailCtx).writeLog({
+        document: {
+          type: 'submittal-arch',
+          data: {
+            status: 'Open',
+            section: '071200',
+            number: '002',
+            revision: '0',
+            title: 'Sealants',
+            date: '260204',
+            contact: 'PMG',
+            action: 'REC',
+          },
+        },
+        selectedLogId: 'log-shared-1',
+      })
+    ).rejects.toThrow('Sheets 500 during insertRow');
+
+    expect(getCacheSession(aliceFailCtx).getSummary().invalidatedTagPrefixes).toContain('log:');
+
+    const bobAfterFailCtx: WorkspaceExecutionContext = { principalKey: 'user:bob' };
+    await wiring.getPerRequestService(bobAfterFailCtx).readLog({
+      documentTypeKey: 'submittal-arch',
+      selectedLogId: 'log-shared-1',
+    });
+    expect(readTable).toHaveBeenCalledTimes(3);
+  });
+
+  it('invalidates log:<spreadsheetId> instance-wide on writeRowsBatch success and failure via documentLogBulkAdmin', async () => {
+    const cacheStore = new CacheStore();
+    const sessions = new WeakMap<WorkspaceExecutionContext, CacheSession>();
+    const getCacheSession = (context: WorkspaceExecutionContext): CacheSession => {
+      let session = sessions.get(context);
+      if (!session) {
+        session = new CacheSession({
+          store: cacheStore,
+          principalKey: context.principalKey,
+        });
+        sessions.set(context, session);
+      }
+      return session;
+    };
+
+    const readTable = vi.fn().mockResolvedValue({ headers: [], rows: [] });
+    const readNamedRangesBatch = vi.fn().mockResolvedValue({});
+    const writeGroupedListBatch = vi
+      .fn()
+      .mockResolvedValueOnce({
+        writtenRows: 1,
+        groupCount: 1,
+        sheetId: 12,
+        firstRowNumber: 6,
+        lastRowNumber: 6,
+      })
+      .mockRejectedValueOnce(new Error('Sheets 500 during writeRowsBatch'));
+
+    const wiring = createDocumentLogWiring({
+      manifestProvider: createManifestProvider(),
+      sheetsClient: {
+        readTable,
+        insertIntoGroupedList: vi.fn(),
+        readNamedRange: vi.fn(),
+        writeNamedRange: vi.fn(),
+        readNamedRangesBatch,
+        writeGroupedListBatch,
+      } as unknown as SheetsClient,
+      cacheStore,
+      getCacheSession,
+    });
+    await wiring.logSchemaRegistry.initialize();
+
+    const aliceCtx: WorkspaceExecutionContext = { principalKey: 'user:alice' };
+    const bobCtx: WorkspaceExecutionContext = { principalKey: 'user:bob' };
+
+    // Warm both Alice and Bob
+    await wiring.getPerRequestService(aliceCtx).readLog({
+      documentTypeKey: 'submittal-arch',
+      selectedLogId: 'log-batch-1',
+    });
+    await wiring.getPerRequestService(bobCtx).readLog({
+      documentTypeKey: 'submittal-arch',
+      selectedLogId: 'log-batch-1',
+    });
+    expect(readTable).toHaveBeenCalledTimes(2);
+
+    const batchRequest = {
+      documentTypeKey: 'submittal-arch',
+      space: {
+        id: 'space-1',
+        typeId: 'projects',
+        name: 'Harborview Hotel',
+        abstractStorageId: 'drive-1',
+      },
+      selectedLogId: 'log-batch-1',
+      items: [
+        {
+          document: {
+            type: 'submittal-arch',
+            data: {
+              status: 'Closed',
+              section: '033000',
+              number: '001',
+              revision: '0',
+              title: 'Concrete',
+              date: '260115',
+              contact: 'STR',
+              action: 'APP',
+            },
+          },
+        },
+      ],
+    };
+
+    await wiring.documentLogBulkAdmin.writeLogBatch(batchRequest);
+
+    // Both Alice and Bob must miss and re-fetch
+    await wiring.getPerRequestService({ principalKey: 'user:alice' }).readLog({
+      documentTypeKey: 'submittal-arch',
+      selectedLogId: 'log-batch-1',
+    });
+    await wiring.getPerRequestService({ principalKey: 'user:bob' }).readLog({
+      documentTypeKey: 'submittal-arch',
+      selectedLogId: 'log-batch-1',
+    });
+    expect(readTable).toHaveBeenCalledTimes(4);
+
+    // Failed writeRowsBatch also invalidates via try/finally
+    await expect(wiring.documentLogBulkAdmin.writeLogBatch(batchRequest)).rejects.toThrow(
+      'Sheets 500 during writeRowsBatch'
+    );
+
+    await wiring.getPerRequestService({ principalKey: 'user:bob' }).readLog({
+      documentTypeKey: 'submittal-arch',
+      selectedLogId: 'log-batch-1',
+    });
+    expect(readTable).toHaveBeenCalledTimes(5);
+  });
+
+  it('copyLog skips invalidation on created:false and pre-write failures, and invalidates space/discovery tags in try/finally once writes start', async () => {
+    const cacheStore = new CacheStore();
+    const sessions = new WeakMap<WorkspaceExecutionContext, CacheSession>();
+    const getCacheSession = (context: WorkspaceExecutionContext): CacheSession => {
+      let session = sessions.get(context);
+      if (!session) {
+        session = new CacheSession({
+          store: cacheStore,
+          principalKey: context.principalKey,
+        });
+        sessions.set(context, session);
+      }
+      return session;
+    };
+
+    const searchFiles = vi
+      .fn()
+      // 1. Bob warms discovery:spreadsheets + space:drive-copy-1
+      .mockResolvedValueOnce([{ id: 'existing-log-1', name: 'Harborview Document Log', parents: ['folder-1'] }])
+      // 2. Alice copyLog -> resolved (created: false)
+      .mockResolvedValueOnce([{ id: 'existing-log-1', name: 'Harborview Document Log', parents: ['folder-1'] }])
+      // 3. Alice copyLog -> pre-write failure (searchFiles rejects)
+      .mockRejectedValueOnce(new Error('Drive 503 during resolveLog'))
+      // 4. Alice copyLog -> missing, then copyFile fails mid-write
+      .mockResolvedValueOnce([])
+      // 5. Bob re-warms after mid-write failure
+      .mockResolvedValueOnce([])
+      // 6. Alice copyLog -> missing, then copyFile succeeds (created: true)
+      .mockResolvedValueOnce([])
+      // 7. Bob re-warms after created:true
+      .mockResolvedValueOnce([{ id: 'copied-log-1', name: 'Harborview Document Log', parents: ['folder-1'] }]);
+
+    const getFileMetadata = vi.fn().mockResolvedValue({
+      id: 'folder-1',
+      name: 'Submittals',
+      parents: ['drive-copy-1'],
+      driveId: 'drive-copy-1',
+    });
+    const listFolders = vi.fn().mockResolvedValue({ folders: [] });
+    const ensureFolderPath = vi.fn().mockResolvedValue({ id: 'target-folder-1', name: 'Submittals' });
+    const duplicate = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        throw new Error('Drive 500 during copyFile');
+      })
+      .mockResolvedValueOnce({ id: 'copied-log-1', name: 'Harborview - Submittal Log' });
+
+    const driveClient = {
+      searchFiles,
+      getFileMetadata,
+      listFolders,
+      ensureFolderPath,
+      duplicate,
+    } as unknown as GoogleDriveClient;
+
+    const wiring = createDocumentLogWiring({
+      manifestProvider: createManifestProvider(),
+      driveClient,
+      cacheStore,
+      getCacheSession,
+    });
+    await wiring.logSchemaRegistry.initialize();
+
+    const space = {
+      id: 'space-copy-1',
+      typeId: 'projects',
+      name: 'Harborview Hotel',
+      abstractStorageId: 'drive-copy-1',
+    };
+
+    // Seed Bob's space:space-copy-1 cache entry too (simulating lookup-options / space cache)
+    const seedBobSpaceTag = () => {
+      cacheStore.set('user:bob:extra-space-entry', { ok: true }, {
+        ttlMs: 60_000,
+        tags: ['space:space-copy-1'],
+      });
+    };
+
+    // 1. Bob warms discovery cache
+    await wiring.getPerRequestService({ principalKey: 'user:bob' }).resolveLog(space);
+    seedBobSpaceTag();
+    expect(searchFiles).toHaveBeenCalledTimes(1);
+
+    // 2. Alice copyLog returns { created: false } -> must NOT invalidate Bob's cache
+    const aliceNoopCtx: WorkspaceExecutionContext = { principalKey: 'user:alice' };
+    const aliceNoopPort = await wiring.createUiProcessDocumentLogPort(aliceNoopCtx);
+    const noopResult = await aliceNoopPort.copyLog(space);
+    expect(noopResult.created).toBe(false);
+    expect(getCacheSession(aliceNoopCtx).getSummary().invalidatedTagsCount).toBe(0);
+    expect(cacheStore.get('user:bob:extra-space-entry')).toBeDefined();
+
+    // Bob still hits warm cache
+    await wiring.getPerRequestService({ principalKey: 'user:bob' }).resolveLog(space);
+    expect(searchFiles).toHaveBeenCalledTimes(2); // 1 for Bob warm + 1 for Alice resolveLog
+
+    // 3. Carol copyLog fails before writes start -> must NOT invalidate Bob's cache
+    const carolPreFailCtx: WorkspaceExecutionContext = { principalKey: 'user:carol' };
+    const carolPreFailPort = await wiring.createUiProcessDocumentLogPort(carolPreFailCtx);
+    await expect(carolPreFailPort.copyLog(space)).rejects.toThrow('Drive 503 during resolveLog');
+    expect(getCacheSession(carolPreFailCtx).getSummary().invalidatedTagsCount).toBe(0);
+    expect(cacheStore.get('user:bob:extra-space-entry')).toBeDefined();
+
+    // Bob still hits warm cache
+    await wiring.getPerRequestService({ principalKey: 'user:bob' }).resolveLog(space);
+    expect(searchFiles).toHaveBeenCalledTimes(3);
+
+    // 4. Dave copyLog starts writes (ensureFolderPath succeeds, copyFile throws) -> MUST invalidate
+    const daveMidFailCtx: WorkspaceExecutionContext = { principalKey: 'user:dave' };
+    const daveMidFailPort = await wiring.createUiProcessDocumentLogPort(daveMidFailCtx);
+    await expect(daveMidFailPort.copyLog(space)).rejects.toThrow('Drive 500 during copyFile');
+    expect(getCacheSession(daveMidFailCtx).getSummary().invalidatedTagPrefixes).toEqual(
+      expect.arrayContaining(['space:', 'discovery:'])
+    );
+    expect(cacheStore.get('user:bob:extra-space-entry')).toBeUndefined();
+
+    // Bob's discovery cache was invalidated, so he must re-fetch (searchFiles call #5)
+    await wiring.getPerRequestService({ principalKey: 'user:bob' }).resolveLog(space);
+    seedBobSpaceTag();
+    expect(searchFiles).toHaveBeenCalledTimes(5);
+
+    // 5. Alice copyLog succeeds (created: true) -> MUST invalidate
+    const aliceSuccessCtx: WorkspaceExecutionContext = { principalKey: 'user:alice' };
+    const aliceSuccessPort = await wiring.createUiProcessDocumentLogPort(aliceSuccessCtx);
+    const createdResult = await aliceSuccessPort.copyLog(space);
+    expect(createdResult.created).toBe(true);
+    expect(getCacheSession(aliceSuccessCtx).getSummary().invalidatedTagPrefixes).toEqual(
+      expect.arrayContaining(['space:', 'discovery:'])
+    );
+    expect(cacheStore.get('user:bob:extra-space-entry')).toBeUndefined();
+
+    // Bob's discovery cache was invalidated, so he must re-fetch (searchFiles call #7)
+    await wiring.getPerRequestService({ principalKey: 'user:bob' }).resolveLog(space);
+    expect(searchFiles).toHaveBeenCalledTimes(7);
   });
 });
