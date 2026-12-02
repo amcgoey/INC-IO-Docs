@@ -40,7 +40,7 @@ export class CachingDriveSourceContextClientAdapter implements DriveSourceContex
   }
 
   async getFile(fileId: string): Promise<DriveSourceFileMetadata> {
-    const key = buildCacheKey('source-parser:file', [fileId]);
+    const key = buildCacheKey('source-parser:drive-file', [fileId]);
     const result = await this.cacheSession.getOrLoad(
       key,
       () => this.inner.getFile(fileId),

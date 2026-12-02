@@ -1201,5 +1201,138 @@ describe('workspace-addon.wiring (S3)', () => {
         cacheMode: 'enabled',
       });
     });
+
+    it('caches LookupOptions Drive reads when options.getCacheSession is omitted and fallbackCacheWiring is used', async () => {
+      const captured: CacheTelemetryLogEntry[] = [];
+      const cacheTelemetryLogger = new CacheTelemetryLogger({
+        sink: (entry) => captured.push(entry),
+      });
+
+      const listFolders = vi.fn().mockImplementation(async (opts?: { parentFolderId?: string }) => {
+        if (opts?.parentFolderId === 'space-1' || opts?.parentFolderId === 'drive-1') {
+          return { folders: [{ id: 'admin-1', name: '1 Admin' }] };
+        }
+        if (opts?.parentFolderId === 'admin-1') {
+          return { folders: [{ id: 'c-1', name: 'Pavarini' }] };
+        }
+        return { folders: [] };
+      });
+
+      const manifestProvider = {
+        getRawManifest: vi.fn().mockResolvedValue({
+          documentTypes: ['./types/comm-doc.json'],
+        }),
+        readParsedSchema: vi.fn().mockResolvedValue({
+          key: 'comm-doc',
+          name: 'Comm Doc',
+          documentSchema: {
+            fields: [
+              {
+                key: 'contact',
+                name: 'Contact',
+                type: 'string',
+                options: {
+                  source: 'contactFolders',
+                  key: 'key',
+                  name: 'name',
+                },
+              },
+            ],
+            optionSources: {
+              contactFolders: {
+                provider: 'google_drive',
+                method: 'list_folders',
+                relativePath: '1 Admin',
+                properties: ['key', 'name'],
+              },
+            },
+          },
+          documentUiSchema: {
+            layout: ['contact'],
+            fields: {
+              contact: { widget: 'selectionInput', label: 'Contact' },
+            },
+          },
+        }),
+      };
+
+      const spaceService = {
+        ...createSpaceService(),
+        getCollection: async () => ({
+          spaces: [
+            {
+              id: 'space-1',
+              name: 'Harborview',
+              typeId: 'projects',
+              abstractStorageId: 'drive-1',
+            },
+          ],
+        }),
+      } as unknown as DocumentSpaceService;
+
+      const server = createHttpServer();
+      wireWorkspaceAddonRoutes({
+        server,
+        authVerifier: createAuthVerifier(),
+        userIdTokenVerifier: {
+          verifyUserIdToken: vi.fn().mockResolvedValue({ isValid: true, sub: 'alice-sub' }),
+        },
+        manifestProvider,
+        documentSpaceService: spaceService,
+        gmailClient: createGmailClient(),
+        driveClient: { listFolders } as unknown as GoogleDriveClient,
+        cacheTelemetryLogger,
+      });
+
+      const requestPayload = {
+        hostApp: 'DRIVE',
+        authorizationEventObject: {
+          userIdToken: 'valid.user.id.token',
+        },
+        commonEventObject: {
+          hostApp: 'DRIVE',
+          parameters: { action: 'onDocumentTypeChange' },
+          formInputs: {
+            SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
+            [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Harborview'] } },
+            [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['comm-doc'] } },
+          },
+        },
+      };
+
+      const res1 = await server.inject({
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-jwt' },
+        payload: requestPayload,
+      });
+      const res2 = await server.inject({
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-jwt' },
+        payload: requestPayload,
+      });
+
+      expect(res1.statusCode).toBe(200);
+      expect(res2.statusCode).toBe(200);
+      expect(res1.payload).toContain('Pavarini');
+      expect(res2.payload).toContain('Pavarini');
+      expect(listFolders).toHaveBeenCalledTimes(2);
+      expect(captured).toHaveLength(2);
+      expect(captured[0]).toMatchObject({
+        event: 'cache_turn_summary',
+        cacheMode: 'enabled',
+        namespaces: {
+          'lookup-options:drive-folders': expect.objectContaining({ misses: 1, hits: 0 }),
+        },
+      });
+      expect(captured[1]).toMatchObject({
+        event: 'cache_turn_summary',
+        cacheMode: 'enabled',
+        namespaces: {
+          'lookup-options:drive-folders': expect.objectContaining({ misses: 0, hits: 1 }),
+        },
+      });
+    });
   });
 });

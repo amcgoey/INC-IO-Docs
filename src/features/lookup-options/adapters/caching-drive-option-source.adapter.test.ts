@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { buildCacheKey } from '../../../infrastructure/cache/cache-key';
 import { CacheStore } from '../../../infrastructure/cache/cache-store';
 import { CacheSession } from '../../../infrastructure/cache/cache-session';
+import {
+  CacheTelemetryLogger,
+  type CacheTelemetryLogEntry,
+} from '../../../infrastructure/cache/cache-telemetry';
 import type { DriveOptionSourcePort, LookupValidationStatus } from '../ports';
 import { CachingDriveOptionSourceAdapter } from './caching-drive-option-source.adapter';
 
@@ -11,6 +16,7 @@ describe('CachingDriveOptionSourceAdapter', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.useRealTimers();
   });
 
@@ -318,6 +324,72 @@ describe('CachingDriveOptionSourceAdapter', () => {
       status: 'ready',
       items: [{ key: 'Submittals', name: 'Submittals' }],
       targetPath: 'root',
+    });
+  });
+
+  it('emits outcome "negative" for negative cache writes when debug logs are enabled and uses drive-folder-exists namespace', async () => {
+    vi.stubEnv('CACHE_DEBUG_LOGS', 'true');
+    const captured: CacheTelemetryLogEntry[] = [];
+    const telemetryLogger = new CacheTelemetryLogger({
+      sink: (entry) => captured.push(entry),
+    });
+    const store = new CacheStore();
+    const session = new CacheSession({
+      store,
+      principalKey: 'user:alice',
+      telemetryLogger,
+    });
+
+    const listFoldersAtPath = vi.fn().mockResolvedValue({
+      status: 'empty' as const,
+      items: [],
+      targetPath: '01 Docs',
+    });
+    const validateFolderExistence = vi.fn().mockResolvedValue({
+      isValid: false,
+      status: 'option_not_found' as const,
+      targetPath: '01 Docs',
+    });
+
+    const adapter = new CachingDriveOptionSourceAdapter(
+      { listFoldersAtPath, validateFolderExistence },
+      session
+    );
+
+    await adapter.listFoldersAtPath({
+      spaceStorageId: 'space-1',
+      relativePath: '01 Docs',
+    });
+    await adapter.validateFolderExistence!({
+      spaceStorageId: 'space-1',
+      relativePath: '01 Docs',
+      value: 'Missing',
+      allowUserInput: false,
+    });
+
+    expect(captured).toEqual([
+      expect.objectContaining({
+        severity: 'DEBUG',
+        event: 'cache_operation',
+        namespace: 'lookup-options:drive-folders',
+        outcome: 'negative',
+      }),
+      expect.objectContaining({
+        severity: 'DEBUG',
+        event: 'cache_operation',
+        namespace: 'lookup-options:drive-folder-exists',
+        outcome: 'negative',
+      }),
+    ]);
+
+    expect(
+      store.get(
+        `user:alice:${buildCacheKey('lookup-options:drive-folder-exists', ['space-1', '01 Docs', 'Missing', false])}`
+      )
+    ).toEqual({
+      isValid: false,
+      status: 'option_not_found',
+      targetPath: '01 Docs',
     });
   });
 });

@@ -25,19 +25,19 @@ function seedDriveEntries(store: CacheStore) {
     ttlMs: 120_000,
     tags: ['space:space-1'],
   });
-  store.set('user:alice:source-parser:file:src-1', { id: 'src-1' }, {
+  store.set('user:alice:source-parser:drive-file:src-1', { id: 'src-1' }, {
     ttlMs: 300_000,
     tags: ['file:src-1'],
   });
-  store.set('user:bob:source-parser:file:step1-out', { id: 'step1-out' }, {
+  store.set('user:bob:source-parser:drive-file:step1-out', { id: 'step1-out' }, {
     ttlMs: 300_000,
     tags: ['file:step1-out'],
   });
-  store.set('user:alice:source-parser:file:final-out', { id: 'final-out' }, {
+  store.set('user:alice:source-parser:drive-file:final-out', { id: 'final-out' }, {
     ttlMs: 300_000,
     tags: ['file:final-out'],
   });
-  store.set('user:alice:source-parser:file:unrelated', { id: 'unrelated' }, {
+  store.set('user:alice:source-parser:drive-file:unrelated', { id: 'unrelated' }, {
     ttlMs: 300_000,
     tags: ['file:unrelated'],
   });
@@ -106,10 +106,10 @@ describe('wrapDocumentServiceWithInvalidation', () => {
     expect(store.get('user:bob:document-space:projects')).toBeUndefined();
     expect(store.get('user:alice:lookup:folders:storage-1')).toBeUndefined();
     expect(store.get('user:bob:lookup:folders:space-1')).toBeUndefined();
-    expect(store.get('user:alice:source-parser:file:src-1')).toBeUndefined();
-    expect(store.get('user:bob:source-parser:file:step1-out')).toBeUndefined();
-    expect(store.get('user:alice:source-parser:file:final-out')).toBeUndefined();
-    expect(store.get('user:alice:source-parser:file:unrelated')).toEqual({ id: 'unrelated' });
+    expect(store.get('user:alice:source-parser:drive-file:src-1')).toBeUndefined();
+    expect(store.get('user:bob:source-parser:drive-file:step1-out')).toBeUndefined();
+    expect(store.get('user:alice:source-parser:drive-file:final-out')).toBeUndefined();
+    expect(store.get('user:alice:source-parser:drive-file:unrelated')).toEqual({ id: 'unrelated' });
 
     const summary = session.getSummary();
     expect(summary.invalidatedTagPrefixes).toEqual(
@@ -167,8 +167,8 @@ describe('wrapDocumentServiceWithInvalidation', () => {
     expect(result.success).toBe(false);
     expect(store.get('user:alice:document-space:projects')).toBeUndefined();
     expect(store.get('user:alice:lookup:folders:storage-1')).toBeUndefined();
-    expect(store.get('user:alice:source-parser:file:src-1')).toBeUndefined();
-    expect(store.get('user:bob:source-parser:file:step1-out')).toBeUndefined();
+    expect(store.get('user:alice:source-parser:drive-file:src-1')).toBeUndefined();
+    expect(store.get('user:bob:source-parser:drive-file:step1-out')).toBeUndefined();
 
     expect(invalidationLogs).toHaveLength(1);
     expect(invalidationLogs[0]).toMatchObject({
@@ -218,7 +218,7 @@ describe('wrapDocumentServiceWithInvalidation', () => {
     expect(result.success).toBe(false);
     expect(store.get('user:alice:document-space:projects')).toEqual([{ id: 'space-1' }]);
     expect(store.get('user:alice:lookup:folders:storage-1')).toEqual({ folders: ['Submittal'] });
-    expect(store.get('user:alice:source-parser:file:src-1')).toEqual({ id: 'src-1' });
+    expect(store.get('user:alice:source-parser:drive-file:src-1')).toEqual({ id: 'src-1' });
     expect(session.getSummary().invalidatedTagsCount).toBe(0);
     expect(logInvalidation).not.toHaveBeenCalled();
   });
@@ -269,6 +269,6 @@ describe('wrapDocumentServiceWithInvalidation', () => {
     );
     expect(store.get('user:alice:document-space:projects')).toBeUndefined();
     expect(store.get('user:alice:lookup:folders:storage-1')).toBeUndefined();
-    expect(store.get('user:alice:source-parser:file:src-1')).toBeUndefined();
+    expect(store.get('user:alice:source-parser:drive-file:src-1')).toBeUndefined();
   });
 });

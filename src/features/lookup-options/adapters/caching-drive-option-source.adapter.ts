@@ -69,6 +69,7 @@ export class CachingDriveOptionSourceAdapter implements DriveOptionSourcePort {
         tags: [`space:${params.spaceStorageId}`],
         shouldCache: (value) =>
           value.status === 'ready' || LIST_FOLDERS_NEGATIVE_STATUSES.has(value.status),
+        isNegative: (value) => LIST_FOLDERS_NEGATIVE_STATUSES.has(value.status),
         signal: params.signal,
       }
     );
@@ -80,7 +81,7 @@ export class CachingDriveOptionSourceAdapter implements DriveOptionSourcePort {
     innerValidate: ValidateFolderExistenceFn,
     params: Parameters<ValidateFolderExistenceFn>[0]
   ): ReturnType<ValidateFolderExistenceFn> {
-    const key = buildCacheKey('lookup-options:drive-validate', [
+    const key = buildCacheKey('lookup-options:drive-folder-exists', [
       params.spaceStorageId,
       params.relativePath ?? '',
       params.value,
@@ -102,6 +103,7 @@ export class CachingDriveOptionSourceAdapter implements DriveOptionSourcePort {
         tags: [`space:${params.spaceStorageId}`],
         shouldCache: (value) =>
           value.status === 'valid' || VALIDATE_FOLDER_NEGATIVE_STATUSES.has(value.status),
+        isNegative: (value) => VALIDATE_FOLDER_NEGATIVE_STATUSES.has(value.status),
         signal: params.signal,
       }
     );
