@@ -54,6 +54,7 @@ import type {
 } from '../infrastructure/workspace-addon/api';
 import type { WorkspaceConfigProviderPort } from '../infrastructure/workspace-addon/config';
 import type { DriveSourceContextClientPort } from '../features/source-parser/ports';
+import { createAppCacheWiring } from './cache.wiring';
 
 export type CompositeManifestProvider =
   AppConfigurationProviderPort &
@@ -180,6 +181,8 @@ export function createApp(options?: AppOptions): AppInstance {
     documentLogWiring.logSchemaRegistry.initialize()
   );
 
+  const cacheWiring = createAppCacheWiring();
+
   const storageAdapter = options?.storageAdapter ?? options?.documentSpaceStoragePort;
   const documentSpaceWiring = createDocumentSpaceFeatureWiring({
     rawManifestProvider: manifestProvider ?? defaultSpaceRawManifestProvider,
@@ -198,6 +201,7 @@ export function createApp(options?: AppOptions): AppInstance {
           configProvider: resolvedConfigProvider,
           driveClient,
           storageAdapter,
+          getCacheSession: cacheWiring.getSession,
         })
   );
 
@@ -309,6 +313,7 @@ export function createApp(options?: AppOptions): AppInstance {
     lookupOptionsWiring,
     sourceParser: sourceParserWiring.sourceParser,
     createSourceParser: sourceParserWiring.createSourceParser,
+    getCacheSession: cacheWiring.getSession,
     ...(options?.lookupTimeoutMs !== undefined ? { lookupTimeoutMs: options.lookupTimeoutMs } : {}),
   });
 
