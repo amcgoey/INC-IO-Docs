@@ -347,7 +347,6 @@ export const ParsedMustacheTemplateSchema = Type.Object(
   },
   { additionalProperties: false }
 );
-export type ParsedMustacheTemplate = Static<typeof ParsedMustacheTemplateSchema>;
 
 export const FormTemplateTokenSchema = Type.Object(
   {
@@ -547,7 +546,10 @@ export interface FormExtractorPort {
 }
 
 export interface FormTemplateParserPort {
-  parseMustacheTemplate(template: string): ParsedMustacheTemplate;
+  parseMustacheTemplate(template: string): {
+    readonly tokens: readonly { readonly original: string; readonly parts: readonly string[] }[];
+    readonly literals: readonly string[];
+  };
 }
 
 export interface CanonicalOptionsProviderPort {

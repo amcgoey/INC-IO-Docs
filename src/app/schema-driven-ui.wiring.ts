@@ -29,7 +29,19 @@ export interface SchemaDrivenUiWiringOptions {
   uiContextQuery?: UiContextQueryPort | undefined;
   driveClient?: DriveFolderListClient | undefined;
   templateParser?: TemplateParserPort | undefined;
+  templateEvaluator?: unknown;
   lookupTimeoutMs?: number | undefined;
+}
+
+function resolveTemplateParser(candidate: unknown): TemplateParserPort | undefined {
+  if (
+    candidate !== null &&
+    candidate !== undefined &&
+    typeof (candidate as { parseMustacheTemplate?: unknown }).parseMustacheTemplate === 'function'
+  ) {
+    return candidate as TemplateParserPort;
+  }
+  return undefined;
 }
 
 export interface SchemaDrivenUiWiring {
@@ -49,7 +61,10 @@ export function createSchemaDrivenUiWiring(
   const manifestAdapter = new ManifestUiAdapter(options.manifestProvider, ensurer);
   const workspaceAddonAdapter = new WorkspaceAddonAdapter(manifestAdapter);
   const gmailWorkspaceAddonAdapter = new GmailWorkspaceAddonAdapter(manifestAdapter);
-  const templateParser = options.templateParser ?? new HandlebarsAdapter();
+  const templateParser =
+    options.templateParser ??
+    resolveTemplateParser(options.templateEvaluator) ??
+    new HandlebarsAdapter();
   const documentSuccessCardAdapter = new DocumentSuccessCardAdapter(
     manifestAdapter,
     templateParser
