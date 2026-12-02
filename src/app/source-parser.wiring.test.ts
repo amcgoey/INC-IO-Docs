@@ -10,6 +10,7 @@ import { SourceParserService } from '../features/source-parser/domain';
 import type { DriveSourceContextClientPort, FormExtractorPort } from '../features/source-parser';
 import { GoogleDriveClient } from '../infrastructure/drive/drive-client';
 import { GoogleDocsClient } from '../infrastructure/docs';
+import { createAppCacheWiring } from './cache.wiring';
 
 describe('source-parser.wiring', () => {
   const dummySpaceType = {
@@ -498,5 +499,35 @@ describe('source-parser.wiring', () => {
       getFileSpy.mockRestore();
       downloadMediaSpy.mockRestore();
     }
+  });
+
+  it('wraps per-request DriveSourceContextClientPort in CachingDriveSourceContextClientAdapter when getCacheSession is provided', async () => {
+    const cacheWiring = createAppCacheWiring();
+    const driveContextClient: DriveSourceContextClientPort = {
+      getFile: vi.fn().mockResolvedValue({
+        id: 'file-1',
+        name: 'Submittal.pdf',
+        parents: ['drive-proj-1'],
+        driveId: 'drive-proj-1',
+      }),
+      listSharedDrives: vi.fn().mockResolvedValue({
+        drives: [{ id: 'drive-proj-1', name: 'Project 1001 Alpha' }],
+      }),
+    };
+
+    const wiring = createSourceParserWiring({
+      spaceTypesProvider: mockSpaceTypesProvider,
+      driveContextClient,
+      getCacheSession: cacheWiring.getSession,
+    });
+
+    const parser1 = wiring.createSourceParser({ principalKey: 'user:alice', userOAuthToken: 'tok-1' });
+    const parser2 = wiring.createSourceParser({ principalKey: 'user:alice', userOAuthToken: 'tok-2' });
+
+    await parser1.inferRouting({ items: [{ id: 'file-1' }] });
+    await parser2.inferRouting({ items: [{ id: 'file-1' }] });
+
+    expect(driveContextClient.getFile).toHaveBeenCalledTimes(1);
+    expect(driveContextClient.listSharedDrives).toHaveBeenCalledTimes(1);
   });
 });

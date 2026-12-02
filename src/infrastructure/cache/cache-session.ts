@@ -48,14 +48,18 @@ function roundMs(durationMs: number): number {
 /**
  * Per-request facade over CacheStore enforcing principalKey partitioning,
  * global kill-switch / absent-token pass-through, single-flight coalescing,
- * invalidation-epoch write guards, and per-turn telemetry aggregation.
+ * invalidation-epoch write guards, Refresh/Start Over bypass-once semantics,
+ * and per-turn telemetry aggregation.
  */
 export class CacheSession {
   public readonly cacheMode: CacheMode;
+  public readonly bypassRead: boolean;
   private readonly store: CacheStore;
   private readonly principalKey: string | undefined;
   private readonly telemetryLogger?: CacheTelemetryLoggerPort | undefined;
   private readonly inFlight = new Map<string, Promise<unknown>>();
+  private readonly inFlightRefreshes = new Map<string, Promise<unknown>>();
+  private readonly refreshedKeys = new Set<string>();
   private readonly namespaceStats = new Map<string, CacheNamespaceStats>();
   private readonly invalidatedTagPrefixes = new Set<string>();
   private invalidatedTagsCount = 0;
@@ -64,11 +68,12 @@ export class CacheSession {
     this.store = options.store;
     this.principalKey = options.principalKey;
     this.telemetryLogger = options.telemetryLogger;
+    this.bypassRead = options.bypassRead ?? false;
     const isGloballyEnabled =
       options.enabled ?? process.env.LIVE_API_CACHE_ENABLED !== 'false';
     if (!isGloballyEnabled || this.principalKey === undefined) {
       this.cacheMode = 'disabled';
-    } else if (options.bypassRead) {
+    } else if (this.bypassRead) {
       this.cacheMode = 'bypass';
     } else {
       this.cacheMode = 'enabled';
@@ -157,7 +162,9 @@ export class CacheSession {
     }
 
     const scopedKey = `${this.principalKey}:${key}`;
-    if (this.cacheMode === 'enabled') {
+    const shouldBypassRead = this.bypassRead && !this.refreshedKeys.has(key);
+
+    if (!shouldBypassRead) {
       const cached = this.store.get<T>(scopedKey);
       if (cached !== undefined) {
         stats.hits += 1;
@@ -165,26 +172,67 @@ export class CacheSession {
         this.emitOperation(namespace, 'hit', 0, entryBytes);
         return cached;
       }
+
+      const existingInFlight = this.inFlight.get(scopedKey) as
+        | Promise<DeepReadonly<T> | T>
+        | undefined;
+      if (existingInFlight) {
+        stats.coalesced += 1;
+        this.emitOperation(namespace, 'coalesced', 0, 0);
+        return existingInFlight;
+      }
+
+      return this.runSingleFlight(
+        this.inFlight,
+        key,
+        scopedKey,
+        loader,
+        options,
+        false,
+        namespace,
+        stats
+      );
     }
 
-    const existingInFlight = this.inFlight.get(scopedKey) as
+    const existingRefresh = this.inFlightRefreshes.get(scopedKey) as
       | Promise<DeepReadonly<T> | T>
       | undefined;
-    if (existingInFlight) {
+    if (existingRefresh) {
       stats.coalesced += 1;
       this.emitOperation(namespace, 'coalesced', 0, 0);
-      return existingInFlight;
+      return existingRefresh;
     }
 
+    return this.runSingleFlight(
+      this.inFlightRefreshes,
+      key,
+      scopedKey,
+      loader,
+      options,
+      true,
+      namespace,
+      stats
+    );
+  }
+
+  private runSingleFlight<T>(
+    flightMap: Map<string, Promise<unknown>>,
+    key: string,
+    scopedKey: string,
+    loader: () => Promise<T>,
+    options: CacheGetOrLoadOptions<T>,
+    isRefresh: boolean,
+    namespace: string,
+    stats: CacheNamespaceStats
+  ): Promise<DeepReadonly<T> | T> {
     const epochBeforeLoad = this.store.getInvalidationEpoch();
-    const isBypass = this.cacheMode === 'bypass';
     const pending = (async (): Promise<DeepReadonly<T> | T> => {
       const startedAt = performance.now();
       try {
         const value = await loader();
         const loaderMs = roundMs(performance.now() - startedAt);
         stats.loaderMs = roundMs(stats.loaderMs + loaderMs);
-        if (isBypass) {
+        if (isRefresh) {
           stats.bypasses += 1;
         } else {
           stats.misses += 1;
@@ -193,37 +241,56 @@ export class CacheSession {
         const shouldCache = options.shouldCache ? options.shouldCache(value) : true;
         const isNegative = options.isNegative ? options.isNegative(value) : false;
 
-        if (shouldCache && this.store.getInvalidationEpoch() === epochBeforeLoad) {
-          const stored = this.store.set(scopedKey, value, {
-            ttlMs: options.ttlMs,
-            tags: options.tags,
-          });
-          if (!stored) {
-            const oversizedBytes = estimateCacheEntryBytes(scopedKey, value);
-            this.emitOperation(namespace, 'oversized', loaderMs, oversizedBytes);
-            return value;
+        if (!shouldCache) {
+          if (isRefresh) {
+            this.store.delete(scopedKey);
           }
-          const entryBytes = this.store.getEntryBytes(scopedKey) ?? 0;
-          const outcome: CacheOperationOutcome = isBypass
-            ? 'bypass'
-            : isNegative
-              ? 'negative'
-              : 'miss';
-          this.emitOperation(namespace, outcome, loaderMs, entryBytes);
-          const frozen = this.store.get<T>(scopedKey);
-          if (frozen !== undefined) {
-            return frozen;
-          }
+          this.emitOperation(
+            namespace,
+            isRefresh ? 'bypass' : isNegative ? 'negative' : 'miss',
+            loaderMs,
+            0
+          );
           return value;
         }
 
-        this.emitOperation(
-          namespace,
-          isBypass ? 'bypass' : isNegative ? 'negative' : 'miss',
-          loaderMs,
-          0
-        );
-        return value;
+        if (this.store.getInvalidationEpoch() !== epochBeforeLoad) {
+          this.emitOperation(
+            namespace,
+            isRefresh ? 'bypass' : isNegative ? 'negative' : 'miss',
+            loaderMs,
+            0
+          );
+          return value;
+        }
+
+        const storedOk = this.store.set(scopedKey, value, {
+          ttlMs: options.ttlMs,
+          tags: options.tags,
+        });
+        if (!storedOk) {
+          if (isRefresh) {
+            this.store.delete(scopedKey);
+          }
+          const oversizedBytes = estimateCacheEntryBytes(scopedKey, value);
+          this.emitOperation(namespace, 'oversized', loaderMs, oversizedBytes);
+          return value;
+        }
+
+        if (isRefresh) {
+          this.refreshedKeys.add(key);
+        }
+
+        const entryBytes = this.store.getEntryBytes(scopedKey) ?? 0;
+        const outcome: CacheOperationOutcome = isRefresh
+          ? 'bypass'
+          : isNegative
+            ? 'negative'
+            : 'miss';
+        this.emitOperation(namespace, outcome, loaderMs, entryBytes);
+
+        const stored = this.store.get<T>(scopedKey);
+        return stored !== undefined ? stored : value;
       } catch (error) {
         const loaderMs = roundMs(performance.now() - startedAt);
         stats.errors += 1;
@@ -231,11 +298,11 @@ export class CacheSession {
         this.emitOperation(namespace, 'error', loaderMs, 0);
         throw error;
       } finally {
-        this.inFlight.delete(scopedKey);
+        flightMap.delete(scopedKey);
       }
     })();
 
-    this.inFlight.set(scopedKey, pending);
+    flightMap.set(scopedKey, pending);
     return pending;
   }
 }

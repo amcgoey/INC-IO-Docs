@@ -34,15 +34,22 @@ describe('createAppCacheWiring', () => {
     expect(session.cacheMode).toBe('disabled');
   });
 
-  it('sets cacheMode to bypass on refresh and startOver actions and forwards telemetryLogger', async () => {
+  it('sets cacheMode to bypass and bypassRead=true on refresh and startOver actions and forwards telemetryLogger', async () => {
     vi.stubEnv('CACHE_DEBUG_LOGS', 'true');
     const captured: CacheTelemetryLogEntry[] = [];
     const telemetryLogger = new CacheTelemetryLogger({ sink: (e) => captured.push(e) });
     const wiring = createAppCacheWiring({ telemetryLogger });
 
+    expect(wiring.getSession({ principalKey: 'user:alice' }).bypassRead).toBe(false);
+    expect(
+      wiring.getSession({ principalKey: 'user:alice', actionName: 'selectSpace' }).bypassRead
+    ).toBe(false);
+
     const refreshSession = wiring.getSession({ principalKey: 'user:alice', actionName: 'refresh' });
     const startOverSession = wiring.getSession({ principalKey: 'user:alice', actionName: 'startOver' });
 
+    expect(refreshSession.bypassRead).toBe(true);
+    expect(startOverSession.bypassRead).toBe(true);
     expect(refreshSession.cacheMode).toBe('bypass');
     expect(startOverSession.cacheMode).toBe('bypass');
     expect(wiring.telemetryLogger).toBe(telemetryLogger);

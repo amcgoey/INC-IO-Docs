@@ -277,6 +277,7 @@ export function createApp(options?: AppOptions): AppInstance {
     workspaceConfigProvider: manifestProvider,
     templateEvaluator,
     pdfProcessor,
+    getCacheSession: cacheWiring.getSession,
     ...(options?.docsClient !== undefined ? { docsClient: options.docsClient } : {}),
   });
 

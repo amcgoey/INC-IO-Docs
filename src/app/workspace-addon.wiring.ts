@@ -383,6 +383,7 @@ export function wireWorkspaceAddonRoutes(
         workspaceConfigProvider: options.configProvider,
         ...(options.pdfProcessor !== undefined ? { pdfProcessor: options.pdfProcessor } : {}),
         ...(options.docsClient !== undefined ? { docsClient: options.docsClient } : {}),
+        ...(options.getCacheSession !== undefined ? { getCacheSession: options.getCacheSession } : {}),
         templateEvaluator: sharedTemplateEvaluator,
         getCanonicalOptionsProvider: (ctx) =>
           lookupOptionsWiring.createCanonicalOptionsProvider(ctx),
