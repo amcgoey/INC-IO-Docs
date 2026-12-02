@@ -241,8 +241,16 @@ export interface DocumentOptionTablePort {
 }
 
 
+export type DeepReadonly<T> = T extends (...args: never[]) => unknown
+  ? T
+  : T extends readonly (infer U)[]
+    ? readonly DeepReadonly<U>[]
+    : T extends object
+      ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+      : T;
+
 export interface DocumentSchemaRegistryPort {
-  loadAll(): Promise<DocumentType[]>;
+  loadAll(): Promise<readonly DeepReadonly<DocumentType>[]>;
 }
 
 export interface CompiledSchemaRegistryPort {
@@ -349,6 +357,7 @@ export interface ResolvedDocumentTemplate {
 }
 
 export interface TemplateRegistryPort {
+  initialize?(): Promise<void>;
   resolveTemplate(templateKey: string): Promise<ResolvedDocumentTemplate>;
   redactSecrets?(message: string): string;
 }

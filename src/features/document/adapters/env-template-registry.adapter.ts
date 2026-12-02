@@ -46,9 +46,34 @@ export interface EnvTemplateRegistryAdapterDeps {
  */
 export class EnvTemplateRegistryAdapter implements TemplateRegistryPort {
   private readonly knownSecrets = new Set<string>();
-  private lastTemplatesConfig: Record<string, string> | undefined;
+  private cachedTemplatesConfig: Readonly<Record<string, string>> | undefined;
+  private initialized = false;
+  private initPromise: Promise<void> | undefined;
 
   constructor(private readonly deps: EnvTemplateRegistryAdapterDeps) {}
+
+  async initialize(): Promise<void> {
+    if (this.initialized) {
+      return;
+    }
+    if (!this.initPromise) {
+      this.initPromise = this.loadTemplatesConfig().then(
+        () => {
+          this.initialized = true;
+        },
+        (err) => {
+          this.initPromise = undefined;
+          throw err;
+        }
+      );
+    }
+    await this.initPromise;
+  }
+
+  private async loadTemplatesConfig(): Promise<void> {
+    const config = await this.deps.getTemplatesConfig();
+    this.cachedTemplatesConfig = config ? Object.freeze({ ...config }) : undefined;
+  }
 
   private readEnv(envVarName: string): string | undefined {
     if (this.deps.readEnvVar) {
@@ -65,10 +90,9 @@ export class EnvTemplateRegistryAdapter implements TemplateRegistryPort {
       });
     }
 
-    const templatesConfig = await this.deps.getTemplatesConfig();
-    this.lastTemplatesConfig = templatesConfig;
+    await this.initialize();
 
-    const envVarName = templatesConfig?.[normalizedKey]?.trim();
+    const envVarName = this.cachedTemplatesConfig?.[normalizedKey]?.trim();
     if (!envVarName) {
       throw new DocumentTemplateError(
         `Unknown DocumentTemplate key "${normalizedKey}": not declared in Manifest configuration.templates.`,
@@ -106,8 +130,8 @@ export class EnvTemplateRegistryAdapter implements TemplateRegistryPort {
     }
 
     const secretsToRedact = new Set<string>(this.knownSecrets);
-    if (this.lastTemplatesConfig) {
-      for (const envVarName of Object.values(this.lastTemplatesConfig)) {
+    if (this.cachedTemplatesConfig) {
+      for (const envVarName of Object.values(this.cachedTemplatesConfig)) {
         const trimmedName = envVarName.trim();
         if (trimmedName.length === 0) {
           continue;

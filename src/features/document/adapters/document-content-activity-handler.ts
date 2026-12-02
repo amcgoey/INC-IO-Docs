@@ -15,6 +15,7 @@ import type {
   DocumentContentInsertPosition,
   DocumentContentUnmodifiableTargetReason,
   DocumentContentUnmodifiableTargetStrategy,
+  DeepReadonly,
   DocumentSchemaRegistryPort,
   TemplateEvaluatorPort,
   TemplateRegistryPort,
@@ -168,8 +169,6 @@ function formatSiblingFallbackNotice(
  * to `DocumentContentEditorPort`.
  */
 export class DocumentContentActivityHandler implements ActivityHandler {
-  private cachedDocumentTypesPromise: Promise<DocumentType[]> | undefined;
-
   constructor(private readonly deps: DocumentContentActivityHandlerDeps) {}
 
   canHandle(activity: Activity): boolean {
@@ -184,16 +183,10 @@ export class DocumentContentActivityHandler implements ActivityHandler {
     return redacted;
   }
 
-  private async getDocumentType(documentTypeKey: string): Promise<DocumentType | undefined> {
-    if (!this.cachedDocumentTypesPromise) {
-      this.cachedDocumentTypesPromise = this.deps.documentSchemaRegistry
-        .loadAll()
-        .catch((err) => {
-          this.cachedDocumentTypesPromise = undefined;
-          throw err;
-        });
-    }
-    const documentTypes = await this.cachedDocumentTypesPromise;
+  private async getDocumentType(
+    documentTypeKey: string
+  ): Promise<DeepReadonly<DocumentType> | undefined> {
+    const documentTypes = await this.deps.documentSchemaRegistry.loadAll();
     return documentTypes.find((dt) => dt.key === documentTypeKey);
   }
 
