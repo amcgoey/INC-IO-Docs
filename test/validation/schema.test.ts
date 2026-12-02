@@ -1171,7 +1171,7 @@ describe('Split Option Schemas (optionSources & optionBindings) & Manifest Immut
     });
   });
 
-  it('protects AppManifestProvider boot memoization via structuredClone immutability against caller mutations', async () => {
+  it('protects AppManifestProvider boot memoization via deepFreeze immutability against caller mutations', async () => {
     const manifestPath = path.resolve(__dirname, '../../assets/manifest.json');
     const manifestProvider = new AppManifestProvider({ manifestPath });
 
@@ -1180,9 +1180,18 @@ describe('Split Option Schemas (optionSources & optionBindings) & Manifest Immut
       configuration: { documentLog: { preferredFolderPath: string } };
       DocumentSpaceTypes: unknown[];
     };
-    rawManifest.documentTypes.push('./document-types/does-not-exist.json');
-    rawManifest.configuration.documentLog.preferredFolderPath = '';
-    rawManifest.DocumentSpaceTypes = [];
+    expect(Object.isFrozen(rawManifest)).toBe(true);
+    expect(Object.isFrozen(rawManifest.documentTypes)).toBe(true);
+    expect(Object.isFrozen(rawManifest.configuration.documentLog)).toBe(true);
+    expect(() => {
+      rawManifest.documentTypes.push('./document-types/does-not-exist.json');
+    }).toThrow(TypeError);
+    expect(() => {
+      rawManifest.configuration.documentLog.preferredFolderPath = '';
+    }).toThrow(TypeError);
+    expect(() => {
+      rawManifest.DocumentSpaceTypes = [];
+    }).toThrow(TypeError);
 
     const rawArch = (await manifestProvider.readParsedSchema(
       './document-types/submittal-arch.json'
@@ -1191,14 +1200,23 @@ describe('Split Option Schemas (optionSources & optionBindings) & Manifest Immut
       documentSchema: { fields: unknown[] };
       documentLogSchema?: unknown;
     };
-    rawArch.key = 'mutated-key';
-    rawArch.documentSchema.fields.length = 0;
-    delete rawArch.documentLogSchema;
+    expect(Object.isFrozen(rawArch)).toBe(true);
+    expect(Object.isFrozen(rawArch.documentSchema.fields)).toBe(true);
+    expect(() => {
+      rawArch.key = 'mutated-key';
+    }).toThrow(TypeError);
+    expect(() => {
+      rawArch.documentSchema.fields.length = 0;
+    }).toThrow(TypeError);
+    expect(() => {
+      delete rawArch.documentLogSchema;
+    }).toThrow(TypeError);
 
     const freshManifest = (await manifestProvider.getRawManifest()) as {
       documentTypes: string[];
       configuration: { documentLog: { preferredFolderPath: string } };
     };
+    expect(freshManifest).toBe(rawManifest);
     expect(freshManifest.documentTypes).toHaveLength(4);
     expect(freshManifest.configuration.documentLog.preferredFolderPath).toBe('1 Admin');
 
@@ -1208,6 +1226,7 @@ describe('Split Option Schemas (optionSources & optionBindings) & Manifest Immut
       key: string;
       documentSchema: { fields: unknown[] };
     };
+    expect(freshArch).toBe(rawArch);
     expect(freshArch.key).toBe('submittal-arch');
     expect(freshArch.documentSchema.fields.length).toBeGreaterThan(0);
 

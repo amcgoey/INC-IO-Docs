@@ -592,10 +592,11 @@ describe('AppManifestProvider', () => {
       ]);
       expect(a).toEqual({ key: 'concurrent', nested: { count: 1 } });
       expect(b).toEqual({ key: 'concurrent', nested: { count: 1 } });
-      expect(a).not.toBe(b);
+      expect(a).toBe(b);
+      expect(Object.isFrozen(a)).toBe(true);
     });
 
-    it('returns structuredClone copies from getRawManifest, readParsedSchema, and configuration getters so caller mutations do not leak', async () => {
+    it('returns identical deeply frozen references from getRawManifest, readParsedSchema, and configuration getters without per-read cloning', async () => {
       const manifestPath = path.join(tempDir, 'manifest.json');
       await fs.writeFile(
         manifestPath,
@@ -605,6 +606,7 @@ describe('AppManifestProvider', () => {
             workspace: { defaultDocumentType: 'comm', timeZone: 'America/New_York' },
             drive: { defaultFolderName: 'Unfiled' },
             sheets: { maxRetries: 3 },
+            templates: { archivalNotice: 'ARCHIVAL_TEMPLATE_ID' },
           },
         }),
         'utf-8'
@@ -619,31 +621,70 @@ describe('AppManifestProvider', () => {
 
       const provider = new AppManifestProvider({ manifestPath });
 
-      const raw1 = (await provider.getRawManifest()) as { documentTypes: string[]; configuration: { workspace: { defaultDocumentType: string } } };
-      raw1.documentTypes.push('mutated');
-      raw1.configuration.workspace.defaultDocumentType = 'mutated';
+      const raw1 = (await provider.getRawManifest()) as {
+        documentTypes: string[];
+        configuration: { workspace: { defaultDocumentType: string } };
+      };
+      const raw2 = (await provider.getRawManifest()) as {
+        documentTypes: string[];
+        configuration: { workspace: { defaultDocumentType: string } };
+      };
+      expect(raw1).toBe(raw2);
+      expect(Object.isFrozen(raw1)).toBe(true);
+      expect(Object.isFrozen(raw1.documentTypes)).toBe(true);
+      expect(Object.isFrozen(raw1.configuration.workspace)).toBe(true);
+      expect(() => {
+        raw1.documentTypes.push('mutated');
+      }).toThrow(TypeError);
+      expect(() => {
+        raw1.configuration.workspace.defaultDocumentType = 'mutated';
+      }).toThrow(TypeError);
 
-      const raw2 = (await provider.getRawManifest()) as { documentTypes: string[]; configuration: { workspace: { defaultDocumentType: string } } };
-      expect(raw2.documentTypes).toEqual(['./schemas/doc.json']);
-      expect(raw2.configuration.workspace.defaultDocumentType).toBe('comm');
-
-      const schema1 = (await provider.readParsedSchema('./schemas/doc.json')) as { nested: { items: string[] } };
-      schema1.nested.items.push('mutated');
-
-      const schema2 = (await provider.readParsedSchema('./schemas/doc.json')) as { nested: { items: string[] } };
-      expect(schema2.nested.items).toEqual(['a', 'b']);
+      const schema1 = (await provider.readParsedSchema('./schemas/doc.json')) as {
+        nested: { items: string[] };
+      };
+      const schema2 = (await provider.readParsedSchema('./schemas/doc.json')) as {
+        nested: { items: string[] };
+      };
+      expect(schema1).toBe(schema2);
+      expect(Object.isFrozen(schema1)).toBe(true);
+      expect(Object.isFrozen(schema1.nested)).toBe(true);
+      expect(Object.isFrozen(schema1.nested.items)).toBe(true);
+      expect(() => {
+        schema1.nested.items.push('mutated');
+      }).toThrow(TypeError);
 
       const ws1 = await provider.getWorkspaceConfig();
-      ws1!.defaultDocumentType = 'mutated';
-      expect((await provider.getWorkspaceConfig())?.defaultDocumentType).toBe('comm');
+      const ws2 = await provider.getWorkspaceConfig();
+      expect(ws1).toBe(ws2);
+      expect(Object.isFrozen(ws1)).toBe(true);
+      expect(() => {
+        (ws1 as { defaultDocumentType?: string }).defaultDocumentType = 'mutated';
+      }).toThrow(TypeError);
 
       const drive1 = await provider.getDriveConfig();
-      drive1!.defaultFolderName = 'Mutated';
-      expect((await provider.getDriveConfig())?.defaultFolderName).toBe('Unfiled');
+      const drive2 = await provider.getDriveConfig();
+      expect(drive1).toBe(drive2);
+      expect(Object.isFrozen(drive1)).toBe(true);
+      expect(() => {
+        (drive1 as { defaultFolderName?: string }).defaultFolderName = 'Mutated';
+      }).toThrow(TypeError);
 
       const sheets1 = await provider.getSheetsConfig();
-      sheets1!.maxRetries = 99;
-      expect((await provider.getSheetsConfig())?.maxRetries).toBe(3);
+      const sheets2 = await provider.getSheetsConfig();
+      expect(sheets1).toBe(sheets2);
+      expect(Object.isFrozen(sheets1)).toBe(true);
+      expect(() => {
+        (sheets1 as { maxRetries?: number }).maxRetries = 99;
+      }).toThrow(TypeError);
+
+      const templates1 = await provider.getTemplatesConfig();
+      const templates2 = await provider.getTemplatesConfig();
+      expect(templates1).toBe(templates2);
+      expect(Object.isFrozen(templates1)).toBe(true);
+      expect(() => {
+        (templates1 as Record<string, string>).archivalNotice = 'MUTATED';
+      }).toThrow(TypeError);
     });
   });
 });
