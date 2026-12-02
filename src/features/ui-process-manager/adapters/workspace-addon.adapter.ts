@@ -20,7 +20,6 @@ import type {
   UiProcessSourceContextItem,
   UiProcessSourceEmailDescriptor,
   UiProcessCandidateSpaceDescriptor,
-  UiProcessSpaceCollection,
   ProcessUiStateConfig,
   UiProcessSpaceType,
   UiProcessDocumentExecutionOutcome,
@@ -510,16 +509,6 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
     const config = configProvider ? await configProvider.getWorkspaceConfig() : undefined;
     const spaceTypes = spaceProvider.getAllTypes();
 
-    const fetchedCollections = new Map<string, UiProcessSpaceCollection>();
-    const getCachedCollection = async (typeId: string): Promise<UiProcessSpaceCollection> => {
-      let col = fetchedCollections.get(typeId);
-      if (!col) {
-        col = await spaceProvider.getCollection(typeId);
-        fetchedCollections.set(typeId, col);
-      }
-      return col;
-    };
-
     const isResetOrInitial = isResetOrInitialLoad(effectiveContext);
     const gmailDriveSelection = resolveGmailDriveSelection(
       isGmail,
@@ -570,7 +559,6 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
       activeMsg,
       config,
       spaceTypes,
-      getCachedCollection,
     });
 
     const inferredSpaceType =
@@ -664,7 +652,7 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
     const collectionErrors: string[] = [];
     if (currentSpaceType) {
       try {
-        const collection = await getCachedCollection(currentSpaceType);
+        const collection = await spaceProvider.getCollection(currentSpaceType);
         spaces = collection.spaces.map((s) => ({
           id: s.id,
           name: s.name,
@@ -1444,11 +1432,10 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
 
     if (needsGmailFetch) {
       const token = context.userOAuthToken ?? context.gmail?.accessToken;
-      const skipCache = actionName === 'refresh' || actionName === 'startOver';
 
       if (context.gmail?.threadId && typeof this.gmailPort.getThreadMessages === 'function') {
         try {
-          const msgs = await this.gmailPort.getThreadMessages(context.gmail.threadId, { skipCache });
+          const msgs = await this.gmailPort.getThreadMessages(context.gmail.threadId);
           if (msgs && msgs.length > 0) {
             threadMessages = msgs;
           }
@@ -1460,7 +1447,7 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
       if (!threadMessages && context.gmail?.messageId) {
         if (typeof this.gmailPort.getMessageDetails === 'function') {
           try {
-            const msg = await this.gmailPort.getMessageDetails(context.gmail.messageId, { skipCache });
+            const msg = await this.gmailPort.getMessageDetails(context.gmail.messageId);
             if (msg) {
               threadMessages = [msg];
             }
@@ -1532,7 +1519,6 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
     activeMsg: UiProcessGmailMessageDescriptor | undefined;
     config: ProcessUiStateConfig | undefined;
     spaceTypes: readonly DeepReadonly<UiProcessSpaceType>[];
-    getCachedCollection: (typeId: string) => Promise<UiProcessSpaceCollection>;
   }): Promise<{
     inferred: UiProcessInferredRoutingResult | undefined;
     isDrivePass1Event: boolean;
@@ -1549,7 +1535,6 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
       activeMsg,
       config,
       spaceTypes,
-      getCachedCollection,
     } = params;
 
     let inferred: UiProcessInferredRoutingResult | undefined;
@@ -1661,7 +1646,7 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
       const candidateSpaces: UiProcessCandidateSpaceDescriptor[] = [];
       for (const typeId of spaceTypesToFetch) {
         try {
-          const col = await getCachedCollection(typeId);
+          const col = await this.options.spaceProvider.getCollection(typeId);
           for (const s of col.spaces) {
             candidateSpaces.push({
               id: s.id,

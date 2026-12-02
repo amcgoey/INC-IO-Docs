@@ -2413,7 +2413,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       expect(result.type).toBe('render');
       const render = result as UiProcessRenderResult;
 
-      expect(getThreadMessagesMock).toHaveBeenCalledWith('th-1', { skipCache: false });
+      expect(getThreadMessagesMock).toHaveBeenCalledWith('th-1');
       expect(render.selectionState?.threadMessages).toHaveLength(2);
       expect(render.selectionState?.threadMessages?.[0].value).toBe('msg-1');
       expect(render.selectionState?.threadMessages?.[0].selected).toBe(true);
@@ -2483,7 +2483,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
         expect(result.type).toBe('render');
         const render = result as UiProcessRenderResult;
 
-        expect(getThreadMessagesMock).toHaveBeenCalledWith('th-card-actions', { skipCache: false });
+        expect(getThreadMessagesMock).toHaveBeenCalledWith('th-card-actions');
         expect(render.selectionState?.threadMessages).toHaveLength(2);
         expect(render.formData?.SelectEmailMessage).toBe('msg-2');
       }
@@ -2526,7 +2526,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
 
       const result = await adapter.processUiEvent(context);
       expect(result.type).toBe('render');
-      expect(getMessageDetailsMock).toHaveBeenCalledWith('msg-single', { skipCache: false });
+      expect(getMessageDetailsMock).toHaveBeenCalledWith('msg-single');
     });
 
     it('preserves selectionState.threadMessages on in-card actions when only getMessageAttachments is mocked on gmailPort', async () => {
@@ -2634,8 +2634,8 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       ]);
     });
 
-    describe('Refresh action handling with skipCache and state reset (Ticket #213)', () => {
-      it('passes skipCache: true to getThreadMessages on refresh, resets SelectEmailMessage to trigger messageId, selects all its attachments, and resets SaveEmailToPdf to false', async () => {
+    describe('Refresh action handling and state reset (Ticket #213)', () => {
+      it('calls getThreadMessages on refresh, resets SelectEmailMessage to trigger messageId, selects all its attachments, and resets SaveEmailToPdf to false', async () => {
         const getThreadMessagesMock = vi.fn().mockResolvedValue([
           {
             id: 'msg-trigger-1',
@@ -2689,8 +2689,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
         expect(result.type).toBe('render');
         const render = result as UiProcessRenderResult;
 
-        // Passed skipCache: true to getThreadMessages
-        expect(getThreadMessagesMock).toHaveBeenCalledWith('th-refresh-test', { skipCache: true });
+        expect(getThreadMessagesMock).toHaveBeenCalledWith('th-refresh-test');
 
         // isUpdateCard is false on refresh
         expect(render.isUpdateCard).toBe(false);
@@ -2714,7 +2713,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
         ]);
       });
 
-      it('passes skipCache: true to getMessageDetails on refresh when threadId is absent', async () => {
+      it('calls getMessageDetails on refresh when threadId is absent', async () => {
         const getMessageDetailsMock = vi.fn().mockResolvedValue({
           id: 'msg-single-refresh',
           from: 'Alice <alice@example.com>',
@@ -2752,7 +2751,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
         expect(result.type).toBe('render');
         const render = result as UiProcessRenderResult;
 
-        expect(getMessageDetailsMock).toHaveBeenCalledWith('msg-single-refresh', { skipCache: true });
+        expect(getMessageDetailsMock).toHaveBeenCalledWith('msg-single-refresh');
         expect(render.formData?.SaveEmailToPdf).toBe(false);
         expect(render.selectionState?.files).toEqual([
           { text: 'SingleRefreshed.pdf', value: 'att-sr-1', selected: true },
@@ -3926,7 +3925,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           expect(renderResult.documentTypeKey).toBe('submittal-arch');
         });
 
-        it('re-runs sourceParser.inferRouting on Gmail refresh action with skipCache: true', async () => {
+        it('re-runs sourceParser.inferRouting on Gmail refresh action', async () => {
           const mockSourceParser: UiProcessSourceParserPort = {
             inferRouting: vi.fn().mockResolvedValue({
               spaceTypeId: 'projects',
@@ -3961,7 +3960,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           expect(response.type).toBe('render');
           const renderResult = response as UiProcessRenderResult;
 
-          expect(mockGmailPort.getThreadMessages).toHaveBeenCalledWith('th-gmail-pass1', { skipCache: true });
+          expect(mockGmailPort.getThreadMessages).toHaveBeenCalledWith('th-gmail-pass1');
           expect(mockSourceParser.inferRouting).toHaveBeenCalledTimes(1);
           expect(renderResult.formData?.SelectDocumentType).toBe('submittal-arch');
         });
@@ -4131,7 +4130,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           },
         ];
 
-        it('hydrates candidateSpaces for active/default space type only when email has no proposal markers, with no duplicate getCollection calls', async () => {
+        it('hydrates candidateSpaces for active/default space type only when email has no proposal markers', async () => {
           const getCollectionSpy = vi.fn().mockImplementation(async (typeId: string) => {
             if (typeId === 'proposals') {
               return { spaces: [{ id: 'prop-1', name: 'Proposal Alpha', abstractStorageId: 'opp-folder-alpha' }] };
@@ -4187,9 +4186,6 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           // proposals collection was NOT fetched
           expect(getCollectionSpy).toHaveBeenCalledWith('projects');
           expect(getCollectionSpy).not.toHaveBeenCalledWith('proposals');
-
-          // Exactly 1 call to getCollection total (reused for card render)
-          expect(getCollectionSpy).toHaveBeenCalledTimes(1);
 
           // Populates space input with matched space name
           expect(renderResult.formData?.SelectDocumentSpace).toBe('Skyline Tower');
@@ -4250,10 +4246,9 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
             { id: 'prop-1', name: 'Proposal Alpha', typeId: 'proposals' },
           ]);
 
-          // Both fetched once each, no duplicate calls
+          // Both collections were queried
           expect(getCollectionSpy).toHaveBeenCalledWith('projects');
           expect(getCollectionSpy).toHaveBeenCalledWith('proposals');
-          expect(getCollectionSpy).toHaveBeenCalledTimes(2);
 
           // Card renders with proposals selected
           expect(renderResult.formData?.SelectDocumentSpaceType).toBe('proposals');
@@ -6998,7 +6993,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
         },
       })) as UiProcessRenderResult;
 
-      expect(getThreadMessagesMock).toHaveBeenCalledWith('th-copy', { skipCache: false });
+      expect(getThreadMessagesMock).toHaveBeenCalledWith('th-copy');
       expect(result.type).toBe('render');
       expect(result.isUpdateCard).toBe(true);
       expect(result.notification).toBe('Created "Project Main Document Log" in "1 Admin".');
