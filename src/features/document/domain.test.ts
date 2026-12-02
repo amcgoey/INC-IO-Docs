@@ -653,6 +653,67 @@ describe('Document domain', () => {
     expect(mockDispatcher.dispatch).not.toHaveBeenCalled();
   });
 
+  it('lazily compiles DocumentModel once and reuses compiled validator across processDocument calls', async () => {
+    vi.resetModules();
+    const { TypeCompiler: FreshTypeCompiler } = await import('@sinclair/typebox/compiler');
+    const compileSpy = vi.spyOn(FreshTypeCompiler, 'Compile');
+
+    const freshDomain = await import('./domain.js');
+    expect(compileSpy).not.toHaveBeenCalled();
+
+    const freshDispatcher: ActivityDispatcherPort = { dispatch: vi.fn() };
+    const submittalType: DocumentType = {
+      key: 'submittal',
+      name: 'Submittal Document',
+      documentSchema: {
+        fields: [{ key: 'title', name: 'Title', type: 'string', required: true }],
+      },
+    };
+    const freshRegistry = createCustomRegistry([submittalType]);
+    const freshCompiledRegistry: CompiledSchemaRegistryPort = {
+      initialize: vi.fn().mockResolvedValue(undefined),
+      get: vi.fn().mockReturnValue({
+        Check: () => true,
+        Schema: () => Type.Object({}),
+      }),
+    };
+
+    const freshService = new freshDomain.DocumentService(
+      freshDispatcher,
+      freshRegistry,
+      defaultEvaluator,
+      freshCompiledRegistry
+    );
+    await freshService.initialize();
+    expect(compileSpy).not.toHaveBeenCalled();
+
+    const firstRes = await freshService.processDocument({
+      id: 'doc-1',
+      type: 'submittal',
+      data: { title: 'Spec 01' },
+      sourceFiles: [{ id: 'file-1', content: new Uint8Array([1, 2, 3]) }],
+    });
+    expect(firstRes.success).toBe(true);
+    expect(compileSpy).toHaveBeenCalledTimes(1);
+    expect(compileSpy).toHaveBeenCalledWith(freshDomain.DocumentModel);
+
+    const secondRes = await freshService.processDocument({
+      id: 'doc-2',
+      type: 'submittal',
+      data: { title: 'Spec 02' },
+    });
+    expect(secondRes.success).toBe(true);
+
+    const invalidRes = await freshService.processDocument({ title: 123 });
+    expect(invalidRes.success).toBe(false);
+    if (!invalidRes.success) {
+      expect(invalidRes.errors.length).toBeGreaterThan(0);
+    }
+
+    expect(compileSpy).toHaveBeenCalledTimes(1);
+    compileSpy.mockRestore();
+  });
+
   describe('DocumentService CompiledSchemaRegistry integration', () => {
     it('accepts an injected CompiledSchemaRegistry instance and delegates schema lookups without calling TypeCompiler.Compile per-request', async () => {
       const mockDispatcher: ActivityDispatcherPort = {
@@ -704,8 +765,15 @@ describe('Document domain', () => {
       const result = await service.processDocument(validDoc);
       expect(result.success).toBe(true);
 
-      // Verify TypeCompiler.Compile was not called on per-request processDocument
+      // First call may lazily compile DocumentModel once if not warmed up yet, never documentType schemas
+      expect(compileSpy.mock.calls.filter(([schema]) => schema !== DocumentModel)).toEqual([]);
+      compileSpy.mockClear();
+
+      // Verify TypeCompiler.Compile is not called on per-request processDocument
+      const secondResult = await service.processDocument(validDoc);
+      expect(secondResult.success).toBe(true);
       expect(compileSpy).not.toHaveBeenCalled();
+      compileSpy.mockRestore();
     });
 
     it('works with a mocked CompiledSchemaRegistryPort', async () => {
