@@ -1077,4 +1077,74 @@ describe('workspace-addon.wiring (S3)', () => {
     expect(JSON.stringify(response.json())).toContain('Submittal Arch Filed');
     expect(parseMustacheTemplate).toHaveBeenCalledWith('Saved {{section}}');
   });
+
+  describe('userIdTokenVerifier wiring and startup fail-fast', () => {
+    it('fails fast in production when WORKSPACE_ADDON_OAUTH_CLIENT_ID is unset and no custom userIdTokenVerifier is provided', () => {
+      vi.stubEnv('NODE_ENV', 'production');
+      vi.stubEnv('SKIP_JWT_VERIFICATION', '');
+      vi.stubEnv('WORKSPACE_ADDON_OAUTH_CLIENT_ID', '');
+
+      const server = createHttpServer();
+      expect(() =>
+        wireWorkspaceAddonRoutes({
+          server,
+          authVerifier: createAuthVerifier(),
+          uiOrchestrator: { processUiEvent: vi.fn() },
+        })
+      ).toThrow(/WORKSPACE_ADDON_OAUTH_CLIENT_ID/);
+    });
+
+    it('allows production startup when custom userIdTokenVerifier is injected or SKIP_JWT_VERIFICATION=true', () => {
+      vi.stubEnv('NODE_ENV', 'production');
+      vi.stubEnv('WORKSPACE_ADDON_OAUTH_CLIENT_ID', '');
+
+      expect(() =>
+        wireWorkspaceAddonRoutes({
+          server: createHttpServer(),
+          authVerifier: createAuthVerifier(),
+          userIdTokenVerifier: {
+            verifyUserIdToken: vi.fn().mockResolvedValue({ isValid: true, sub: 'u1' }),
+          },
+          uiOrchestrator: { processUiEvent: vi.fn() },
+        })
+      ).not.toThrow();
+
+      vi.stubEnv('SKIP_JWT_VERIFICATION', 'true');
+      expect(() =>
+        wireWorkspaceAddonRoutes({
+          server: createHttpServer(),
+          authVerifier: createAuthVerifier(),
+          uiOrchestrator: { processUiEvent: vi.fn() },
+        })
+      ).not.toThrow();
+    });
+
+    it('rejects userIdToken in non-production when WORKSPACE_ADDON_OAUTH_CLIENT_ID is unconfigured', async () => {
+      vi.stubEnv('NODE_ENV', 'test');
+      vi.stubEnv('SKIP_JWT_VERIFICATION', '');
+      vi.stubEnv('WORKSPACE_ADDON_OAUTH_CLIENT_ID', '');
+
+      const server = createHttpServer();
+      const uiOrchestrator = { processUiEvent: vi.fn() };
+      wireWorkspaceAddonRoutes({
+        server,
+        authVerifier: createAuthVerifier(),
+        uiOrchestrator,
+      });
+
+      const response = await server.inject({
+        method: 'POST',
+        url: '/workspace/homepage',
+        headers: { authorization: 'Bearer valid-jwt' },
+        payload: {
+          authorizationEventObject: {
+            userIdToken: 'some.raw.jwt',
+          },
+        },
+      });
+
+      expect(response.statusCode).toBe(401);
+      expect(uiOrchestrator.processUiEvent).not.toHaveBeenCalled();
+    });
+  });
 });
