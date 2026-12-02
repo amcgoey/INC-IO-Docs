@@ -578,6 +578,46 @@ describe('App integration tests', () => {
       expect(templatesConfigSpy).toHaveBeenCalledTimes(1);
     });
 
+    it('hydrates lookupOptionsWiring.manifestPort during app.initialize() (#462)', async () => {
+      const originalCreateLookupOptionsWiring = lookupOptionsWiringModule.createLookupOptionsWiring;
+      let capturedInitializeSpy: ReturnType<typeof vi.fn<() => Promise<void>>> | undefined;
+      const wiringSpy = vi
+        .spyOn(lookupOptionsWiringModule, 'createLookupOptionsWiring')
+        .mockImplementation((opts) => {
+          const wiring = originalCreateLookupOptionsWiring(opts);
+          capturedInitializeSpy = vi.fn<() => Promise<void>>(async () => {
+            await wiring.manifestPort.initialize?.();
+          });
+          return {
+            ...wiring,
+            manifestPort: {
+              ...wiring.manifestPort,
+              initialize: capturedInitializeSpy,
+            },
+          };
+        });
+
+      try {
+        const app = createApp({
+          skipSpaceValidation: true,
+          manifestProvider: {
+            getRawManifest: vi.fn().mockResolvedValue({ documentTypes: [] }),
+            readParsedSchema: vi.fn(),
+            getDriveConfig: vi.fn().mockResolvedValue(undefined),
+            getWorkspaceConfig: vi.fn().mockResolvedValue({}),
+          },
+        });
+
+        expect(capturedInitializeSpy).toBeDefined();
+        expect(capturedInitializeSpy).not.toHaveBeenCalled();
+
+        await app.initialize();
+        expect(capturedInitializeSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        wiringSpy.mockRestore();
+      }
+    });
+
     it('fails fast during startup when manifest file is missing via APP_MANIFEST_PATH env var', async () => {
       const nonExistentManifestPath = path.join(tempDir, 'non-existent-manifest.json');
       vi.stubEnv('APP_MANIFEST_PATH', nonExistentManifestPath);
