@@ -79,7 +79,7 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
         });
     }
 
-    it('reuses memoized GmailMessageDetails across UiProcessManager and GmailSourceFileHydratorAdapter issuing only one users.messages.get call', async () => {
+    it('issues separate users.messages.get calls for UiProcessManager and write-path GmailSourceFileHydratorAdapter when userIdToken is absent', async () => {
       mockFolderResolution('Project Scope Review');
 
       const messageId = 'msg-memoized-integration-test';
@@ -209,8 +209,8 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
         expect(body.action?.notification).toBeUndefined();
         expect(body.action?.navigations?.[0]?.pushCard?.header?.title).toBe('Communication Project Filed');
 
-        // The critical assertion: users.messages.get was called ONLY ONCE across the entire request!
-        expect(mockMessagesGet).toHaveBeenCalledTimes(1);
+        // Uncached token (no userIdToken) + stateless GoogleGmailClient: UiProcessManager and write-path GmailSourceFileHydratorAdapter each call users.messages.get
+        expect(mockMessagesGet).toHaveBeenCalledTimes(2);
         expect(mockMessagesGet).toHaveBeenCalledWith({
           userId: 'me',
           id: messageId,
@@ -232,7 +232,7 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
       }
     });
 
-    it('reuses memoized GmailMessageDetails across in-card event and subsequent processDocument submission within TTL window', async () => {
+    it('reuses cached GmailMessageDetails across in-card event and subsequent processDocument read turn when userIdToken is provided', async () => {
       mockFolderResolution('Sequential Lifecycle Review');
 
       const messageId = 'msg-lifecycle-test';
@@ -290,6 +290,13 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
       const testApp = createApp({
         manifestProvider: ctx.manifestProvider,
         authVerifier: ctx.mockAuthVerifier,
+        userIdTokenVerifier: {
+          verifyUserIdToken: vi.fn().mockResolvedValue({
+            isValid: true,
+            sub: 'alice-sub',
+            aud: 'test-client-id',
+          }),
+        },
         skipSpaceValidation: true,
         storageAdapter: ctx.mockStorageAdapter,
         gmailClient: memoizedGmailClient,
@@ -302,7 +309,10 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
           url: '/workspace/on-form-change',
           headers: { authorization: 'Bearer valid-jwt-token' },
           payload: {
-            authorizationEventObject: { userOAuthToken: 'ya29.valid-oauth-token' },
+            authorizationEventObject: {
+              userOAuthToken: 'ya29.valid-oauth-token',
+              userIdToken: 'token-alice',
+            },
             hostApp: 'GMAIL',
             gmail: {
               messageId,
@@ -351,7 +361,10 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
           url: '/workspace/action',
           headers: { authorization: 'Bearer valid-jwt-token' },
           payload: {
-            authorizationEventObject: { userOAuthToken: 'ya29.valid-oauth-token' },
+            authorizationEventObject: {
+              userOAuthToken: 'ya29.valid-oauth-token',
+              userIdToken: 'token-alice',
+            },
             hostApp: 'GMAIL',
             gmail: {
               messageId,
@@ -383,8 +396,9 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
         expect(actionBody.action?.notification).toBeUndefined();
         expect(actionBody.action?.navigations?.[0]?.pushCard?.header?.title).toBe('Communication Project Filed');
 
-        // Across both the on-form-change and processDocument with hydrator + UI manager, users.messages.get was called ONLY ONCE!
-        expect(mockMessagesGet).toHaveBeenCalledTimes(1);
+        // Read turns (on-form-change + processDocument UiProcessManager) share 1 cached getMessageDetails call;
+        // write-path GmailSourceFileHydratorAdapter issues 1 uncached users.messages.get call -> 2 total
+        expect(mockMessagesGet).toHaveBeenCalledTimes(2);
 
         expect(nock.isDone()).toBe(true);
       } finally {
@@ -823,7 +837,7 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
     });
   });
 
-  describe('Bounded Per-Message Cache Warming in getThread & skipCache Refresh Reset (Ticket #213)', () => {
+  describe('Refresh Reset & Live API Cache Thread Reuse', () => {
     const rootSharedDriveId = 'shared-drive-proj-root';
     const adminFolderId = 'folder-admin-1';
     const commFolderId = 'folder-comm-1';
@@ -876,7 +890,7 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
         });
     }
 
-    it('clicking Refresh (action: "refresh") passes skipCache: true to Gmail client/port, re-fetches thread, and resets SelectEmailMessage to trigger messageId with attachments checked and SaveEmailToPdf: false', async () => {
+    it('clicking Refresh (action: "refresh") re-fetches thread without skipCache and resets SelectEmailMessage to trigger messageId with attachments checked and SaveEmailToPdf: false', async () => {
       const response = await ctx.app.server.inject({
         method: 'POST',
         url: '/workspace/action',
@@ -914,10 +928,13 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
       expect(response.statusCode).toBe(200);
       const body = JSON.parse(response.payload) as GoogleWorkspaceActionResponse;
 
-      // Crucial: getThread called with skipCache: true
       expect(ctx.mockGmailClient.getThread).toHaveBeenCalledWith(
         'th-multi-message',
-        expect.objectContaining({ skipCache: true })
+        expect.objectContaining({ auth: 'ya29.valid-oauth-token' })
+      );
+      expect(ctx.mockGmailClient.getThread).not.toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ skipCache: expect.anything() })
       );
 
       const nav = body.action?.navigations?.[0];
@@ -946,7 +963,7 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
       expect(savePdfSwitch?.items?.[0]?.selected).toBe(false);
     });
 
-    it('submitting processDocument after getThread reuses cached GmailMessageDetails for selected email with zero additional users.messages.get calls', async () => {
+    it('submitting processDocument after getThread reuses cached thread on read turn while write-path GmailSourceFileHydratorAdapter fetches selected message', async () => {
       mockFolderResolution();
 
       const mockThreadGet = vi.fn().mockResolvedValue({
@@ -991,7 +1008,26 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
       });
 
       const mockMessagesGet = vi.fn().mockResolvedValue({
-        data: { id: 'unexpected-call', threadId: 'unexpected-call' },
+        data: {
+          id: 'msg-cached-2',
+          threadId: 'th-cached-thread',
+          payload: {
+            headers: [
+              { name: 'Subject', value: 'Second Email' },
+              { name: 'From', value: 'Bob <bob@example.com>' },
+              { name: 'Date', value: 'Mon, 19 Oct 2026 11:00:00 +0000' },
+            ],
+            mimeType: 'multipart/mixed',
+            parts: [
+              {
+                partId: 'part-c2',
+                filename: 'CachedDoc.pdf',
+                mimeType: 'application/pdf',
+                body: { attachmentId: 'att-c2', size: 1024 },
+              },
+            ],
+          },
+        },
       });
 
       const mockAttachmentsGet = vi.fn().mockResolvedValue({
@@ -1019,6 +1055,13 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
       const cachingApp = createApp({
         manifestProvider: ctx.manifestProvider,
         authVerifier: ctx.mockAuthVerifier,
+        userIdTokenVerifier: {
+          verifyUserIdToken: vi.fn().mockResolvedValue({
+            isValid: true,
+            sub: 'alice-sub',
+            aud: 'test-client-id',
+          }),
+        },
         skipSpaceValidation: true,
         storageAdapter: ctx.mockStorageAdapter,
         gmailClient: realGmailClient,
@@ -1026,7 +1069,7 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
       await cachingApp.initialize();
 
       try {
-        // Step 1: Initial context load calls getThread, pre-warming per-message cache for msg-cached-1 and msg-cached-2
+        // Step 1: Initial context load calls getThread, caching thread in Live API Cache for alice-sub
         const initRes = await cachingApp.server.inject({
           method: 'POST',
           url: '/workspace/gmail-contextual',
@@ -1036,6 +1079,7 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
           payload: {
             authorizationEventObject: {
               userOAuthToken: 'ya29.valid-oauth-token',
+              userIdToken: 'token-alice',
             },
             hostApp: 'GMAIL',
             gmail: {
@@ -1069,6 +1113,7 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
           payload: {
             authorizationEventObject: {
               userOAuthToken: 'ya29.valid-oauth-token',
+              userIdToken: 'token-alice',
             },
             hostApp: 'GMAIL',
             gmail: {
@@ -1104,9 +1149,9 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
         expect(processBody.action?.notification).toBeUndefined();
         expect(processBody.action?.navigations?.[0]?.pushCard?.header?.title).toBe('Communication Project Filed');
 
-        // The critical assertion: users.messages.get was called 0 times because getThread pre-warmed msg-cached-2 in cache!
-        expect(mockMessagesGet).toHaveBeenCalledTimes(0);
-        expect(mockThreadGet).toHaveBeenCalledTimes(2);
+        // Step 2 reuses cached getThread (1 total), while write-path GmailSourceFileHydratorAdapter fetches msg-cached-2 (1 call)
+        expect(mockThreadGet).toHaveBeenCalledTimes(1);
+        expect(mockMessagesGet).toHaveBeenCalledTimes(1);
         expect(mockAttachmentsGet).toHaveBeenCalledTimes(1);
         expect(nock.isDone()).toBe(true);
       } finally {

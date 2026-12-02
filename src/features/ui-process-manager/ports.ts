@@ -284,6 +284,10 @@ export interface UiProcessFormEvaluatorPort {
   ): Promise<UiProcessFormEvaluationResult>;
 }
 
+export interface GmailLabelMapPort {
+  getLabelMap(accessToken?: string): Promise<Readonly<Record<string, string>>>;
+}
+
 export interface UiProcessGmailPort {
   getMessageAttachments(
     messageId: string,
@@ -291,13 +295,11 @@ export interface UiProcessGmailPort {
   ): Promise<UiProcessGmailAttachmentDescriptor[]>;
 
   getThreadMessages?(
-    threadId: string,
-    options?: { skipCache?: boolean }
+    threadId: string
   ): Promise<UiProcessGmailMessageDescriptor[]>;
 
   getMessageDetails?(
-    messageId: string,
-    options?: { skipCache?: boolean }
+    messageId: string
   ): Promise<UiProcessGmailMessageDescriptor>;
 }
 

@@ -1,9 +1,23 @@
 import * as path from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { OAuth2Client } from 'google-auth-library';
+import { PDFDocument } from 'pdf-lib';
 import { createApp, type AppInstance } from '../../src/app/server';
+import { createAppCacheWiring } from '../../src/app/cache.wiring';
+import { createDocumentLogWiring } from '../../src/app/document-log.wiring';
+import { wireWorkspaceAddonRoutes } from '../../src/app/workspace-addon.wiring';
+import { createHttpServer } from '../../src/infrastructure/http';
 import { AppManifestProvider } from '../../src/infrastructure/manifest/app-manifest-provider';
-import { GoogleDriveClient } from '../../src/infrastructure/drive/drive-client';
+import {
+  GoogleDriveClient,
+  GoogleDriveFileTooLargeError,
+} from '../../src/infrastructure/drive/drive-client';
+import { GoogleSheetsClient } from '../../src/infrastructure/sheets';
+import { GoogleGmailClient } from '../../src/infrastructure/gmail/gmail-client';
+import { GoogleDocsClient } from '../../src/infrastructure/docs';
+import { PdfProcessor } from '../../src/infrastructure/pdf/pdf-processor';
+import { PdfCorruptedError, PdfEncryptionError } from '../../src/infrastructure/pdf/errors';
+type MockGmailSdk = NonNullable<ConstructorParameters<typeof GoogleGmailClient>[0]>['gmail'];
 import type {
   WorkspaceAuthVerifierPort,
   WorkspaceUserIdTokenVerifierPort,
@@ -163,6 +177,7 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace + SourceParser)', ()
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -879,6 +894,273 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace + SourceParser)', ()
     expect(vi.mocked(mockDriveContextClient.getFile).mock.calls.length).toBe(callsDisabled1 * 2);
   });
 
+  function buildSubmittalFormActionPayload(options: {
+    userIdToken?: string;
+    userOAuthToken: string;
+    action?: string;
+    item?: { id: string; title: string; mimeType: string };
+  }) {
+    const item = options.item ?? {
+      id: 'drive-file-001',
+      title: 'Submittal_01.pdf',
+      mimeType: 'application/pdf',
+    };
+    return {
+      authorizationEventObject: {
+        userOAuthToken: options.userOAuthToken,
+        ...(options.userIdToken !== undefined ? { userIdToken: options.userIdToken } : {}),
+      },
+      commonEventObject: {
+        parameters: {
+          action: options.action ?? 'onDocumentTypeChange',
+        },
+        formInputs: {
+          SelectDocumentSpaceType: {
+            stringInputs: { value: ['projects'] },
+          },
+          SelectDocumentSpace_projects: {
+            stringInputs: { value: ['Active Projects'] },
+          },
+          SelectDocumentType_projects: {
+            stringInputs: { value: ['submittal-arch'] },
+          },
+          SelectFiles: {
+            stringInputs: { value: [item.id] },
+          },
+        },
+      },
+      drive: {
+        selectedItems: [item],
+      },
+    };
+  }
+
+  it.each([
+    { label: 'ok', setup: (spy: ReturnType<typeof vi.spyOn>, pdfBytes: Uint8Array) => {
+      vi.spyOn(GoogleDriveClient.prototype, 'downloadFileMedia').mockResolvedValue(pdfBytes);
+      return spy;
+    } },
+    { label: 'encrypted', setup: () => {
+      vi.spyOn(GoogleDriveClient.prototype, 'downloadFileMedia').mockResolvedValue(new Uint8Array([1, 2, 3]));
+      return vi.spyOn(PdfProcessor.prototype, 'extractFormData').mockRejectedValue(new PdfEncryptionError());
+    } },
+    { label: 'corrupted', setup: () => {
+      vi.spyOn(GoogleDriveClient.prototype, 'downloadFileMedia').mockResolvedValue(new Uint8Array([1, 2, 3]));
+      return vi.spyOn(PdfProcessor.prototype, 'extractFormData').mockRejectedValue(new PdfCorruptedError());
+    } },
+    { label: 'file_too_large', setup: () => {
+      return vi.spyOn(GoogleDriveClient.prototype, 'downloadFileMedia').mockRejectedValue(
+        new GoogleDriveFileTooLargeError('Too large', { maxBytes: 1024 })
+      );
+    } },
+  ])('caches PDF form extraction $label outcomes for 2m across warm turns and isolates by user', async ({ label, setup }) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-01T12:00:00Z'));
+
+    const doc = await PDFDocument.create();
+    doc.addPage([200, 200]);
+    const tf = doc.getForm().createTextField('Submittal Response');
+    tf.addToPage(doc.getPage(0), { x: 10, y: 10, width: 100, height: 20 });
+    tf.setText('No Exceptions Taken');
+    const pdfBytes = await doc.save();
+
+    vi.mocked(mockDriveContextClient.getFile).mockResolvedValue({
+      id: `pdf-form-${label}`,
+      name: `Submittal_${label}.pdf`,
+      mimeType: 'application/pdf',
+      parents: ['drive-proj-1'],
+      driveId: 'drive-proj-1',
+    });
+
+    const downloadSpy = vi.spyOn(GoogleDriveClient.prototype, 'downloadFileMedia').mockResolvedValue(pdfBytes);
+    const extractSpy = setup(vi.spyOn(PdfProcessor.prototype, 'extractFormData'), pdfBytes);
+
+    const app = buildApp();
+    await app.initialize();
+    downloadSpy.mockClear();
+    extractSpy.mockClear();
+
+    const item = {
+      id: `pdf-form-${label}`,
+      title: `Submittal_${label}.pdf`,
+      mimeType: 'application/pdf',
+    };
+
+    const alice1 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSubmittalFormActionPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-1',
+        item,
+      }),
+    });
+    expect(alice1.statusCode).toBe(200);
+    const callsAfterTurn1 = label === 'file_too_large' ? downloadSpy.mock.calls.length : extractSpy.mock.calls.length;
+    expect(callsAfterTurn1).toBe(1);
+
+    // Warm turn for Alice reuses cached outcome
+    const alice2 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSubmittalFormActionPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-2',
+        item,
+      }),
+    });
+    expect(alice2.statusCode).toBe(200);
+    expect(label === 'file_too_large' ? downloadSpy.mock.calls.length : extractSpy.mock.calls.length).toBe(1);
+
+    // Bob is isolated
+    const bob1 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSubmittalFormActionPayload({
+        userIdToken: 'token-bob',
+        userOAuthToken: 'ya29.bob-1',
+        item,
+      }),
+    });
+    expect(bob1.statusCode).toBe(200);
+    expect(label === 'file_too_large' ? downloadSpy.mock.calls.length : extractSpy.mock.calls.length).toBe(2);
+
+    // TTL expires after 2 minutes (120_000 ms)
+    vi.advanceTimersByTime(120_001);
+    const alice3 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSubmittalFormActionPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-3',
+        item,
+      }),
+    });
+    expect(alice3.statusCode).toBe(200);
+    expect(label === 'file_too_large' ? downloadSpy.mock.calls.length : extractSpy.mock.calls.length).toBe(3);
+  });
+
+  it('caches Google Docs form extraction for 2m, never caches source_error or thrown errors, and preserves warm entry on source_error during Refresh', async () => {
+    vi.mocked(mockDriveContextClient.getFile).mockResolvedValue({
+      id: 'gdoc-form-1',
+      name: 'Procore Submittal 01',
+      mimeType: 'application/vnd.google-apps.document',
+      parents: ['drive-proj-1'],
+      driveId: 'drive-proj-1',
+    });
+
+    const getDocSpy = vi
+      .spyOn(GoogleDocsClient.prototype, 'extractDocumentFormFields')
+      .mockResolvedValueOnce({
+        widgetCount: 1,
+        fields: { 'Submittal Response': 'No Exceptions Taken' },
+      })
+      .mockRejectedValueOnce(new Error('Docs API 503')) // source_error during Refresh
+      .mockRejectedValueOnce(new Error('Docs API 503')) // uncached source_error for Bob
+      .mockResolvedValueOnce({
+        widgetCount: 1,
+        fields: { 'Submittal Response': 'No Exceptions Taken' },
+      });
+
+    const app = buildApp();
+    await app.initialize();
+    getDocSpy.mockClear();
+
+    const gdocItem = {
+      id: 'gdoc-form-1',
+      title: 'Procore Submittal 01',
+      mimeType: 'application/vnd.google-apps.document',
+    };
+
+    // 1. Alice warm turn 1 -> loads and caches
+    const alice1 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSubmittalFormActionPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-1',
+        item: gdocItem,
+      }),
+    });
+    expect(alice1.statusCode).toBe(200);
+    expect(getDocSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Alice warm turn 2 -> hits cache
+    const alice2 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSubmittalFormActionPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-2',
+        item: gdocItem,
+      }),
+    });
+    expect(alice2.statusCode).toBe(200);
+    expect(getDocSpy).toHaveBeenCalledTimes(1);
+
+    // 3. Alice Refresh returns source_error -> preserves warm entry via preserveOnBypassSkip
+    const aliceRefresh = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSubmittalFormActionPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-refresh',
+        action: 'refresh',
+        item: gdocItem,
+      }),
+    });
+    expect(aliceRefresh.statusCode).toBe(200);
+    expect(getDocSpy).toHaveBeenCalledTimes(2);
+
+    // 4. Alice next normal turn still hits preserved warm entry!
+    const aliceAfterRefreshErr = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSubmittalFormActionPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-3',
+        item: gdocItem,
+      }),
+    });
+    expect(aliceAfterRefreshErr.statusCode).toBe(200);
+    expect(getDocSpy).toHaveBeenCalledTimes(2);
+
+    // 5. Bob gets source_error on turn 1 -> NOT cached, so Bob turn 2 retries
+    const bob1 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSubmittalFormActionPayload({
+        userIdToken: 'token-bob',
+        userOAuthToken: 'ya29.bob-1',
+        item: gdocItem,
+      }),
+    });
+    expect(bob1.statusCode).toBe(200);
+    expect(getDocSpy).toHaveBeenCalledTimes(3);
+
+    const bob2 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSubmittalFormActionPayload({
+        userIdToken: 'token-bob',
+        userOAuthToken: 'ya29.bob-2',
+        item: gdocItem,
+      }),
+    });
+    expect(bob2.statusCode).toBe(200);
+    expect(getDocSpy).toHaveBeenCalledTimes(4);
+  });
+
   function buildSpaceSelectedActionPayload(options: {
     userIdToken?: string;
     userOAuthToken: string;
@@ -1426,5 +1708,1352 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace + SourceParser)', ()
     expect(fetchSpacesSpy.mock.calls.length).toBeGreaterThan(fetchSpacesWarm);
     expect(listFoldersSpy.mock.calls.length).toBeGreaterThan(listFoldersWarm);
     expect(getFileSpy.mock.calls.length).toBeGreaterThan(getFileWarm);
+  });
+
+  function buildDocumentLogSpaceSelectedPayload(options: {
+    userIdToken?: string;
+    userOAuthToken: string;
+    action?: string;
+  }) {
+    return {
+      authorizationEventObject: {
+        userOAuthToken: options.userOAuthToken,
+        ...(options.userIdToken !== undefined ? { userIdToken: options.userIdToken } : {}),
+      },
+      commonEventObject: {
+        parameters: {
+          action: options.action ?? 'onSpaceChange',
+        },
+        formInputs: {
+          SelectDocumentSpaceType: {
+            stringInputs: { value: ['projects'] },
+          },
+          SelectDocumentSpace_projects: {
+            stringInputs: { value: ['Active Projects'] },
+          },
+          SelectDocumentType_projects: {
+            stringInputs: { value: ['submittal-arch'] },
+          },
+        },
+      },
+      drive: {
+        selectedItems: [
+          {
+            id: 'drive-file-001',
+            title: 'Q4_Strategy_Plan.pdf',
+            mimeType: 'application/pdf',
+          },
+        ],
+      },
+    };
+  }
+
+  it('reuses DocumentLog Drive discovery (searchSpreadsheets, getFile, resolveFolderPath) across warm turns and isolates users', async () => {
+    const app = buildApp();
+    await app.initialize();
+
+    const searchFilesSpy = vi
+      .spyOn(GoogleDriveClient.prototype, 'searchFiles')
+      .mockResolvedValue([
+        { id: 'log-1', name: 'Project Document Log', parents: ['parent-1'] },
+        { id: 'log-2', name: 'Project Document Log Archive', parents: ['parent-2'] },
+      ]);
+    const getFileSpy = vi
+      .spyOn(GoogleDriveClient.prototype, 'getFile')
+      .mockImplementation(async (fileId: string) => ({
+        id: fileId,
+        name: fileId === 'parent-1' ? 'Submittals' : 'Other',
+        parents: ['folder-projects-1'],
+      }));
+    const resolveFolderPathSpy = vi
+      .spyOn(GoogleDriveClient.prototype, 'resolveFolderPath')
+      .mockResolvedValue({
+        id: 'expected-folder-1',
+        name: 'Submittals',
+        parents: ['folder-projects-1'],
+      });
+
+    // Alice turn 1: warms discovery cache
+    const aliceTurn1 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDocumentLogSpaceSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-1',
+      }),
+    });
+    expect(aliceTurn1.statusCode).toBe(200);
+    const searchCallsTurn1 = searchFilesSpy.mock.calls.length;
+    const getFileCallsTurn1 = getFileSpy.mock.calls.length;
+    const resolveFolderCallsTurn1 = resolveFolderPathSpy.mock.calls.length;
+    expect(searchCallsTurn1).toBeGreaterThan(0);
+    expect(getFileCallsTurn1).toBeGreaterThan(0);
+    expect(resolveFolderCallsTurn1).toBeGreaterThan(0);
+
+    // Alice turn 2: warm hit (0 additional Drive discovery calls)
+    const aliceTurn2 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDocumentLogSpaceSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-2',
+      }),
+    });
+    expect(aliceTurn2.statusCode).toBe(200);
+    expect(searchFilesSpy.mock.calls.length).toBe(searchCallsTurn1);
+    expect(getFileSpy.mock.calls.length).toBe(getFileCallsTurn1);
+    expect(resolveFolderPathSpy.mock.calls.length).toBe(resolveFolderCallsTurn1);
+
+    // Bob turn 1: isolated principalKey misses cache and queries Drive
+    const bobTurn1 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDocumentLogSpaceSelectedPayload({
+        userIdToken: 'token-bob',
+        userOAuthToken: 'ya29.bob-1',
+      }),
+    });
+    expect(bobTurn1.statusCode).toBe(200);
+    expect(searchFilesSpy.mock.calls.length).toBe(searchCallsTurn1 * 2);
+    expect(getFileSpy.mock.calls.length).toBe(getFileCallsTurn1 * 2);
+    expect(resolveFolderPathSpy.mock.calls.length).toBe(resolveFolderCallsTurn1 * 2);
+  });
+
+  it('negative-caches empty DocumentLog searchSpreadsheets results for 30s', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    try {
+      const app = buildApp();
+      await app.initialize();
+
+      const searchFilesSpy = vi
+        .spyOn(GoogleDriveClient.prototype, 'searchFiles')
+        .mockResolvedValue([]);
+
+      const turn1 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-1',
+        }),
+      });
+      expect(turn1.statusCode).toBe(200);
+      const callsTurn1 = searchFilesSpy.mock.calls.length;
+      expect(callsTurn1).toBeGreaterThan(0);
+
+      // Within 30s: negative cache hit
+      vi.advanceTimersByTime(29_999);
+      const turn2 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-2',
+        }),
+      });
+      expect(turn2.statusCode).toBe(200);
+      expect(searchFilesSpy.mock.calls.length).toBe(callsTurn1);
+
+      // At 30s: negative cache expired, re-fetches
+      vi.advanceTimersByTime(1);
+      const turn3 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-3',
+        }),
+      });
+      expect(turn3.statusCode).toBe(200);
+      expect(searchFilesSpy.mock.calls.length).toBe(callsTurn1 * 2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('caches DocumentLog Sheets readRows for 60s across warm turns and isolates users', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    try {
+      const app = buildApp();
+      await app.initialize();
+
+      vi.spyOn(GoogleDriveClient.prototype, 'searchFiles').mockResolvedValue([
+        { id: 'log-1', name: 'Project Document Log', parents: ['expected-folder-1'] },
+      ]);
+      vi.spyOn(GoogleDriveClient.prototype, 'getFile').mockResolvedValue({
+        id: 'expected-folder-1',
+        name: 'Submittals',
+        parents: ['folder-projects-1'],
+      });
+      vi.spyOn(GoogleDriveClient.prototype, 'resolveFolderPath').mockResolvedValue({
+        id: 'expected-folder-1',
+        name: 'Submittals',
+        parents: ['folder-projects-1'],
+      });
+
+      const readTableSpy = vi
+        .spyOn(GoogleSheetsClient.prototype, 'readTable')
+        .mockResolvedValue({
+          headers: ['Spec Section', 'Title'],
+          formulaColumns: [],
+          rows: [{ rowNumber: 3, values: { 'Spec Section': '03 30 00', Title: 'Concrete' } }],
+        });
+      const readNamedRangesBatchSpy = vi
+        .spyOn(GoogleSheetsClient.prototype, 'readNamedRangesBatch')
+        .mockImplementation(async (req) => {
+          const out: Record<
+            string,
+            { status: 'found'; values: string[][] }
+          > = {};
+          for (const target of req.targets) {
+            out[target.key] = { status: 'found', values: [['A'], ['B']] };
+          }
+          return out;
+        });
+
+      const buildLogRowsPayload = (userIdToken: string, userOAuthToken: string) => {
+        const base = buildDocumentLogSpaceSelectedPayload({ userIdToken, userOAuthToken });
+        return {
+          ...base,
+          commonEventObject: {
+            ...base.commonEventObject,
+            formInputs: {
+              ...base.commonEventObject.formInputs,
+              section: { stringInputs: { value: ['03 30 00'] } },
+              number: { stringInputs: { value: ['001'] } },
+            },
+          },
+        };
+      };
+
+      const turn1 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildLogRowsPayload('token-alice', 'ya29.alice-1'),
+      });
+      expect(turn1.statusCode).toBe(200);
+      const tableCallsTurn1 = readTableSpy.mock.calls.length;
+      const namedRangeCallsTurn1 = readNamedRangesBatchSpy.mock.calls.length;
+      expect(tableCallsTurn1).toBeGreaterThanOrEqual(1);
+      expect(namedRangeCallsTurn1).toBeGreaterThanOrEqual(1);
+
+      // Warm turn 2 for Alice within 60s -> 0 Sheets reads
+      vi.advanceTimersByTime(30_000);
+      const turn2 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildLogRowsPayload('token-alice', 'ya29.alice-2'),
+      });
+      expect(turn2.statusCode).toBe(200);
+      expect(readTableSpy.mock.calls.length).toBe(tableCallsTurn1);
+      expect(readNamedRangesBatchSpy.mock.calls.length).toBe(namedRangeCallsTurn1);
+
+      // Different user (Bob) -> misses Alice's cache
+      const bobTurn1 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildLogRowsPayload('token-bob', 'ya29.bob-1'),
+      });
+      expect(bobTurn1.statusCode).toBe(200);
+      expect(readTableSpy.mock.calls.length).toBe(tableCallsTurn1 * 2);
+
+      // At 60s: Alice's readRows (60s TTL) expires while readNamedRanges (120s TTL) stays warm
+      vi.advanceTimersByTime(30_000);
+      const turn3 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildLogRowsPayload('token-alice', 'ya29.alice-3'),
+      });
+      expect(turn3.statusCode).toBe(200);
+      expect(readTableSpy.mock.calls.length).toBe(tableCallsTurn1 * 3);
+      expect(readNamedRangesBatchSpy.mock.calls.length).toBe(namedRangeCallsTurn1 * 2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('caches DocumentLog _Config readNamedRanges per target (120s found, 30s missing_range) with single-batch miss fetch', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    try {
+      const app = buildApp();
+      await app.initialize();
+
+      vi.spyOn(GoogleDriveClient.prototype, 'searchFiles').mockResolvedValue([
+        { id: 'log-1', name: 'Project Document Log', parents: ['expected-folder-1'] },
+      ]);
+      vi.spyOn(GoogleDriveClient.prototype, 'getFile').mockResolvedValue({
+        id: 'expected-folder-1',
+        name: 'Submittals',
+        parents: ['folder-projects-1'],
+      });
+      vi.spyOn(GoogleDriveClient.prototype, 'resolveFolderPath').mockResolvedValue({
+        id: 'expected-folder-1',
+        name: 'Submittals',
+        parents: ['folder-projects-1'],
+      });
+      vi.spyOn(GoogleSheetsClient.prototype, 'readTable').mockResolvedValue({
+        headers: ['Spec Section', 'Title'],
+        formulaColumns: [],
+        rows: [],
+      });
+
+      let firstTargetKey: string | undefined;
+      const readNamedRangesBatchSpy = vi
+        .spyOn(GoogleSheetsClient.prototype, 'readNamedRangesBatch')
+        .mockImplementation(async (req) => {
+          const out: Record<
+            string,
+            | { status: 'found'; values: string[][] }
+            | { status: 'missing_range'; errorMessage: string }
+          > = {};
+          for (const [idx, target] of req.targets.entries()) {
+            if (firstTargetKey === undefined && idx === 0) {
+              firstTargetKey = target.key;
+            }
+            if (target.key === firstTargetKey && readNamedRangesBatchSpy.mock.calls.length === 1) {
+              out[target.key] = {
+                status: 'missing_range',
+                errorMessage: 'Named range missing',
+              };
+            } else {
+              out[target.key] = { status: 'found', values: [['Option 1']] };
+            }
+          }
+          return out;
+        });
+
+      // Turn 1: warms 1 missing_range (30s) and remaining found (120s)
+      const turn1 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-1',
+        }),
+      });
+      expect(turn1.statusCode).toBe(200);
+      expect(readNamedRangesBatchSpy).toHaveBeenCalledTimes(1);
+      const totalTargetsCount = readNamedRangesBatchSpy.mock.calls[0]![0].targets.length;
+      expect(totalTargetsCount).toBeGreaterThanOrEqual(2);
+
+      // At 29s: both found and missing_range targets are still cached
+      vi.advanceTimersByTime(29_000);
+      const turn2 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-2',
+        }),
+      });
+      expect(turn2.statusCode).toBe(200);
+      expect(readNamedRangesBatchSpy).toHaveBeenCalledTimes(1);
+
+      // At 30s: only the negative missing_range target expired -> single-batch fetch with only that 1 target
+      vi.advanceTimersByTime(1_000);
+      const turn3 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-3',
+        }),
+      });
+      expect(turn3.statusCode).toBe(200);
+      expect(readNamedRangesBatchSpy).toHaveBeenCalledTimes(2);
+      expect(readNamedRangesBatchSpy.mock.calls[1]![0].targets).toHaveLength(1);
+      expect(readNamedRangesBatchSpy.mock.calls[1]![0].targets[0]!.key).toBe(firstTargetKey);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  describe('Gmail Label Map Live API Cache (#479)', () => {
+    function buildGmailPayload(options: {
+      userIdToken: string;
+      userOAuthToken: string;
+      messageId: string;
+      threadId: string;
+      action?: string;
+    }) {
+      return {
+        authorizationEventObject: {
+          userOAuthToken: options.userOAuthToken,
+          userIdToken: options.userIdToken,
+        },
+        gmail: {
+          messageId: options.messageId,
+          threadId: options.threadId,
+          accessToken: options.userOAuthToken,
+        },
+        ...(options.action !== undefined
+          ? {
+              commonEventObject: {
+                parameters: {
+                  action: options.action,
+                },
+              },
+            }
+          : {}),
+      };
+    }
+
+    it('caches Gmail label map per principalKey across warm turns and isolates between users', async () => {
+      const mockLabelsList = vi.fn().mockResolvedValue({
+        data: {
+          labels: [{ id: 'Label_1', name: 'Projects/123 Main St/Submittals' }],
+        },
+      });
+      const mockThreadsGet = vi.fn().mockImplementation(async ({ id }: { id: string }) => ({
+        data: {
+          id,
+          messages: [
+            {
+              id: `msg-for-${id}`,
+              threadId: id,
+              labelIds: ['Label_1', 'INBOX'],
+            },
+          ],
+        },
+      }));
+
+      const mockGmail = {
+        users: {
+          threads: { get: mockThreadsGet },
+          messages: { get: vi.fn().mockResolvedValue({ data: { id: 'msg-fallback', labelIds: ['INBOX'] } }) },
+          labels: { list: mockLabelsList },
+        },
+      } as unknown as MockGmailSdk;
+      const gmailClient = new GoogleGmailClient({
+        gmail: mockGmail,
+        retryOptions: { maxRetries: 0 },
+      });
+      vi.spyOn(
+        gmailClient as unknown as { getGmail: () => MockGmailSdk },
+        'getGmail'
+      ).mockReturnValue(mockGmail);
+
+      const entries: CacheTelemetryLogEntry[] = [];
+      const telemetryLogger = new CacheTelemetryLogger({
+        sink: (entry) => entries.push(entry),
+      });
+      const app = createApp({
+        manifestProvider,
+        authVerifier: mockAuthVerifier,
+        userIdTokenVerifier: mockUserIdTokenVerifier,
+        storageAdapter: mockStorageAdapter,
+        driveService: mockDriveService,
+        driveContextClient: mockDriveContextClient,
+        documentService: mockDocumentService,
+        gmailClient,
+        cacheTelemetryLogger: telemetryLogger,
+      });
+      await app.initialize();
+
+      // Turn 1 (Alice): miss -> calls users.labels.list once
+      const alice1 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-1',
+          messageId: 'msg-for-th-alice-1',
+          threadId: 'th-alice-1',
+        }),
+      });
+      expect(alice1.statusCode).toBe(200);
+      expect(mockLabelsList).toHaveBeenCalledTimes(1);
+
+      // Turn 2 (Alice, different thread): warm hit -> 0 additional users.labels.list calls
+      const alice2 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-2',
+          messageId: 'msg-for-th-alice-2',
+          threadId: 'th-alice-2',
+        }),
+      });
+      expect(alice2.statusCode).toBe(200);
+      expect(mockLabelsList).toHaveBeenCalledTimes(1);
+
+      const aliceSummaries = entries.filter((e) => e.event === 'cache_turn_summary');
+      expect(aliceSummaries[1]?.namespaces['gmail']).toEqual(
+        expect.objectContaining({ hits: 1, misses: 1 })
+      );
+
+      // Turn 3 (Bob): isolated principalKey -> calls users.labels.list for Bob
+      const bob1 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-bob',
+          userOAuthToken: 'ya29.bob-1',
+          messageId: 'msg-for-th-bob-1',
+          threadId: 'th-bob-1',
+        }),
+      });
+      expect(bob1.statusCode).toBe(200);
+      expect(mockLabelsList).toHaveBeenCalledTimes(2);
+    });
+
+    it('skips users.labels.list when Gmail thread contains only system labels', async () => {
+      const mockLabelsList = vi.fn();
+      const mockThreadsGet = vi.fn().mockResolvedValue({
+        data: {
+          id: 'th-sys-only',
+          messages: [
+            {
+              id: 'msg-sys-only',
+              threadId: 'th-sys-only',
+              labelIds: ['INBOX', 'UNREAD'],
+            },
+          ],
+        },
+      });
+
+      const mockGmail = {
+        users: {
+          threads: { get: mockThreadsGet },
+          messages: { get: vi.fn().mockResolvedValue({ data: { id: 'msg-fallback', labelIds: ['INBOX'] } }) },
+          labels: { list: mockLabelsList },
+        },
+      } as unknown as MockGmailSdk;
+      const gmailClient = new GoogleGmailClient({
+        gmail: mockGmail,
+        retryOptions: { maxRetries: 0 },
+      });
+      vi.spyOn(
+        gmailClient as unknown as { getGmail: () => MockGmailSdk },
+        'getGmail'
+      ).mockReturnValue(mockGmail);
+
+      const app = createApp({
+        manifestProvider,
+        authVerifier: mockAuthVerifier,
+        userIdTokenVerifier: mockUserIdTokenVerifier,
+        storageAdapter: mockStorageAdapter,
+        driveService: mockDriveService,
+        driveContextClient: mockDriveContextClient,
+        documentService: mockDocumentService,
+        gmailClient,
+      });
+      await app.initialize();
+
+      const res = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-sys',
+          messageId: 'msg-sys-only',
+          threadId: 'th-sys-only',
+        }),
+      });
+      expect(res.statusCode).toBe(200);
+      expect(mockLabelsList).not.toHaveBeenCalled();
+    });
+
+    it('handles labels.list failure non-fatally without caching the error', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const mockLabelsList = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('Transient labels outage'))
+        .mockResolvedValueOnce({
+          data: {
+            labels: [{ id: 'Label_1', name: 'Projects/Recovered' }],
+          },
+        });
+      const mockThreadsGet = vi.fn().mockImplementation(async ({ id }: { id: string }) => ({
+        data: {
+          id,
+          messages: [
+            {
+              id: `msg-for-${id}`,
+              threadId: id,
+              labelIds: ['Label_1', 'INBOX'],
+            },
+          ],
+        },
+      }));
+
+      const mockGmail = {
+        users: {
+          threads: { get: mockThreadsGet },
+          messages: { get: vi.fn().mockResolvedValue({ data: { id: 'msg-fallback', labelIds: ['INBOX'] } }) },
+          labels: { list: mockLabelsList },
+        },
+      } as unknown as MockGmailSdk;
+      const gmailClient = new GoogleGmailClient({
+        gmail: mockGmail,
+        retryOptions: { maxRetries: 0 },
+      });
+      vi.spyOn(
+        gmailClient as unknown as { getGmail: () => MockGmailSdk },
+        'getGmail'
+      ).mockReturnValue(mockGmail);
+
+      const app = createApp({
+        manifestProvider,
+        authVerifier: mockAuthVerifier,
+        userIdTokenVerifier: mockUserIdTokenVerifier,
+        storageAdapter: mockStorageAdapter,
+        driveService: mockDriveService,
+        driveContextClient: mockDriveContextClient,
+        documentService: mockDocumentService,
+        gmailClient,
+      });
+      await app.initialize();
+
+      const failedLabelsTurn = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-err-1',
+          messageId: 'msg-for-th-err-1',
+          threadId: 'th-err-1',
+        }),
+      });
+      expect(failedLabelsTurn.statusCode).toBe(200);
+      expect(mockLabelsList).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalled();
+
+      // Next turn retries labels.list because the error was not cached
+      const recoveredTurn = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-err-2',
+          messageId: 'msg-for-th-err-2',
+          threadId: 'th-err-2',
+        }),
+      });
+      expect(recoveredTurn.statusCode).toBe(200);
+      expect(mockLabelsList).toHaveBeenCalledTimes(2);
+      warnSpy.mockRestore();
+    });
+
+    it('caches Gmail threads and message details per principalKey, bypasses on Refresh/Start Over, preserves warm entries on error, and isolates users', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const mockThreadsGet = vi
+        .fn()
+        .mockResolvedValueOnce({
+          data: {
+            id: 'th-shared',
+            messages: [
+              {
+                id: 'msg-th-1',
+                threadId: 'th-shared',
+                labelIds: ['INBOX'],
+                payload: { headers: [{ name: 'Subject', value: 'Alice Warm Thread' }] },
+              },
+            ],
+          },
+        })
+        .mockResolvedValueOnce({
+          data: {
+            id: 'th-shared',
+            messages: [
+              {
+                id: 'msg-th-1',
+                threadId: 'th-shared',
+                labelIds: ['INBOX'],
+                payload: { headers: [{ name: 'Subject', value: 'Alice Refreshed Thread' }] },
+              },
+            ],
+          },
+        })
+        .mockRejectedValueOnce(new Error('Upstream Gmail 503 on Start Over'))
+        .mockResolvedValueOnce({
+          data: {
+            id: 'th-shared',
+            messages: [
+              {
+                id: 'msg-th-1',
+                threadId: 'th-shared',
+                labelIds: ['INBOX'],
+                payload: { headers: [{ name: 'Subject', value: 'Bob Thread' }] },
+              },
+            ],
+          },
+        });
+
+      const mockMessagesGet = vi
+        .fn()
+        .mockResolvedValueOnce({
+          data: {
+            id: 'msg-direct-1',
+            labelIds: ['INBOX'],
+            payload: { headers: [{ name: 'Subject', value: 'Alice Direct Warm' }] },
+          },
+        })
+        .mockResolvedValueOnce({
+          data: {
+            id: 'msg-direct-1',
+            labelIds: ['INBOX'],
+            payload: { headers: [{ name: 'Subject', value: 'Alice Direct Refreshed' }] },
+          },
+        })
+        .mockResolvedValueOnce({
+          data: {
+            id: 'msg-direct-1',
+            labelIds: ['INBOX'],
+            payload: { headers: [{ name: 'Subject', value: 'Bob Direct' }] },
+          },
+        });
+
+      const mockGmail = {
+        users: {
+          threads: { get: mockThreadsGet },
+          messages: { get: mockMessagesGet },
+          labels: { list: vi.fn().mockResolvedValue({ data: { labels: [] } }) },
+        },
+      } as unknown as MockGmailSdk;
+      const gmailClient = new GoogleGmailClient({
+        gmail: mockGmail,
+        retryOptions: { maxRetries: 0 },
+      });
+      vi.spyOn(
+        gmailClient as unknown as { getGmail: () => MockGmailSdk },
+        'getGmail'
+      ).mockReturnValue(mockGmail);
+
+      const app = createApp({
+        manifestProvider,
+        authVerifier: mockAuthVerifier,
+        userIdTokenVerifier: mockUserIdTokenVerifier,
+        storageAdapter: mockStorageAdapter,
+        driveService: mockDriveService,
+        driveContextClient: mockDriveContextClient,
+        documentService: mockDocumentService,
+        gmailClient,
+      });
+      await app.initialize();
+
+      // 1. Alice thread warm-up + warm hit
+      const th1 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-1',
+          messageId: 'msg-th-1',
+          threadId: 'th-shared',
+        }),
+      });
+      expect(th1.statusCode).toBe(200);
+      expect(mockThreadsGet).toHaveBeenCalledTimes(1);
+
+      const th2 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-2',
+          messageId: 'msg-th-1',
+          threadId: 'th-shared',
+        }),
+      });
+      expect(th2.statusCode).toBe(200);
+      expect(mockThreadsGet).toHaveBeenCalledTimes(1);
+
+      // 2. Refresh bypasses cache without skipCache
+      const thRefresh = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-3',
+          messageId: 'msg-th-1',
+          threadId: 'th-shared',
+          action: 'refresh',
+        }),
+      });
+      expect(thRefresh.statusCode).toBe(200);
+      expect(mockThreadsGet).toHaveBeenCalledTimes(2);
+
+      // 3. Start Over bypass fails -> error not cached, warm entry preserved
+      const thStartOverErr = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-4',
+          messageId: 'msg-th-1',
+          threadId: 'th-shared',
+          action: 'startOver',
+        }),
+      });
+      expect(thStartOverErr.statusCode).toBe(200);
+      expect(mockThreadsGet).toHaveBeenCalledTimes(3);
+
+      const thStillWarm = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-5',
+          messageId: 'msg-th-1',
+          threadId: 'th-shared',
+        }),
+      });
+      expect(thStillWarm.statusCode).toBe(200);
+      expect(mockThreadsGet).toHaveBeenCalledTimes(3);
+
+      // 4. Bob is isolated by principalKey on same threadId
+      const bobTh = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-bob',
+          userOAuthToken: 'ya29.bob-1',
+          messageId: 'msg-th-1',
+          threadId: 'th-shared',
+        }),
+      });
+      expect(bobTh.statusCode).toBe(200);
+      expect(mockThreadsGet).toHaveBeenCalledTimes(4);
+
+      // 5. Direct message details (no threadId): warm hit, refresh bypass, Bob isolation
+      mockMessagesGet.mockClear();
+      const buildDirectPayload = (opts: { userIdToken: string; userOAuthToken: string; action?: string }) => ({
+        authorizationEventObject: {
+          userOAuthToken: opts.userOAuthToken,
+          userIdToken: opts.userIdToken,
+        },
+        gmail: {
+          messageId: 'msg-direct-1',
+          accessToken: opts.userOAuthToken,
+        },
+        ...(opts.action !== undefined
+          ? { commonEventObject: { parameters: { action: opts.action } } }
+          : {}),
+      });
+
+      expect((await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDirectPayload({ userIdToken: 'token-alice', userOAuthToken: 'ya29.a1' }),
+      })).statusCode).toBe(200);
+      expect((await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDirectPayload({ userIdToken: 'token-alice', userOAuthToken: 'ya29.a2' }),
+      })).statusCode).toBe(200);
+      expect(mockMessagesGet).toHaveBeenCalledTimes(1);
+
+      expect((await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDirectPayload({ userIdToken: 'token-alice', userOAuthToken: 'ya29.a3', action: 'refresh' }),
+      })).statusCode).toBe(200);
+      expect(mockMessagesGet).toHaveBeenCalledTimes(2);
+
+      expect((await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDirectPayload({ userIdToken: 'token-bob', userOAuthToken: 'ya29.b1' }),
+      })).statusCode).toBe(200);
+      expect(mockMessagesGet).toHaveBeenCalledTimes(3);
+
+      warnSpy.mockRestore();
+    });
+  });
+
+  describe('DocumentLog driven-port mutation invalidation (#482)', () => {
+    it('WRITE_LOG (insertRow) invalidates log:<spreadsheetId> across all users on success and failure', async () => {
+      const entries: CacheTelemetryLogEntry[] = [];
+      const logger = new CacheTelemetryLogger({
+        enabled: true,
+        sink: (entry) => entries.push(entry),
+      });
+
+      const app = createApp({
+        manifestProvider,
+        authVerifier: mockAuthVerifier,
+        userIdTokenVerifier: mockUserIdTokenVerifier,
+        storageAdapter: mockStorageAdapter,
+        driveService: mockDriveService,
+        driveContextClient: mockDriveContextClient,
+        cacheTelemetryLogger: logger,
+      });
+      await app.initialize();
+
+      vi.spyOn(GoogleDriveClient.prototype, 'searchFiles').mockResolvedValue([
+        { id: 'log-e2e-1', name: 'Active Projects Document Log', parents: ['expected-folder-1'] },
+      ]);
+      vi.spyOn(GoogleDriveClient.prototype, 'getFile').mockResolvedValue({
+        id: 'expected-folder-1',
+        name: '1 Admin',
+        parents: ['folder-projects-1'],
+      });
+      vi.spyOn(GoogleDriveClient.prototype, 'resolveFolderPath').mockResolvedValue({
+        id: 'expected-folder-1',
+        name: '1 Admin',
+        parents: ['folder-projects-1'],
+      });
+
+      const readTableSpy = vi
+        .spyOn(GoogleSheetsClient.prototype, 'readTable')
+        .mockResolvedValue({
+          headers: ['Status', 'Section', 'Number', 'Revision', 'Title', 'Date', 'Contact', 'Action'],
+          formulaColumns: [],
+          rows: [],
+        });
+      const readNamedRangesBatchSpy = vi
+        .spyOn(GoogleSheetsClient.prototype, 'readNamedRangesBatch')
+        .mockImplementation(async (req) => {
+          const out: Record<string, { status: 'found'; values: string[][] }> = {};
+          for (const target of req.targets) {
+            if (target.rangeName === 'Options_Submittal_Arch_Statuses') {
+              out[target.key] = { status: 'found', values: [['Status'], ['Open'], ['---']] };
+            } else if (target.rangeName === 'Options_Submittal_Arch_Contacts') {
+              out[target.key] = {
+                status: 'found',
+                values: [['Key', 'Name'], ['PMG', 'Pavarini McGovern'], ['---']],
+              };
+            } else if (target.rangeName === 'Options_Submittal_Arch_Actions') {
+              out[target.key] = {
+                status: 'found',
+                values: [['Key', 'Name', 'Order', 'Suffix'], ['APP', 'Approved', '2', 'APP'], ['---']],
+              };
+            } else if (target.rangeName === 'Options_Submittal_Arch_CSI_Divisions') {
+              out[target.key] = {
+                status: 'found',
+                values: [['Division Number', 'Division Folder'], ['07', '07 - Thermal and Moisture Protection'], ['---']],
+              };
+            } else {
+              out[target.key] = { status: 'found', values: [['Key', 'Name'], ['A', 'B'], ['---']] };
+            }
+          }
+          return out;
+        });
+      const insertIntoGroupedListSpy = vi
+        .spyOn(GoogleSheetsClient.prototype, 'insertIntoGroupedList')
+        .mockResolvedValueOnce({ rowNumber: 8, action: 'inserted', sheetId: 1 })
+        .mockRejectedValueOnce(new Error('Sheets 500 during WRITE_LOG'));
+
+      const buildBobWarmPayload = (userOAuthToken: string) => {
+        const base = buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-bob',
+          userOAuthToken,
+        });
+        return {
+          ...base,
+          commonEventObject: {
+            ...base.commonEventObject,
+            formInputs: {
+              ...base.commonEventObject.formInputs,
+              section: { stringInputs: { value: ['03 30 00'] } },
+              number: { stringInputs: { value: ['001'] } },
+            },
+          },
+        };
+      };
+
+      // Bob warms readRows + readNamedRanges via onSpaceChange
+      const bobWarm = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildBobWarmPayload('ya29.bob-1'),
+      });
+      expect(bobWarm.statusCode).toBe(200);
+      const readTableWarmCount = readTableSpy.mock.calls.length;
+      expect(readTableWarmCount).toBeGreaterThan(0);
+
+      // Confirm Bob hits warm cache before Alice writes
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildBobWarmPayload('ya29.bob-2'),
+      });
+      expect(readTableSpy.mock.calls.length).toBe(readTableWarmCount);
+
+      // Alice triggers WRITE_LOG via POST /documents?eventName=onSubmit
+      const writePayload = {
+        type: 'submittal-arch',
+        data: {
+          status: 'Open',
+          section: '071200',
+          number: '001',
+          revision: '0',
+          title: 'Waterproofing',
+          date: '260204',
+          contact: 'PMG',
+          action: 'APP',
+        },
+        space: {
+          id: 'space-projects-1',
+          name: 'Active Projects',
+          typeId: 'projects',
+          abstractStorageId: 'folder-projects-1',
+        },
+        sourceFiles: [{ id: 'drive-file-001', name: 'Spec.pdf' }],
+      };
+      const aliceWrite = await app.server.inject({
+        method: 'POST',
+        url: '/documents?eventName=onSubmit',
+        payload: writePayload,
+      });
+      expect(aliceWrite.statusCode).toBe(200);
+      expect(insertIntoGroupedListSpy).toHaveBeenCalledTimes(1);
+
+      // Bob's next turn must miss readRows and re-fetch
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildBobWarmPayload('ya29.bob-3'),
+      });
+      expect(readTableSpy.mock.calls.length).toBeGreaterThan(readTableWarmCount);
+      const readTableAfterSuccess = readTableSpy.mock.calls.length;
+
+      // Failed WRITE_LOG also invalidates via try/finally
+      const aliceFailedWrite = await app.server.inject({
+        method: 'POST',
+        url: '/documents?eventName=onSubmit',
+        payload: writePayload,
+      });
+      expect(aliceFailedWrite.statusCode).toBe(400);
+      expect(insertIntoGroupedListSpy).toHaveBeenCalledTimes(2);
+
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildBobWarmPayload('ya29.bob-4'),
+      });
+      expect(readTableSpy.mock.calls.length).toBeGreaterThan(readTableAfterSuccess);
+      expect(readNamedRangesBatchSpy).toBeDefined();
+    });
+
+    it('copyDocumentLog skips invalidation on created:false and pre-write failure, and invalidates across users once writes start', async () => {
+      const entries: CacheTelemetryLogEntry[] = [];
+      const logger = new CacheTelemetryLogger({
+        enabled: true,
+        sink: (entry) => entries.push(entry),
+      });
+      const app = buildApp(logger);
+      await app.initialize();
+
+      let searchMode: 'existing' | 'throw' | 'missing' | 'created' = 'existing';
+      const searchFilesSpy = vi
+        .spyOn(GoogleDriveClient.prototype, 'searchFiles')
+        .mockImplementation(async () => {
+          if (searchMode === 'throw') {
+            throw new Error('Drive 503 pre-write');
+          }
+          if (searchMode === 'missing') {
+            return [];
+          }
+          if (searchMode === 'created') {
+            return [
+              { id: 'log-copy-2', name: 'Active Projects Document Log', parents: ['expected-folder-1'] },
+            ];
+          }
+          return [
+            { id: 'log-copy-1', name: 'Active Projects Document Log', parents: ['expected-folder-1'] },
+          ];
+        });
+
+      vi.spyOn(GoogleDriveClient.prototype, 'getFile').mockResolvedValue({
+        id: 'expected-folder-1',
+        name: '1 Admin',
+        parents: ['folder-projects-1'],
+      });
+      vi.spyOn(GoogleDriveClient.prototype, 'resolveFolderPath').mockResolvedValue({
+        id: 'expected-folder-1',
+        name: '1 Admin',
+        parents: ['folder-projects-1'],
+      });
+      vi.spyOn(GoogleDriveClient.prototype, 'ensureFolderPath').mockResolvedValue({
+        id: 'expected-folder-1',
+        name: '1 Admin',
+        parents: ['folder-projects-1'],
+      });
+      vi.spyOn(GoogleDriveClient.prototype, 'duplicate')
+        .mockRejectedValueOnce(new Error('Drive 500 during copyFile'))
+        .mockResolvedValueOnce({
+          id: 'log-copy-2',
+          name: 'Active Projects Document Log',
+          parents: ['expected-folder-1'],
+        });
+      vi.spyOn(GoogleSheetsClient.prototype, 'readTable').mockResolvedValue({
+        headers: ['Status', 'Section', 'Number', 'Revision', 'Title', 'Date', 'Contact', 'Action'],
+        formulaColumns: [],
+        rows: [],
+      });
+      vi.spyOn(GoogleSheetsClient.prototype, 'readNamedRangesBatch').mockResolvedValue({});
+
+      // 1. Bob warms discovery
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-bob',
+          userOAuthToken: 'ya29.bob-1',
+        }),
+      });
+      expect(searchFilesSpy).toHaveBeenCalledTimes(1);
+
+      // 2. Alice copyDocumentLog -> created: false -> must NOT invalidate Bob
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-1',
+          action: 'copyDocumentLog',
+        }),
+      });
+      expect(searchFilesSpy).toHaveBeenCalledTimes(2);
+
+      // Bob still hits warm cache
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-bob',
+          userOAuthToken: 'ya29.bob-2',
+        }),
+      });
+      expect(searchFilesSpy).toHaveBeenCalledTimes(2);
+
+      // 3. Carol copyDocumentLog -> pre-write failure -> must NOT invalidate Bob
+      const baseVerify = mockUserIdTokenVerifier.verifyUserIdToken;
+      mockUserIdTokenVerifier.verifyUserIdToken = vi.fn().mockImplementation(async (token: string) => {
+        if (token === 'token-carol') return { isValid: true, sub: 'carol-sub', aud: 'test-client-id' };
+        if (token === 'token-dave') return { isValid: true, sub: 'dave-sub', aud: 'test-client-id' };
+        return baseVerify(token);
+      });
+
+      searchMode = 'throw';
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-carol',
+          userOAuthToken: 'ya29.carol-1',
+          action: 'copyDocumentLog',
+        }),
+      });
+      const afterCarol = searchFilesSpy.mock.calls.length;
+
+      // Bob still hits warm cache
+      searchMode = 'existing';
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-bob',
+          userOAuthToken: 'ya29.bob-3',
+        }),
+      });
+      expect(searchFilesSpy).toHaveBeenCalledTimes(afterCarol);
+
+      // 4. Dave copyDocumentLog -> mid-write failure -> MUST invalidate Bob
+      searchMode = 'missing';
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-dave',
+          userOAuthToken: 'ya29.dave-1',
+          action: 'copyDocumentLog',
+        }),
+      });
+      const afterDave = searchFilesSpy.mock.calls.length;
+
+      // Bob's next turn misses and re-fetches
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-bob',
+          userOAuthToken: 'ya29.bob-4',
+        }),
+      });
+      expect(searchFilesSpy.mock.calls.length).toBeGreaterThan(afterDave);
+      const afterBobRewarm = searchFilesSpy.mock.calls.length;
+
+      // 5. Alice copyDocumentLog -> created: true -> MUST invalidate Bob
+      searchMode = 'missing';
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-2',
+          action: 'copyDocumentLog',
+        }),
+      });
+      const afterAliceCreate = searchFilesSpy.mock.calls.length;
+
+      // Bob's next turn misses and re-fetches
+      searchMode = 'created';
+      await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildDocumentLogSpaceSelectedPayload({
+          userIdToken: 'token-bob',
+          userOAuthToken: 'ya29.bob-5',
+        }),
+      });
+      expect(searchFilesSpy.mock.calls.length).toBeGreaterThan(afterAliceCreate);
+      expect(afterBobRewarm).toBeGreaterThan(afterDave);
+    });
+
+    it('writeLogBatch invalidates log:<spreadsheetId> across all users via workspace-addon wiring', async () => {
+      const cacheWiring = createAppCacheWiring();
+      const readTableSpy = vi
+        .spyOn(GoogleSheetsClient.prototype, 'readTable')
+        .mockResolvedValue({
+          headers: ['Status', 'Section', 'Number', 'Revision', 'Title', 'Date', 'Contact', 'Action'],
+          formulaColumns: [],
+          rows: [],
+        });
+      vi.spyOn(GoogleSheetsClient.prototype, 'readNamedRangesBatch').mockResolvedValue({});
+      vi.spyOn(GoogleSheetsClient.prototype, 'writeGroupedListBatch').mockResolvedValue({
+        writtenRows: 1,
+        groupCount: 1,
+        sheetId: 12,
+        firstRowNumber: 6,
+        lastRowNumber: 6,
+      });
+
+      const docLogWiring = createDocumentLogWiring({
+        manifestProvider,
+        cacheStore: cacheWiring.store,
+        getCacheSession: cacheWiring.getSession,
+      });
+      await docLogWiring.logSchemaRegistry.initialize();
+
+      const server = createHttpServer();
+      wireWorkspaceAddonRoutes({
+        server,
+        authVerifier: mockAuthVerifier,
+        userIdTokenVerifier: mockUserIdTokenVerifier,
+        manifestProvider,
+        documentSpaceService: {
+          getSpaceTypes: async () => [
+            {
+              id: 'projects',
+              displayName: 'Projects',
+              allowedDocumentTypes: ['submittal-arch'],
+              storageConfig: { provider: 'google_drive', fetchMethod: 'shared_drives' },
+            },
+          ],
+          getSpacesByType: async () => [
+            {
+              id: 'space-projects-1',
+              typeId: 'projects',
+              name: 'Active Projects',
+              abstractStorageId: 'folder-projects-1',
+            },
+          ],
+        } as unknown as import('../../src/features/document-space/domain').DocumentSpaceService,
+        documentLogWiring: docLogWiring,
+        cacheStore: cacheWiring.store,
+        cacheTelemetryLogger: cacheWiring.telemetryLogger,
+        getCacheSession: cacheWiring.getSession,
+      });
+
+      // Warm Bob's readRows for log-batch-e2e
+      await docLogWiring.getPerRequestService({ principalKey: 'user:bob-sub' }).readLog({
+        documentTypeKey: 'submittal-arch',
+        selectedLogId: 'log-batch-e2e',
+      });
+      expect(readTableSpy).toHaveBeenCalledTimes(1);
+
+      // Warm hit for Bob
+      await docLogWiring.getPerRequestService({ principalKey: 'user:bob-sub' }).readLog({
+        documentTypeKey: 'submittal-arch',
+        selectedLogId: 'log-batch-e2e',
+      });
+      expect(readTableSpy).toHaveBeenCalledTimes(1);
+
+      // Admin bulk write invalidates log:log-batch-e2e
+      await docLogWiring.documentLogBulkAdmin.writeLogBatch({
+        documentTypeKey: 'submittal-arch',
+        space: {
+          id: 'space-projects-1',
+          typeId: 'projects',
+          name: 'Active Projects',
+          abstractStorageId: 'folder-projects-1',
+        },
+        selectedLogId: 'log-batch-e2e',
+        items: [
+          {
+            document: {
+              type: 'submittal-arch',
+              data: {
+                status: 'Closed',
+                section: '033000',
+                number: '001',
+                revision: '0',
+                title: 'Concrete',
+                date: '260115',
+                contact: 'STR',
+                action: 'APP',
+              },
+            },
+          },
+        ],
+      });
+
+      // Bob's next read must miss and re-fetch
+      await docLogWiring.getPerRequestService({ principalKey: 'user:bob-sub' }).readLog({
+        documentTypeKey: 'submittal-arch',
+        selectedLogId: 'log-batch-e2e',
+      });
+      expect(readTableSpy).toHaveBeenCalledTimes(2);
+      await server.stop();
+    });
   });
 });

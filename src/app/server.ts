@@ -170,6 +170,11 @@ export function createApp(options?: AppOptions): AppInstance {
     getRawManifest: async () => ({}),
   };
 
+  const cacheWiring = createAppCacheWiring({
+    telemetryLogger: options?.cacheTelemetryLogger,
+    loggingEnabled: options?.logger,
+  });
+
   const documentLogWiring = createDocumentLogWiring({
     manifestProvider,
     driveClient,
@@ -177,16 +182,13 @@ export function createApp(options?: AppOptions): AppInstance {
     configProvider: resolvedConfigProvider,
     templateEvaluator,
     documentLogService: options?.documentLogService,
+    cacheStore: cacheWiring.store,
+    getCacheSession: cacheWiring.getSession,
   });
 
   const ensureDocumentLogInitialized = createRetryableInitializer(() =>
     documentLogWiring.logSchemaRegistry.initialize()
   );
-
-  const cacheWiring = createAppCacheWiring({
-    telemetryLogger: options?.cacheTelemetryLogger,
-    loggingEnabled: options?.logger,
-  });
 
   const storageAdapter = options?.storageAdapter ?? options?.documentSpaceStoragePort;
   const documentSpaceWiring = createDocumentSpaceFeatureWiring({

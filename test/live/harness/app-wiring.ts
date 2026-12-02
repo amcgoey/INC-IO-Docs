@@ -4,6 +4,7 @@ import type { GoogleAuth, OAuth2Client } from 'google-auth-library';
 import type { drive_v3 } from '@googleapis/drive';
 // nosemgrep: adapter-leakage-warning
 import type { sheets_v4 } from '@googleapis/sheets';
+import { createAppCacheWiring, type AppCacheWiring } from '../../../src/app/cache.wiring';
 import { createDocumentLogWiring, type DocumentLogWiring } from '../../../src/app/document-log.wiring';
 import {
   createDocumentSpaceFeatureWiring,
@@ -35,6 +36,8 @@ import type {
   TemplateEvaluatorPort,
 } from '../../../src/features/document/ports';
 import { GoogleDriveClient } from '../../../src/infrastructure/drive/drive-client';
+import type { CacheStore } from '../../../src/infrastructure/cache/cache-store';
+import type { WorkspaceExecutionContext } from '../../../src/infrastructure/workspace-addon/context';
 import {
   AppManifestProvider,
   createMaxInMemoryFileBytesProvider,
@@ -69,10 +72,13 @@ export interface LiveAppWiringOptions {
   apiTracker?: ApiCallTracker | undefined;
   templateEvaluator?: TemplateEvaluatorPort | undefined;
   pdfProcessor?: PdfProcessor | undefined;
+  cacheStore?: CacheStore | undefined;
+  cacheEnabled?: boolean | undefined;
 }
 
 export interface LiveAppWiring {
   apiTracker: ApiCallTracker;
+  cacheWiring?: AppCacheWiring | undefined;
   driveApi: drive_v3.Drive;
   driveClient: GoogleDriveClient;
   sheetsApi: sheets_v4.Sheets;
@@ -90,6 +96,18 @@ export interface LiveAppWiring {
   lookupTimeoutMs: number;
 }
 
+function assertNoUncapturedOAuthToken(
+  context: WorkspaceExecutionContext | undefined,
+  hasInstrumentedOverrides: boolean,
+  caller: string
+): void {
+  if (context?.userOAuthToken && !hasInstrumentedOverrides) {
+    throw new Error(
+      `LiveAppWiring (${caller}): context.userOAuthToken cannot be used alongside apiTracker without instrumented overrides; use a synthetic principalKey without userOAuthToken.`
+    );
+  }
+}
+
 /**
  * Creates the application/feature wiring facade for live E2E tests, matching `Workspace Addon`
  * wiring (`getOptionTablePort`, `getDocumentSpaceService`, `memoizeDocumentSpaceServiceFactory`,
@@ -100,6 +118,15 @@ export async function createLiveAppWiring(
   options?: LiveAppWiringOptions
 ): Promise<LiveAppWiring> {
   const apiTracker = options?.apiTracker ?? createApiCallTracker();
+  const shouldEnableCache = options?.cacheEnabled === true || options?.cacheStore !== undefined;
+  const cacheWiring = shouldEnableCache
+    ? createAppCacheWiring({
+        store: options?.cacheStore,
+        enabled: options?.cacheEnabled,
+      })
+    : undefined;
+  const getCacheSession = cacheWiring?.getSession;
+  const cacheStore = cacheWiring?.store;
   const retryOptions = options?.retryOptions ?? DEFAULT_LIVE_RETRY_OPTIONS;
   const resolvedAuth =
     options?.driveApi && options?.sheetsApi
@@ -146,21 +173,77 @@ export async function createLiveAppWiring(
   });
   await documentSpaceWiring.documentSpaceService.initialize();
 
-  const createDocumentSpaceService = memoizeDocumentSpaceServiceFactory(
+  const rawCreateDocumentSpaceService = memoizeDocumentSpaceServiceFactory(
     createDocumentSpaceServiceFactory({
       documentSpaceRegistry: documentSpaceWiring.documentSpaceRegistry,
       configProvider: manifestProvider,
       driveClient,
+      ...(getCacheSession ? { getCacheSession } : {}),
     })
   );
+  const createDocumentSpaceService: DocumentSpaceServiceFactory = async (context) => {
+    assertNoUncapturedOAuthToken(context, false, 'createDocumentSpaceService');
+    return rawCreateDocumentSpaceService(context);
+  };
 
-  const logWiring = createDocumentLogWiring({
+  const rawLogWiring = createDocumentLogWiring({
     manifestProvider,
     driveClient,
     sheetsClient,
     configProvider: manifestProvider,
     templateEvaluator: handlebars,
+    ...(cacheStore ? { cacheStore } : {}),
+    ...(getCacheSession ? { getCacheSession } : {}),
   });
+  const logWiring: DocumentLogWiring = {
+    ...rawLogWiring,
+    createDocumentLogService: (context, overrides) => {
+      assertNoUncapturedOAuthToken(
+        context,
+        Boolean(overrides?.documentLogService || (overrides?.driveClient && overrides?.sheetsClient)),
+        'logWiring.createDocumentLogService'
+      );
+      return rawLogWiring.createDocumentLogService(context, overrides);
+    },
+    getPerRequestService: (context, overrides) => {
+      assertNoUncapturedOAuthToken(
+        context,
+        Boolean(overrides?.documentLogService || (overrides?.driveClient && overrides?.sheetsClient)),
+        'logWiring.getPerRequestService'
+      );
+      return rawLogWiring.getPerRequestService(context, overrides);
+    },
+    createPerRequestActivityHandler: (context, overrides) => {
+      assertNoUncapturedOAuthToken(
+        context,
+        Boolean(overrides?.documentLogService || (overrides?.driveClient && overrides?.sheetsClient)),
+        'logWiring.createPerRequestActivityHandler'
+      );
+      return rawLogWiring.createPerRequestActivityHandler(context, overrides);
+    },
+    createUiProcessDocumentLogPort: (context, opts) => {
+      assertNoUncapturedOAuthToken(
+        context,
+        Boolean(
+          opts?.overrides?.documentLogService ||
+            (opts?.overrides?.driveClient && opts?.overrides?.sheetsClient)
+        ),
+        'logWiring.createUiProcessDocumentLogPort'
+      );
+      return rawLogWiring.createUiProcessDocumentLogPort(context, opts);
+    },
+    createUiContextQueryPort: (context, opts) => {
+      assertNoUncapturedOAuthToken(
+        context,
+        Boolean(
+          opts?.overrides?.documentLogService ||
+            (opts?.overrides?.driveClient && opts?.overrides?.sheetsClient)
+        ),
+        'logWiring.createUiContextQueryPort'
+      );
+      return rawLogWiring.createUiContextQueryPort(context, opts);
+    },
+  };
   const ensureDocumentLogInitialized = createRetryableInitializer(() =>
     logWiring.logSchemaRegistry.initialize()
   );
@@ -168,7 +251,7 @@ export async function createLiveAppWiring(
 
   const lookupTimeoutMs = options?.lookupTimeoutMs ?? DEFAULT_LIVE_LOOKUP_TIMEOUT_MS;
 
-  const lookupOptionsWiring = createLookupOptionsWiring({
+  const rawLookupOptionsWiring = createLookupOptionsWiring({
     manifestProvider,
     documentSchemaRegistry,
     driveClient,
@@ -177,9 +260,45 @@ export async function createLiveAppWiring(
     getDocumentLogService: (ctx) => logWiring.getPerRequestService(ctx),
     ensureDocumentLogInitialized,
     getDocumentSpaceService: (ctx) => createDocumentSpaceService(ctx),
+    ...(getCacheSession ? { getCacheSession } : {}),
   });
+  const lookupOptionsWiring: LookupOptionsWiring = {
+    manifestPort: rawLookupOptionsWiring.manifestPort,
+    createLookupOptions: (context) => {
+      assertNoUncapturedOAuthToken(context, false, 'lookupOptionsWiring.createLookupOptions');
+      return rawLookupOptionsWiring.createLookupOptions(context);
+    },
+    getPerRequestLookupOptions: (context) => {
+      assertNoUncapturedOAuthToken(context, false, 'lookupOptionsWiring.getPerRequestLookupOptions');
+      return rawLookupOptionsWiring.getPerRequestLookupOptions(context);
+    },
+    createOptionsFetcher: (context) => {
+      assertNoUncapturedOAuthToken(context, false, 'lookupOptionsWiring.createOptionsFetcher');
+      return rawLookupOptionsWiring.createOptionsFetcher(context);
+    },
+    createDynamicValidator: (context) => {
+      assertNoUncapturedOAuthToken(context, false, 'lookupOptionsWiring.createDynamicValidator');
+      return rawLookupOptionsWiring.createDynamicValidator(context);
+    },
+    createOptionTableResolver: (context) => {
+      assertNoUncapturedOAuthToken(context, false, 'lookupOptionsWiring.createOptionTableResolver');
+      return rawLookupOptionsWiring.createOptionTableResolver(context);
+    },
+    createCanonicalOptionsProvider: (context) => {
+      assertNoUncapturedOAuthToken(
+        context,
+        false,
+        'lookupOptionsWiring.createCanonicalOptionsProvider'
+      );
+      return rawLookupOptionsWiring.createCanonicalOptionsProvider(context);
+    },
+    createLockedFieldsResolver: (context) => {
+      assertNoUncapturedOAuthToken(context, false, 'lookupOptionsWiring.createLockedFieldsResolver');
+      return rawLookupOptionsWiring.createLockedFieldsResolver(context);
+    },
+  };
 
-  const sourceParserWiring = createSourceParserWiring({
+  const rawSourceParserWiring = createSourceParserWiring({
     spaceTypesProvider: documentSpaceWiring.documentSpaceService,
     manifestProvider,
     driveClient,
@@ -188,10 +307,18 @@ export async function createLiveAppWiring(
     pdfProcessor,
     getCanonicalOptionsProvider: (ctx) =>
       lookupOptionsWiring.createCanonicalOptionsProvider(ctx),
+    ...(getCacheSession ? { getCacheSession } : {}),
   });
+  const sourceParserWiring: SourceParserWiring = {
+    ...rawSourceParserWiring,
+    createSourceParser: (context, overrides) => {
+      assertNoUncapturedOAuthToken(context, false, 'sourceParserWiring.createSourceParser');
+      return rawSourceParserWiring.createSourceParser(context, overrides);
+    },
+  };
   await sourceParserWiring.parseSchemaRegistry.initialize();
 
-  const documentServiceFactory = createDocumentServiceFactory({
+  const rawDocumentServiceFactory = createDocumentServiceFactory({
     manifestProvider,
     documentSchemaRegistry,
     templateEvaluator: handlebars,
@@ -207,6 +334,8 @@ export async function createLiveAppWiring(
       lookupOptionsWiring.createOptionTableResolver(requestContext),
     getDocumentSpaceService: (ctx) => createDocumentSpaceService(ctx),
     lookupTimeoutMs,
+    ...(cacheStore ? { cacheStore } : {}),
+    ...(getCacheSession ? { getCacheSession } : {}),
     createAdditionalActivityHandlers: async (context, requestContext) => {
       await ensureDocumentLogInitialized();
       const effectiveCtx = requestContext ?? context;
@@ -221,9 +350,15 @@ export async function createLiveAppWiring(
       ];
     },
   });
+  const documentServiceFactory: DocumentServiceFactory = async (context, requestContext) => {
+    assertNoUncapturedOAuthToken(context, false, 'documentServiceFactory');
+    assertNoUncapturedOAuthToken(requestContext, false, 'documentServiceFactory');
+    return rawDocumentServiceFactory(context, requestContext);
+  };
 
   return {
     apiTracker,
+    ...(cacheWiring ? { cacheWiring } : {}),
     driveApi,
     driveClient,
     sheetsApi,

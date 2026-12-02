@@ -337,7 +337,7 @@ describe('DriveFormExtractorAdapter', () => {
     expect(pdfProcessor.extractFormData).not.toHaveBeenCalled();
   });
 
-  it('memoizes in-flight and settled promises per ${mimeType}:${id}', async () => {
+  it('is stateless across extractFormFields calls (caching and coalescing live in CachingFormExtractorAdapter)', async () => {
     const driveMediaClient: DriveFormMediaClientPort = {
       downloadFileMedia: vi.fn().mockResolvedValue(new Uint8Array([1])),
     };
@@ -346,23 +346,12 @@ describe('DriveFormExtractorAdapter', () => {
     };
     const adapter = new DriveFormExtractorAdapter({ driveMediaClient, pdfProcessor });
 
-    const [first, second] = await Promise.all([
-      adapter.extractFormFields({ id: 'same-id', mimeType: 'application/pdf' }),
-      adapter.extractFormFields({ id: 'same-id', mimeType: 'application/pdf' }),
-    ]);
-    const third = await adapter.extractFormFields({ id: 'same-id', mimeType: 'application/pdf' });
+    const first = await adapter.extractFormFields({ id: 'same-id', mimeType: 'application/pdf' });
+    const second = await adapter.extractFormFields({ id: 'same-id', mimeType: 'application/pdf' });
 
     expect(first).toEqual(second);
-    expect(third).toEqual(first);
-    expect(driveMediaClient.downloadFileMedia).toHaveBeenCalledTimes(1);
-    expect(pdfProcessor.extractFormData).toHaveBeenCalledTimes(1);
-
-    // Different mimeType for same id does not collide
-    const otherMime = await adapter.extractFormFields({
-      id: 'same-id',
-      mimeType: 'application/vnd.google-apps.document',
-    });
-    expect(otherMime).toEqual({ status: 'ok', widgetCount: 0, fields: {} });
+    expect(driveMediaClient.downloadFileMedia).toHaveBeenCalledTimes(2);
+    expect(pdfProcessor.extractFormData).toHaveBeenCalledTimes(2);
   });
 
   it('classifies PdfFileTooLargeError, GoogleDriveFileTooLargeError, and oversized item.size as file_too_large outside corrupted status', async () => {

@@ -4,6 +4,7 @@ import type { drive_v3 } from '@googleapis/drive';
 // nosemgrep: adapter-leakage-warning
 import type { sheets_v4 } from '@googleapis/sheets';
 import type { CompositeManifestProvider } from '../../src/app/server';
+import { CacheStore } from '../../src/infrastructure/cache/cache-store';
 import { LiveTestHarness } from '../live/live-test-harness';
 
 function createMinimalManifestProvider(): CompositeManifestProvider {
@@ -516,5 +517,161 @@ describe('LiveTestHarness.app (application/feature wiring facade)', () => {
 
     expect(res.actions.status).toBe('timeout');
     expect(elapsedMs).toBeLessThan(1_000);
+  });
+
+  it('defaults to uncached wiring and supports opt-in Live API Cache with userOAuthToken guard', async () => {
+    const createMockApis = () => {
+      const driveApi = {
+        files: { get: vi.fn(), list: vi.fn(), create: vi.fn(), update: vi.fn(), copy: vi.fn(), export: vi.fn() },
+        drives: { list: vi.fn() },
+      } as unknown as drive_v3.Drive;
+
+      const sheetsApi = {
+        spreadsheets: {
+          get: vi.fn().mockResolvedValue({
+            data: {
+              spreadsheetId: 'log-1',
+              sheets: [
+                { properties: { sheetId: 1, title: '_Config Submittal Arch' } },
+                { properties: { sheetId: 2, title: 'Submittal Arch' } },
+              ],
+              namedRanges: [
+                {
+                  name: 'Options_Submittal_Arch_Actions',
+                  range: {
+                    sheetId: 1,
+                    startRowIndex: 2,
+                    endRowIndex: 6,
+                    startColumnIndex: 0,
+                    endColumnIndex: 2,
+                  },
+                },
+              ],
+            },
+          }),
+          batchUpdate: vi.fn().mockResolvedValue({ data: {} }),
+          values: {
+            get: vi.fn().mockResolvedValue({ data: { values: [] } }),
+            batchGet: vi.fn().mockImplementation(async (req: { ranges?: string[] }) => ({
+              data: {
+                valueRanges: (req.ranges ?? []).map((range) => ({
+                  range,
+                  values: [
+                    ['Key', 'Name'],
+                    ['REC', 'Received'],
+                    ['---', ''],
+                  ],
+                })),
+              },
+            })),
+            update: vi.fn(),
+          },
+        },
+      } as unknown as sheets_v4.Sheets;
+
+      return { driveApi, sheetsApi };
+    };
+
+    // 1. Default uncached wiring leaves cacheWiring undefined and re-reads Sheets on every turn
+    const uncachedApis = createMockApis();
+    const uncachedWiring = await LiveTestHarness.app.createWiring({
+      manifestProvider: createMinimalManifestProvider(),
+      ...uncachedApis,
+    });
+    expect(uncachedWiring.cacheWiring).toBeUndefined();
+
+    const ctx1 = { principalKey: 'synthetic:user-1', selectedLogId: 'log-1' };
+    const ctx2 = { principalKey: 'synthetic:user-1', selectedLogId: 'log-1' };
+    const uncachedTurn1 = await uncachedWiring.apiTracker.measure(() =>
+      uncachedWiring.lookupOptionsWiring
+        .createOptionsFetcher(ctx1)
+        .fetchOptions([{ sourceKey: 'actions' }], {
+          documentTypeKey: 'submittal-arch',
+          spaceId: 'space-folder-1',
+          selectedLogId: 'log-1',
+        })
+    );
+    const uncachedTurn2 = await uncachedWiring.apiTracker.measure(() =>
+      uncachedWiring.lookupOptionsWiring
+        .createOptionsFetcher(ctx2)
+        .fetchOptions([{ sourceKey: 'actions' }], {
+          documentTypeKey: 'submittal-arch',
+          spaceId: 'space-folder-1',
+          selectedLogId: 'log-1',
+        })
+    );
+    expect(uncachedTurn1.counts.sheets.reads).toBeGreaterThan(0);
+    expect(uncachedTurn2.counts.sheets.reads).toBeGreaterThan(0);
+
+    // 2. Opt-in cacheStore / cacheEnabled enables 0-read warm hits and refresh bypass
+    const cachedApis = createMockApis();
+    const cacheStore = new CacheStore();
+    const cachedWiring = await LiveTestHarness.app.createWiring({
+      manifestProvider: createMinimalManifestProvider(),
+      ...cachedApis,
+      cacheStore,
+      cacheEnabled: true,
+    });
+    expect(cachedWiring.cacheWiring?.store).toBe(cacheStore);
+
+    const cachedTurn1 = await cachedWiring.apiTracker.measure(() =>
+      cachedWiring.lookupOptionsWiring
+        .createOptionsFetcher({ principalKey: 'synthetic:user-1', selectedLogId: 'log-1' })
+        .fetchOptions([{ sourceKey: 'actions' }], {
+          documentTypeKey: 'submittal-arch',
+          spaceId: 'space-folder-1',
+          selectedLogId: 'log-1',
+        })
+    );
+    expect(cachedTurn1.result.actions.status).toBe('ready');
+    expect(cachedTurn1.counts.sheets.reads).toBeGreaterThan(0);
+
+    const cachedTurn2 = await cachedWiring.apiTracker.measure(() =>
+      cachedWiring.lookupOptionsWiring
+        .createOptionsFetcher({ principalKey: 'synthetic:user-1', selectedLogId: 'log-1' })
+        .fetchOptions([{ sourceKey: 'actions' }], {
+          documentTypeKey: 'submittal-arch',
+          spaceId: 'space-folder-1',
+          selectedLogId: 'log-1',
+        })
+    );
+    expect(cachedTurn2.result.actions.status).toBe('ready');
+    expect(cachedTurn2.counts.sheets.reads).toBe(0);
+
+    const refreshTurn = await cachedWiring.apiTracker.measure(() =>
+      cachedWiring.lookupOptionsWiring
+        .createOptionsFetcher({
+          principalKey: 'synthetic:user-1',
+          selectedLogId: 'log-1',
+          actionName: 'refresh',
+        })
+        .fetchOptions([{ sourceKey: 'actions' }], {
+          documentTypeKey: 'submittal-arch',
+          spaceId: 'space-folder-1',
+          selectedLogId: 'log-1',
+        })
+    );
+    expect(refreshTurn.result.actions.status).toBe('ready');
+    expect(refreshTurn.counts.sheets.reads).toBeGreaterThan(0);
+
+    // 3. Guard against setting userOAuthToken alongside apiTracker without instrumented overrides
+    await expect(
+      cachedWiring.documentServiceFactory({ userOAuthToken: 'ya29.uninstrumented' })
+    ).rejects.toThrow(/userOAuthToken/i);
+    await expect(
+      cachedWiring.createDocumentSpaceService({ userOAuthToken: 'ya29.uninstrumented' })
+    ).rejects.toThrow(/userOAuthToken/i);
+    expect(() =>
+      cachedWiring.lookupOptionsWiring.createOptionsFetcher({ userOAuthToken: 'ya29.uninstrumented' })
+    ).toThrow(/userOAuthToken/i);
+    expect(() =>
+      cachedWiring.logWiring.getPerRequestService({ userOAuthToken: 'ya29.uninstrumented' })
+    ).toThrow(/userOAuthToken/i);
+    expect(() =>
+      cachedWiring.logWiring.getPerRequestService(
+        { userOAuthToken: 'ya29.instrumented' },
+        { driveClient: cachedWiring.driveClient, sheetsClient: cachedWiring.sheetsClient }
+      )
+    ).not.toThrow();
   });
 });

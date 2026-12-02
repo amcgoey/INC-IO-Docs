@@ -26,7 +26,7 @@ function listVitestFiles(configFile?: string, extraArgs: string[] = []): string[
 }
 
 describe('Four-Tier Test Suite Partitioning & Live Suite Consolidation', () => {
-  it('defines all four test tiers and five scoped live scripts in package.json', () => {
+  it('defines all four test tiers and scoped live scripts in package.json', () => {
     const pkg = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, 'utf8')) as {
       scripts?: Record<string, string>;
     };
@@ -45,7 +45,9 @@ describe('Four-Tier Test Suite Partitioning & Live Suite Consolidation', () => {
     expect(scripts['test:live:arch']).toContain('test/live/document-log-arch.live.test.ts');
     expect(scripts['test:live:ffe']).toContain('test/live/document-log-ffe.live.test.ts');
     expect(scripts['test:live:cover-sheet']).toContain('test/live/submittal-cover-sheet.live.test.ts');
+    expect(scripts['test:live:templates']).toContain('test/live/document-templates.live.test.ts');
     expect(scripts['test:live:space']).toContain('test/live/document-space.live.test.ts');
+    expect(scripts['test:live:cache']).toContain('test/live/cache.live.test.ts');
   });
 
   it('excludes live Google suites, bootstrap tests, and infra-workflow tests from the default offline test runner while keeping offline E2E helpers active', () => {
@@ -82,7 +84,7 @@ describe('Four-Tier Test Suite Partitioning & Live Suite Consolidation', () => {
     expect(allFiles.some((file) => file.startsWith('test/live/'))).toBe(false);
   }, 30_000);
 
-  it('consolidates all five live Google suites under test/live/*.live.test.ts with sequential config and 120,000 ms timeouts', async () => {
+  it('consolidates all live Google suites under test/live/*.live.test.ts with sequential config and 120,000 ms timeouts', async () => {
     const liveConfigPath = path.join(ROOT_DIR, 'vitest.live.config.mts');
     expect(fs.existsSync(liveConfigPath)).toBe(true);
 
@@ -93,6 +95,7 @@ describe('Four-Tier Test Suite Partitioning & Live Suite Consolidation', () => {
 
     const liveFiles = listVitestFiles('vitest.live.config.mts');
     expect(liveFiles.sort()).toEqual([
+      'test/live/cache.live.test.ts',
       'test/live/document-log-arch.live.test.ts',
       'test/live/document-log-ffe.live.test.ts',
       'test/live/document-space.live.test.ts',
@@ -102,6 +105,7 @@ describe('Four-Tier Test Suite Partitioning & Live Suite Consolidation', () => {
     ]);
 
     const scopedTargets = [
+      'test/live/cache.live.test.ts',
       'test/live/sheets.live.test.ts',
       'test/live/document-log-arch.live.test.ts',
       'test/live/document-log-ffe.live.test.ts',

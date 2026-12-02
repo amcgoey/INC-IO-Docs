@@ -21,10 +21,28 @@ export interface CacheGetOrLoadOptions<T> {
   ttlMs: number | ((value: NoInfer<T>) => number);
   tags?: readonly string[] | undefined;
   shouldCache?: ((value: NoInfer<T>) => boolean) | undefined;
+  preserveOnBypassSkip?: boolean | undefined;
   isNegative?: ((value: NoInfer<T>) => boolean) | undefined;
   namespace?: string | undefined;
   signal?: AbortSignal | undefined;
 }
+
+export interface CacheBatchTarget<T, TTarget = unknown> {
+  key: string;
+  target: TTarget;
+  ttlMs: number | ((value: NoInfer<T>) => number);
+  tags?: readonly string[] | undefined;
+  shouldCache?: ((value: NoInfer<T>) => boolean) | undefined;
+  isNegative?: ((value: NoInfer<T>) => boolean) | undefined;
+  namespace?: string | undefined;
+  preserveOnBypassSkip?: boolean | undefined;
+}
+
+export interface CacheGetOrLoadManyOptions {
+  signal?: AbortSignal | undefined;
+}
+
+const OMITTED_BATCH_KEY = Symbol('OMITTED_BATCH_KEY');
 
 export interface CacheSessionSummary {
   cacheMode: CacheMode;
@@ -288,66 +306,17 @@ export class CacheSession {
         const value = await loader();
         const loaderMs = roundMs(performance.now() - startedAt);
         stats.loaderMs = roundMs(stats.loaderMs + loaderMs);
-        if (isRefresh) {
-          stats.bypasses += 1;
-        } else {
-          stats.misses += 1;
-        }
-
-        const shouldCache = options.shouldCache ? options.shouldCache(value) : true;
-        const isNegative = options.isNegative ? options.isNegative(value) : false;
-
-        if (!shouldCache) {
-          if (isRefresh) {
-            this.store.delete(scopedKey);
-          }
-          this.emitOperation(
-            namespace,
-            isRefresh ? 'bypass' : isNegative ? 'negative' : 'miss',
-            loaderMs,
-            0
-          );
-          return value;
-        }
-
-        if (this.store.getInvalidationEpochForTags(options.tags) !== epochBeforeLoad) {
-          this.emitOperation(
-            namespace,
-            isRefresh ? 'bypass' : isNegative ? 'negative' : 'miss',
-            loaderMs,
-            0
-          );
-          return value;
-        }
-
-        const ttlMs = typeof options.ttlMs === 'function' ? options.ttlMs(value) : options.ttlMs;
-        const storedOk = this.store.set(scopedKey, value, {
-          ttlMs,
-          tags: options.tags,
-        });
-        if (!storedOk) {
-          if (isRefresh) {
-            this.store.delete(scopedKey);
-          }
-          const oversizedBytes = estimateCacheEntryBytes(scopedKey, value);
-          this.emitOperation(namespace, 'oversized', loaderMs, oversizedBytes);
-          return value;
-        }
-
-        if (isRefresh) {
-          this.refreshedKeys.add(key);
-        }
-
-        const entryBytes = this.store.getEntryBytes(scopedKey) ?? 0;
-        const outcome: CacheOperationOutcome = isRefresh
-          ? 'bypass'
-          : isNegative
-            ? 'negative'
-            : 'miss';
-        this.emitOperation(namespace, outcome, loaderMs, entryBytes);
-
-        const stored = this.store.get<T>(scopedKey);
-        return stored !== undefined ? stored : value;
+        return this.finalizeLoadedValue(
+          key,
+          scopedKey,
+          value,
+          options,
+          isRefresh,
+          namespace,
+          stats,
+          epochBeforeLoad,
+          loaderMs
+        );
       } catch (error) {
         const loaderMs = roundMs(performance.now() - startedAt);
         stats.errors += 1;
@@ -361,5 +330,320 @@ export class CacheSession {
 
     flightMap.set(scopedKey, pending);
     return raceWithAbortSignal(pending, options.signal);
+  }
+
+  async getOrLoadMany<T, TTarget = unknown>(
+    targets: readonly CacheBatchTarget<T, TTarget>[],
+    batchLoader: (
+      missedTargets: readonly CacheBatchTarget<T, TTarget>[]
+    ) => Promise<ReadonlyMap<string, T> | Record<string, T>>,
+    options?: CacheGetOrLoadManyOptions
+  ): Promise<Map<string, DeepReadonly<T> | T>> {
+    if (options?.signal?.aborted) {
+      throw toAbortError(options.signal);
+    }
+    if (targets.length === 0) {
+      return new Map();
+    }
+
+    if (this.cacheMode === 'disabled' || this.principalKey === undefined) {
+      return this.runDisabledBatch(targets, batchLoader, options?.signal);
+    }
+
+    const resolvedHits = new Map<string, DeepReadonly<T> | T>();
+    const pendingWaiters: Array<{ key: string; promise: Promise<unknown> }> = [];
+    const missedItems: Array<{
+      target: CacheBatchTarget<T, TTarget>;
+      scopedKey: string;
+      isRefresh: boolean;
+      flightMap: Map<string, Promise<unknown>>;
+      namespace: string;
+      stats: CacheNamespaceStats;
+      epochBeforeLoad: number;
+      resolve: (value: unknown) => void;
+      reject: (error: unknown) => void;
+    }> = [];
+
+    for (const target of targets) {
+      const namespace = target.namespace ?? extractNamespaceFromKey(target.key);
+      const stats = this.getOrCreateStats(namespace);
+      const scopedKey = `${this.principalKey}:${target.key}`;
+      const shouldBypassRead = this.bypassRead && !this.refreshedKeys.has(target.key);
+
+      if (!shouldBypassRead) {
+        const cached = this.store.get<T>(scopedKey);
+        if (cached !== undefined) {
+          stats.hits += 1;
+          const entryBytes = this.store.getEntryBytes(scopedKey) ?? 0;
+          this.emitOperation(namespace, 'hit', 0, entryBytes);
+          resolvedHits.set(target.key, cached);
+          continue;
+        }
+
+        const existingInFlight = this.inFlight.get(scopedKey);
+        if (existingInFlight) {
+          stats.coalesced += 1;
+          this.emitOperation(namespace, 'coalesced', 0, 0);
+          pendingWaiters.push({ key: target.key, promise: existingInFlight });
+          continue;
+        }
+      } else {
+        const existingRefresh = this.inFlightRefreshes.get(scopedKey);
+        if (existingRefresh) {
+          stats.coalesced += 1;
+          this.emitOperation(namespace, 'coalesced', 0, 0);
+          pendingWaiters.push({ key: target.key, promise: existingRefresh });
+          continue;
+        }
+      }
+
+      const flightMap = shouldBypassRead ? this.inFlightRefreshes : this.inFlight;
+      let resolveDeferred!: (value: unknown) => void;
+      let rejectDeferred!: (error: unknown) => void;
+      const deferred = new Promise<unknown>((resolve, reject) => {
+        resolveDeferred = resolve;
+        rejectDeferred = reject;
+      });
+      // Prevent unhandled rejection if caller aborts locally before batchLoader settles
+      deferred.catch(() => {});
+
+      flightMap.set(scopedKey, deferred);
+      pendingWaiters.push({ key: target.key, promise: deferred });
+      missedItems.push({
+        target,
+        scopedKey,
+        isRefresh: shouldBypassRead,
+        flightMap,
+        namespace,
+        stats,
+        epochBeforeLoad: this.store.getInvalidationEpochForTags(target.tags),
+        resolve: resolveDeferred,
+        reject: rejectDeferred,
+      });
+    }
+
+    if (missedItems.length > 0) {
+      const startedAt = performance.now();
+      void (async () => {
+        try {
+          const rawResult = await batchLoader(missedItems.map((item) => item.target));
+          const loaderMs = roundMs(performance.now() - startedAt);
+          const namespacesCredited = new Set<CacheNamespaceStats>();
+
+          for (const item of missedItems) {
+            if (!namespacesCredited.has(item.stats)) {
+              item.stats.loaderMs = roundMs(item.stats.loaderMs + loaderMs);
+              namespacesCredited.add(item.stats);
+            }
+
+            const hasValue =
+              rawResult instanceof Map
+                ? rawResult.has(item.target.key)
+                : Object.prototype.hasOwnProperty.call(rawResult, item.target.key);
+
+            if (!hasValue) {
+              if (item.isRefresh) {
+                item.stats.bypasses += 1;
+              } else {
+                item.stats.misses += 1;
+              }
+              this.emitOperation(item.namespace, item.isRefresh ? 'bypass' : 'miss', loaderMs, 0);
+              item.resolve(OMITTED_BATCH_KEY);
+              continue;
+            }
+
+            const value =
+              rawResult instanceof Map
+                ? (rawResult.get(item.target.key) as T)
+                : (rawResult as Record<string, T>)[item.target.key]!;
+
+            const storedValue = this.finalizeLoadedValue(
+              item.target.key,
+              item.scopedKey,
+              value,
+              item.target,
+              item.isRefresh,
+              item.namespace,
+              item.stats,
+              item.epochBeforeLoad,
+              loaderMs
+            );
+            item.resolve(storedValue);
+          }
+        } catch (error) {
+          const loaderMs = roundMs(performance.now() - startedAt);
+          const namespacesCredited = new Set<CacheNamespaceStats>();
+          for (const item of missedItems) {
+            if (!namespacesCredited.has(item.stats)) {
+              item.stats.loaderMs = roundMs(item.stats.loaderMs + loaderMs);
+              namespacesCredited.add(item.stats);
+            }
+            item.stats.errors += 1;
+            this.emitOperation(item.namespace, 'error', loaderMs, 0);
+            item.reject(error);
+          }
+        } finally {
+          for (const item of missedItems) {
+            item.flightMap.delete(item.scopedKey);
+          }
+        }
+      })();
+    }
+
+    if (pendingWaiters.length === 0) {
+      return resolvedHits;
+    }
+
+    const resolvedWaiters = await raceWithAbortSignal(
+      Promise.all(pendingWaiters.map(async ({ key, promise }) => ({ key, value: await promise }))),
+      options?.signal
+    );
+
+    const out = new Map<string, DeepReadonly<T> | T>(resolvedHits);
+    for (const { key, value } of resolvedWaiters) {
+      if (value !== OMITTED_BATCH_KEY) {
+        out.set(key, value as DeepReadonly<T> | T);
+      }
+    }
+    return out;
+  }
+
+  private async runDisabledBatch<T, TTarget>(
+    targets: readonly CacheBatchTarget<T, TTarget>[],
+    batchLoader: (
+      missedTargets: readonly CacheBatchTarget<T, TTarget>[]
+    ) => Promise<ReadonlyMap<string, T> | Record<string, T>>,
+    signal?: AbortSignal
+  ): Promise<Map<string, DeepReadonly<T> | T>> {
+    const uniqueTargets: CacheBatchTarget<T, TTarget>[] = [];
+    const seenKeys = new Set<string>();
+    for (const target of targets) {
+      if (!seenKeys.has(target.key)) {
+        seenKeys.add(target.key);
+        uniqueTargets.push(target);
+      }
+    }
+
+    const startedAt = performance.now();
+    try {
+      const rawResult = await raceWithAbortSignal(batchLoader(uniqueTargets), signal);
+      const loaderMs = roundMs(performance.now() - startedAt);
+      const out = new Map<string, DeepReadonly<T> | T>();
+      const namespacesCredited = new Set<CacheNamespaceStats>();
+
+      for (const target of targets) {
+        const namespace = target.namespace ?? extractNamespaceFromKey(target.key);
+        const stats = this.getOrCreateStats(namespace);
+        stats.bypasses += 1;
+        if (!namespacesCredited.has(stats)) {
+          stats.loaderMs = roundMs(stats.loaderMs + loaderMs);
+          namespacesCredited.add(stats);
+        }
+        this.emitOperation(namespace, 'bypass', loaderMs, 0);
+
+        const hasValue =
+          rawResult instanceof Map
+            ? rawResult.has(target.key)
+            : Object.prototype.hasOwnProperty.call(rawResult, target.key);
+        if (hasValue) {
+          const value =
+            rawResult instanceof Map
+              ? (rawResult.get(target.key) as T)
+              : (rawResult as Record<string, T>)[target.key]!;
+          out.set(target.key, value);
+        }
+      }
+      return out;
+    } catch (error) {
+      const loaderMs = roundMs(performance.now() - startedAt);
+      const namespacesCredited = new Set<CacheNamespaceStats>();
+      for (const target of targets) {
+        const namespace = target.namespace ?? extractNamespaceFromKey(target.key);
+        const stats = this.getOrCreateStats(namespace);
+        stats.errors += 1;
+        if (!namespacesCredited.has(stats)) {
+          stats.loaderMs = roundMs(stats.loaderMs + loaderMs);
+          namespacesCredited.add(stats);
+        }
+        this.emitOperation(namespace, 'error', loaderMs, 0);
+      }
+      throw error;
+    }
+  }
+
+  private finalizeLoadedValue<T>(
+    key: string,
+    scopedKey: string,
+    value: T,
+    options: Pick<
+      CacheGetOrLoadOptions<T>,
+      'ttlMs' | 'tags' | 'shouldCache' | 'isNegative' | 'preserveOnBypassSkip'
+    >,
+    isRefresh: boolean,
+    namespace: string,
+    stats: CacheNamespaceStats,
+    epochBeforeLoad: number,
+    loaderMs: number
+  ): DeepReadonly<T> | T {
+    if (isRefresh) {
+      stats.bypasses += 1;
+    } else {
+      stats.misses += 1;
+    }
+
+    const shouldCache = options.shouldCache ? options.shouldCache(value) : true;
+    const isNegative = options.isNegative ? options.isNegative(value) : false;
+
+    if (!shouldCache) {
+      if (isRefresh && !options.preserveOnBypassSkip) {
+        this.store.delete(scopedKey);
+      }
+      this.emitOperation(
+        namespace,
+        isRefresh ? 'bypass' : isNegative ? 'negative' : 'miss',
+        loaderMs,
+        0
+      );
+      return value;
+    }
+
+    if (this.store.getInvalidationEpochForTags(options.tags) !== epochBeforeLoad) {
+      this.emitOperation(
+        namespace,
+        isRefresh ? 'bypass' : isNegative ? 'negative' : 'miss',
+        loaderMs,
+        0
+      );
+      return value;
+    }
+
+    const ttlMs = typeof options.ttlMs === 'function' ? options.ttlMs(value) : options.ttlMs;
+    const storedOk = this.store.set(scopedKey, value, {
+      ttlMs,
+      tags: options.tags,
+    });
+    if (!storedOk) {
+      if (isRefresh && !options.preserveOnBypassSkip) {
+        this.store.delete(scopedKey);
+      }
+      const oversizedBytes = estimateCacheEntryBytes(scopedKey, value);
+      this.emitOperation(namespace, 'oversized', loaderMs, oversizedBytes);
+      return value;
+    }
+
+    if (isRefresh) {
+      this.refreshedKeys.add(key);
+    }
+
+    const entryBytes = this.store.getEntryBytes(scopedKey) ?? 0;
+    const outcome: CacheOperationOutcome = isRefresh
+      ? 'bypass'
+      : isNegative
+        ? 'negative'
+        : 'miss';
+    this.emitOperation(namespace, outcome, loaderMs, entryBytes);
+
+    const stored = this.store.get<T>(scopedKey);
+    return stored !== undefined ? stored : value;
   }
 }

@@ -1835,12 +1835,12 @@ describe('GoogleGmailClient', () => {
 
   });
 
-  describe('Bounded getMessage memoization', () => {
-    it('resolves sequential calls with same auth token and message ID within TTL from cache, calling users.messages.get only once', async () => {
+  describe('Stateless getMessage transport (ADR 0028)', () => {
+    it('fetches users.messages.get statelessly on every call without caching or clearCache/getCacheSize', async () => {
       const mockGet = vi.fn().mockResolvedValue({
         data: {
-          id: 'msg-memo-1',
-          threadId: 'th-memo-1',
+          id: 'msg-stateless-1',
+          threadId: 'th-stateless-1',
         },
       });
 
@@ -1852,376 +1852,15 @@ describe('GoogleGmailClient', () => {
 
       const client = new GoogleGmailClient();
 
-      const res1 = await client.getMessage('msg-memo-1', { auth: 'token-abc' });
-      const res2 = await client.getMessage('msg-memo-1', { auth: 'token-abc' });
+      expect('clearCache' in client).toBe(false);
+      expect('getCacheSize' in client).toBe(false);
 
-      expect(mockGet).toHaveBeenCalledTimes(1);
+      const res1 = await client.getMessage('msg-stateless-1', { auth: 'token-abc' });
+      const res2 = await client.getMessage('msg-stateless-1', { auth: 'token-abc' });
+
+      expect(mockGet).toHaveBeenCalledTimes(2);
       expect(res1).toEqual(res2);
-      expect(res1.id).toBe('msg-memo-1');
-
-      gmailSpy.mockRestore();
-    });
-
-    it('shares in-flight promise for concurrent getMessage calls with same auth token and message ID', async () => {
-      let resolvePromise: (value: unknown) => void;
-      const deferred = new Promise((resolve) => {
-        resolvePromise = resolve;
-      });
-
-      const mockGet = vi.fn().mockReturnValue(deferred);
-      const mockGmail = {
-        users: { messages: { get: mockGet } },
-      } as unknown as gmail_v1.Gmail;
-
-      const gmailSpy = vi.spyOn(googleGmail, 'gmail').mockReturnValue(mockGmail);
-      const client = new GoogleGmailClient();
-
-      const promise1 = client.getMessage('msg-concurrent', { auth: 'token-abc' });
-      const promise2 = client.getMessage('msg-concurrent', { auth: 'token-abc' });
-
-      expect(mockGet).toHaveBeenCalledTimes(1);
-
-      resolvePromise!({
-        data: {
-          id: 'msg-concurrent',
-          threadId: 'th-concurrent',
-        },
-      });
-
-      const [res1, res2] = await Promise.all([promise1, promise2]);
-
-      expect(mockGet).toHaveBeenCalledTimes(1);
-      expect(res1).toBe(res2);
-      expect(res1.id).toBe('msg-concurrent');
-
-      gmailSpy.mockRestore();
-    });
-
-    it('isolates cache entries across distinct auth tokens for the same message ID', async () => {
-      const mockGet = vi.fn().mockImplementation(async () => ({
-        data: {
-          id: 'msg-shared-id',
-          threadId: 'th-shared',
-        },
-      }));
-
-      const mockGmail = {
-        users: { messages: { get: mockGet } },
-      } as unknown as gmail_v1.Gmail;
-
-      const gmailSpy = vi.spyOn(googleGmail, 'gmail').mockReturnValue(mockGmail);
-      const client = new GoogleGmailClient();
-
-      await client.getMessage('msg-shared-id', { auth: 'token-user-1' });
-      await client.getMessage('msg-shared-id', { auth: 'token-user-2' });
-
-      expect(mockGet).toHaveBeenCalledTimes(2);
-
-      gmailSpy.mockRestore();
-    });
-
-    it('isolates cache entries across distinct OAuth2Client instances based on access_token', async () => {
-      const mockGet = vi.fn().mockImplementation(async () => ({
-        data: {
-          id: 'msg-shared-oauth-id',
-          threadId: 'th-shared',
-        },
-      }));
-
-      const mockGmail = {
-        users: { messages: { get: mockGet } },
-      } as unknown as gmail_v1.Gmail;
-
-      const gmailSpy = vi.spyOn(googleGmail, 'gmail').mockReturnValue(mockGmail);
-      const client = new GoogleGmailClient();
-
-      const oauthClient1 = new OAuth2Client();
-      oauthClient1.setCredentials({ access_token: 'oauth-token-1' });
-
-      const oauthClient2 = new OAuth2Client();
-      oauthClient2.setCredentials({ access_token: 'oauth-token-2' });
-
-      await client.getMessage('msg-shared-oauth-id', { auth: oauthClient1 });
-      await client.getMessage('msg-shared-oauth-id', { auth: oauthClient2 });
-
-      expect(mockGet).toHaveBeenCalledTimes(2);
-
-      // Re-calling with oauthClient1 should use cached entry
-      await client.getMessage('msg-shared-oauth-id', { auth: oauthClient1 });
-      expect(mockGet).toHaveBeenCalledTimes(2);
-
-      gmailSpy.mockRestore();
-    });
-
-    it('isolates cache entries across distinct message IDs for the same auth token', async () => {
-      const mockGet = vi.fn().mockImplementation(async (params: { id: string }) => ({
-        data: {
-          id: params.id,
-          threadId: `${params.id}_thread`,
-        },
-      }));
-
-      const mockGmail = {
-        users: { messages: { get: mockGet } },
-      } as unknown as gmail_v1.Gmail;
-
-      const gmailSpy = vi.spyOn(googleGmail, 'gmail').mockReturnValue(mockGmail);
-      const client = new GoogleGmailClient();
-
-      const res1 = await client.getMessage('msg-alpha', { auth: 'token-same' });
-      const res2 = await client.getMessage('msg-beta', { auth: 'token-same' });
-
-      expect(mockGet).toHaveBeenCalledTimes(2);
-      expect(res1.id).toBe('msg-alpha');
-      expect(res2.id).toBe('msg-beta');
-
-      gmailSpy.mockRestore();
-    });
-
-    it('maps auth and accessToken options to the same cache entry', async () => {
-      const mockGet = vi.fn().mockResolvedValue({
-        data: {
-          id: 'msg-mapped',
-          threadId: 'th-mapped',
-        },
-      });
-
-      const mockGmail = {
-        users: { messages: { get: mockGet } },
-      } as unknown as gmail_v1.Gmail;
-
-      const gmailSpy = vi.spyOn(googleGmail, 'gmail').mockReturnValue(mockGmail);
-      const client = new GoogleGmailClient();
-
-      await client.getMessage('msg-mapped', { auth: 'token-mapped' });
-      await client.getMessage('msg-mapped', { accessToken: 'token-mapped' });
-
-      expect(mockGet).toHaveBeenCalledTimes(1);
-
-      gmailSpy.mockRestore();
-    });
-
-    it('re-fetches expired entries after TTL elapses and evicts stale entries', async () => {
-      let currentTime = 1000;
-      const mockGet = vi.fn().mockResolvedValue({
-        data: {
-          id: 'msg-ttl',
-          threadId: 'th-ttl',
-        },
-      });
-
-      const mockGmail = {
-        users: { messages: { get: mockGet } },
-      } as unknown as gmail_v1.Gmail;
-
-      const gmailSpy = vi.spyOn(googleGmail, 'gmail').mockReturnValue(mockGmail);
-      const client = new GoogleGmailClient({
-        cacheOptions: {
-          ttlMs: 60_000,
-          clock: () => currentTime,
-        },
-      });
-
-      // Call 1 at t=1000 -> API called
-      await client.getMessage('msg-ttl', { auth: 'token-ttl' });
-      expect(mockGet).toHaveBeenCalledTimes(1);
-
-      // Call 2 at t=60_999 (within 60s TTL window) -> cached
-      currentTime = 60_999;
-      await client.getMessage('msg-ttl', { auth: 'token-ttl' });
-      expect(mockGet).toHaveBeenCalledTimes(1);
-
-      // Call 3 at t=61_001 (> 60s TTL window) -> expired and re-fetched
-      currentTime = 61_001;
-      await client.getMessage('msg-ttl', { auth: 'token-ttl' });
-      expect(mockGet).toHaveBeenCalledTimes(2);
-
-      gmailSpy.mockRestore();
-    });
-
-    it('evicts rejected getMessage promises so transient failures can be retried', async () => {
-      let failCount = 1;
-      const mockGet = vi.fn().mockImplementation(async () => {
-        if (failCount > 0) {
-          failCount--;
-          const err = new Error('Transient 500 error');
-          (err as { status?: number }).status = 500;
-          throw err;
-        }
-        return {
-          data: {
-            id: 'msg-transient',
-            threadId: 'th-transient',
-          },
-        };
-      });
-
-      const mockGmail = {
-        users: { messages: { get: mockGet } },
-      } as unknown as gmail_v1.Gmail;
-
-      const gmailSpy = vi.spyOn(googleGmail, 'gmail').mockReturnValue(mockGmail);
-      const client = new GoogleGmailClient();
-
-      // Attempt 1 fails
-      await expect(client.getMessage('msg-transient', { auth: 'tok' })).rejects.toThrow();
-      expect(mockGet).toHaveBeenCalledTimes(1);
-
-      // Attempt 2 retries and succeeds because failed promise was evicted
-      const res = await client.getMessage('msg-transient', { auth: 'tok' });
-      expect(mockGet).toHaveBeenCalledTimes(2);
-      expect(res.id).toBe('msg-transient');
-
-      // Attempt 3 within TTL uses cached success
-      await client.getMessage('msg-transient', { auth: 'tok' });
-      expect(mockGet).toHaveBeenCalledTimes(2);
-
-      gmailSpy.mockRestore();
-    });
-
-    it('enforces maximum entry bound via LRU eviction', async () => {
-      const mockGet = vi.fn().mockImplementation(async (params: { id: string }) => ({
-        data: {
-          id: params.id,
-          threadId: `${params.id}_thread`,
-        },
-      }));
-
-      const mockGmail = {
-        users: { messages: { get: mockGet } },
-      } as unknown as gmail_v1.Gmail;
-
-      const gmailSpy = vi.spyOn(googleGmail, 'gmail').mockReturnValue(mockGmail);
-      const client = new GoogleGmailClient({
-        cacheOptions: {
-          maxEntries: 2,
-        },
-      });
-
-      // Fetch msg-1 and msg-2 -> cache has [msg-1, msg-2]
-      await client.getMessage('msg-1', { auth: 'tok' });
-      await client.getMessage('msg-2', { auth: 'tok' });
-      expect(mockGet).toHaveBeenCalledTimes(2);
-
-      // Access msg-1 -> refreshes msg-1 as MRU; msg-2 is now LRU
-      await client.getMessage('msg-1', { auth: 'tok' });
-      expect(mockGet).toHaveBeenCalledTimes(2);
-
-      // Fetch msg-3 -> exceeds capacity (maxEntries: 2) -> evicts msg-2
-      await client.getMessage('msg-3', { auth: 'tok' });
-      expect(mockGet).toHaveBeenCalledTimes(3);
-
-      // msg-1 is still in cache -> no API call
-      await client.getMessage('msg-1', { auth: 'tok' });
-      expect(mockGet).toHaveBeenCalledTimes(3);
-
-      // msg-2 was evicted -> triggers fresh API call
-      await client.getMessage('msg-2', { auth: 'tok' });
-      expect(mockGet).toHaveBeenCalledTimes(4);
-
-      gmailSpy.mockRestore();
-    });
-
-    it('normalizes message ID whitespace in cache keys', async () => {
-      const mockGet = vi.fn().mockResolvedValue({
-        data: {
-          id: 'msg-trim',
-          threadId: 'th-trim',
-        },
-      });
-
-      const mockGmail = {
-        users: { messages: { get: mockGet } },
-      } as unknown as gmail_v1.Gmail;
-
-      const gmailSpy = vi.spyOn(googleGmail, 'gmail').mockReturnValue(mockGmail);
-      const client = new GoogleGmailClient();
-
-      await client.getMessage('  msg-trim  ', { auth: 'tok' });
-      await client.getMessage('msg-trim', { auth: 'tok' });
-
-      expect(mockGet).toHaveBeenCalledTimes(1);
-
-      gmailSpy.mockRestore();
-    });
-
-    it('uses constructor auth token in cache key when per-request options are omitted', async () => {
-      const mockGet = vi.fn().mockResolvedValue({
-        data: {
-          id: 'msg-ctor-auth',
-          threadId: 'th-ctor-auth',
-        },
-      });
-
-      const mockGmail = {
-        users: { messages: { get: mockGet } },
-      } as unknown as gmail_v1.Gmail;
-
-      const gmailSpy = vi.spyOn(googleGmail, 'gmail').mockReturnValue(mockGmail);
-      const client = new GoogleGmailClient({ auth: 'ya29.ctor-token' });
-
-      await client.getMessage('msg-ctor-auth');
-      await client.getMessage('msg-ctor-auth');
-
-      expect(mockGet).toHaveBeenCalledTimes(1);
-
-      gmailSpy.mockRestore();
-    });
-
-    it('clears cache on clearCache() and reports cache size via getCacheSize()', async () => {
-      const mockGet = vi.fn().mockResolvedValue({
-        data: {
-          id: 'msg-clear',
-          threadId: 'th-clear',
-        },
-      });
-
-      const mockGmail = {
-        users: { messages: { get: mockGet } },
-      } as unknown as gmail_v1.Gmail;
-
-      const gmailSpy = vi.spyOn(googleGmail, 'gmail').mockReturnValue(mockGmail);
-      const client = new GoogleGmailClient();
-
-      expect(client.getCacheSize()).toBe(0);
-      await client.getMessage('msg-clear', { auth: 'tok' });
-      expect(client.getCacheSize()).toBe(1);
-
-      client.clearCache();
-      expect(client.getCacheSize()).toBe(0);
-
-      await client.getMessage('msg-clear', { auth: 'tok' });
-      expect(mockGet).toHaveBeenCalledTimes(2);
-      expect(client.getCacheSize()).toBe(1);
-
-      gmailSpy.mockRestore();
-    });
-
-    it('bypasses cache when options.skipCache is true in getMessage', async () => {
-      const mockGet = vi.fn().mockResolvedValue({
-        data: {
-          id: 'msg-skip-cache',
-          threadId: 'th-skip-cache',
-        },
-      });
-
-      const mockGmail = {
-        users: { messages: { get: mockGet } },
-      } as unknown as gmail_v1.Gmail;
-
-      const gmailSpy = vi.spyOn(googleGmail, 'gmail').mockReturnValue(mockGmail);
-      const client = new GoogleGmailClient();
-
-      await client.getMessage('msg-skip-cache', { auth: 'tok' });
-      expect(mockGet).toHaveBeenCalledTimes(1);
-
-      // Normal read hits cache
-      await client.getMessage('msg-skip-cache', { auth: 'tok' });
-      expect(mockGet).toHaveBeenCalledTimes(1);
-
-      // skipCache: true forces fresh fetch
-      await client.getMessage('msg-skip-cache', { auth: 'tok', skipCache: true });
-      expect(mockGet).toHaveBeenCalledTimes(2);
+      expect(res1.id).toBe('msg-stateless-1');
 
       gmailSpy.mockRestore();
     });
@@ -2368,44 +2007,19 @@ describe('GoogleGmailClient', () => {
       expect(mockSleep).toHaveBeenCalledTimes(1);
     });
 
-    describe('Thread Caching & Per-Message Cache Warming (Ticket #213)', () => {
-      it('populates per-message cache during getThread: subsequent getMessage calls resolve with 0 users.messages.get calls', async () => {
+    describe('Stateless getThread transport (ADR 0028)', () => {
+      it('does not pre-warm a per-message cache during getThread', async () => {
         const mockThreadGet = vi.fn().mockResolvedValue({
           data: {
-            id: 'th-warm',
+            id: 'th-stateless',
             messages: [
-              {
-                id: 'msg-warm-1',
-                threadId: 'th-warm',
-                payload: {
-                  headers: [
-                    { name: 'Subject', value: 'Warmed Message 1' },
-                    { name: 'From', value: 'alice@example.com' },
-                    { name: 'Date', value: 'Tue, 20 Oct 2026 10:00:00 GMT' },
-                  ],
-                  body: { data: Buffer.from('Body 1').toString('base64url') },
-                  mimeType: 'text/plain',
-                },
-              },
-              {
-                id: 'msg-warm-2',
-                threadId: 'th-warm',
-                payload: {
-                  headers: [
-                    { name: 'Subject', value: 'Warmed Message 2' },
-                    { name: 'From', value: 'bob@example.com' },
-                    { name: 'Date', value: 'Tue, 20 Oct 2026 11:00:00 GMT' },
-                  ],
-                  body: { data: Buffer.from('Body 2').toString('base64url') },
-                  mimeType: 'text/plain',
-                },
-              },
+              { id: 'msg-stateless-1', threadId: 'th-stateless', payload: { headers: [{ name: 'Subject', value: 'Thread Msg' }] } },
             ],
           },
         });
 
         const mockMessageGet = vi.fn().mockResolvedValue({
-          data: { id: 'unexpected', threadId: 'unexpected' },
+          data: { id: 'msg-stateless-1', threadId: 'th-stateless', payload: { headers: [{ name: 'Subject', value: 'Direct Msg' }] } },
         });
 
         const mockGmail = {
@@ -2417,194 +2031,65 @@ describe('GoogleGmailClient', () => {
 
         const client = new GoogleGmailClient({ gmail: mockGmail });
 
-        const thread = await client.getThread('th-warm');
-        expect(thread.messages).toHaveLength(2);
+        await client.getThread('th-stateless');
+        const msg = await client.getMessage('msg-stateless-1');
+
         expect(mockThreadGet).toHaveBeenCalledTimes(1);
-
-        // Immediate subsequent getMessage calls within TTL resolve from cache without calling users.messages.get
-        const msg1 = await client.getMessage('msg-warm-1');
-        const msg2 = await client.getMessage('msg-warm-2');
-
-        expect(mockMessageGet).toHaveBeenCalledTimes(0);
-        expect(msg1.id).toBe('msg-warm-1');
-        expect(msg1.subject).toBe('Warmed Message 1');
-        expect(msg1.plainTextBody).toBe('Body 1');
-        expect(msg2.id).toBe('msg-warm-2');
-        expect(msg2.subject).toBe('Warmed Message 2');
-        expect(msg2.plainTextBody).toBe('Body 2');
-      });
-
-      it('enforces cacheMaxEntries LRU capacity eviction during bulk insertion in getThread', async () => {
-        const mockThreadGet = vi.fn().mockResolvedValue({
-          data: {
-            id: 'th-overflow',
-            messages: [
-              { id: 'msg-1', threadId: 'th-overflow', payload: { headers: [{ name: 'Subject', value: 'One' }] } },
-              { id: 'msg-2', threadId: 'th-overflow', payload: { headers: [{ name: 'Subject', value: 'Two' }] } },
-              { id: 'msg-3', threadId: 'th-overflow', payload: { headers: [{ name: 'Subject', value: 'Three' }] } },
-              { id: 'msg-4', threadId: 'th-overflow', payload: { headers: [{ name: 'Subject', value: 'Four' }] } },
-              { id: 'msg-5', threadId: 'th-overflow', payload: { headers: [{ name: 'Subject', value: 'Five' }] } },
-            ],
-          },
-        });
-
-        const mockMessageGet = vi.fn().mockImplementation(async ({ id }: { id: string }) => ({
-          data: { id, threadId: 'th-overflow', payload: { headers: [{ name: 'Subject', value: `Fresh ${id}` }] } },
-        }));
-
-        const mockGmail = {
-          users: {
-            threads: { get: mockThreadGet },
-            messages: { get: mockMessageGet },
-          },
-        } as unknown as gmail_v1.Gmail;
-
-        // Max entries is 3
-        const client = new GoogleGmailClient({
-          gmail: mockGmail,
-          cacheOptions: { maxEntries: 3, ttlMs: 60_000 },
-        });
-
-        await client.getThread('th-overflow');
-
-        // Bounded capacity check
-        expect(client.getCacheSize()).toBeLessThanOrEqual(3);
-
-        // msg-3, msg-4, msg-5 are the newest entries in cache -> 0 network calls
-        const msg5 = await client.getMessage('msg-5');
-        const msg4 = await client.getMessage('msg-4');
-        const msg3 = await client.getMessage('msg-3');
-        expect(mockMessageGet).toHaveBeenCalledTimes(0);
-        expect(msg5.subject).toBe('Five');
-        expect(msg4.subject).toBe('Four');
-        expect(msg3.subject).toBe('Three');
-
-        // msg-1 was evicted by LRU capacity enforcement -> fresh network call
-        const msg1 = await client.getMessage('msg-1');
         expect(mockMessageGet).toHaveBeenCalledTimes(1);
-        expect(mockMessageGet).toHaveBeenCalledWith(expect.objectContaining({ id: 'msg-1' }));
-        expect(msg1.subject).toBe('Fresh msg-1');
-      });
-
-      it('bypasses pre-warmed per-message cache when skipCache: true is passed to getMessage', async () => {
-        const mockThreadGet = vi.fn().mockResolvedValue({
-          data: {
-            id: 'th-prewarm',
-            messages: [
-              { id: 'msg-warmed', threadId: 'th-prewarm', payload: { headers: [{ name: 'Subject', value: 'Warmed' }] } },
-            ],
-          },
-        });
-
-        const mockMessageGet = vi.fn().mockResolvedValue({
-          data: { id: 'msg-warmed', threadId: 'th-prewarm', payload: { headers: [{ name: 'Subject', value: 'Fresh Message' }] } },
-        });
-
-        const mockGmail = {
-          users: {
-            threads: { get: mockThreadGet },
-            messages: { get: mockMessageGet },
-          },
-        } as unknown as gmail_v1.Gmail;
-
-        const client = new GoogleGmailClient({ gmail: mockGmail });
-
-        await client.getThread('th-prewarm');
-        expect(mockThreadGet).toHaveBeenCalledTimes(1);
-
-        // Cached call
-        const cached = await client.getMessage('msg-warmed');
-        expect(mockMessageGet).toHaveBeenCalledTimes(0);
-        expect(cached.subject).toBe('Warmed');
-
-        // skipCache: true forces fresh get
-        const fresh = await client.getMessage('msg-warmed', { skipCache: true });
-        expect(mockMessageGet).toHaveBeenCalledTimes(1);
-        expect(fresh.subject).toBe('Fresh Message');
-      });
-
-      it('clears message cache on clearCache()', async () => {
-        const mockGmail = {
-          users: {
-            threads: { get: vi.fn().mockResolvedValue({ data: { id: 'th-clear-both', messages: [{ id: 'm-clear-both' }] } }) },
-            messages: { get: vi.fn().mockResolvedValue({ data: { id: 'm-clear-both-2' } }) },
-          },
-        } as unknown as gmail_v1.Gmail;
-
-        const client = new GoogleGmailClient({ gmail: mockGmail });
-        await client.getThread('th-clear-both');
-        expect(client.getCacheSize()).toBe(1);
-
-        client.clearCache();
-        expect(client.getCacheSize()).toBe(0);
+        expect(msg.subject).toBe('Direct Msg');
       });
     });
   });
 
-  describe('Label Resolution and Hydration (Ticket #302)', () => {
-    it('resolves user label IDs via users.labels.list in getMessage and caches result per auth token', async () => {
-      let currentTime = 1000;
-      const mockLabelsList = vi.fn().mockResolvedValue({
-        data: {
-          labels: [
-            { id: 'Label_1', name: 'Projects/123 Main St/Submittals' },
-            { id: 'Label_2', name: 'FF&E Submittals' },
-          ],
-        },
-      });
-
-      const mockGetMessage = vi.fn().mockImplementation(async ({ id }: { id: string }) => ({
-        data: {
-          id,
-          labelIds: ['Label_1', 'INBOX'],
-        },
-      }));
+  describe('Label Resolution and Hydration (Ticket #302 & #479)', () => {
+    it('listLabels fetches users.labels.list statelessly on every call and throws on API error', async () => {
+      const mockLabelsList = vi
+        .fn()
+        .mockResolvedValueOnce({
+          data: {
+            labels: [
+              { id: 'Label_1', name: 'Projects/123 Main St/Submittals' },
+              { id: 'Label_2', name: 'FF&E Submittals' },
+            ],
+          },
+        })
+        .mockRejectedValueOnce(new Error('Labels API unavailable'));
 
       const mockGmail = {
         users: {
-          messages: { get: mockGetMessage },
           labels: { list: mockLabelsList },
         },
       } as unknown as gmail_v1.Gmail;
 
       const client = new GoogleGmailClient({
         gmail: mockGmail,
-        cacheOptions: {
-          ttlMs: 5000,
-          clock: () => currentTime,
-        },
+        retryOptions: { maxRetries: 0 },
       });
 
-      const result1 = await client.getMessage('msg-1');
+      const first = await client.listLabels();
+      expect(first).toEqual({
+        Label_1: 'Projects/123 Main St/Submittals',
+        Label_2: 'FF&E Submittals',
+      });
       expect(mockLabelsList).toHaveBeenCalledTimes(1);
       expect(mockLabelsList).toHaveBeenCalledWith({ userId: 'me' });
-      expect(result1.labels).toEqual(['Projects/123 Main St/Submittals', 'INBOX']);
 
-      // Second call within TTL with a new message that also has user labels should reuse cached labelMap
-      const result2 = await client.getMessage('msg-2');
-      expect(mockLabelsList).toHaveBeenCalledTimes(1);
-      expect(result2.labels).toEqual(['Projects/123 Main St/Submittals', 'INBOX']);
-
-      // After TTL expires, next call re-fetches labels.list
-      currentTime += 6000;
-      const result3 = await client.getMessage('msg-3');
+      // Stateless: second call hits API again and propagates error
+      await expect(client.listLabels()).rejects.toThrow('Google Gmail API error in listLabels');
       expect(mockLabelsList).toHaveBeenCalledTimes(2);
-      expect(result3.labels).toEqual(['Projects/123 Main St/Submittals', 'INBOX']);
     });
 
-    it('deduplicates concurrent in-flight labels.list lookups for the same auth token', async () => {
-      let resolveLabelsPromise: (val: unknown) => void;
-      const labelsPromise = new Promise((resolve) => {
-        resolveLabelsPromise = resolve;
+    it('invokes optional lazy resolveLabelMap callback in getMessage when non-system labels are present', async () => {
+      const mockLabelsList = vi.fn();
+      const resolveLabelMap = vi.fn().mockResolvedValue({
+        Label_1: 'Projects/123 Main St/Submittals',
       });
-
-      const mockLabelsList = vi.fn().mockImplementation(() => labelsPromise);
-      const mockGetMessage = vi.fn().mockImplementation(async ({ id }: { id: string }) => ({
+      const mockGetMessage = vi.fn().mockResolvedValue({
         data: {
-          id,
-          labelIds: ['Label_1'],
+          id: 'msg-custom-resolver',
+          labelIds: ['Label_1', 'INBOX'],
         },
-      }));
+      });
 
       const mockGmail = {
         users: {
@@ -2614,49 +2099,75 @@ describe('GoogleGmailClient', () => {
       } as unknown as gmail_v1.Gmail;
 
       const client = new GoogleGmailClient({ gmail: mockGmail });
+      const res = await client.getMessage('msg-custom-resolver', { resolveLabelMap });
 
-      const p1 = client.getMessage('msg-concurrent-1');
-      const p2 = client.getMessage('msg-concurrent-2');
+      expect(resolveLabelMap).toHaveBeenCalledTimes(1);
+      expect(mockLabelsList).not.toHaveBeenCalled();
+      expect(res.labels).toEqual(['Projects/123 Main St/Submittals', 'INBOX']);
+    });
 
-      // Yield microtasks so messages.get resolves and triggers resolveLabelMap
-      await Promise.resolve();
-      await Promise.resolve();
-
-      // labels.list should have been called only once despite two concurrent calls
-      expect(mockLabelsList).toHaveBeenCalledTimes(1);
-
-      resolveLabelsPromise!({
+    it('invokes optional lazy resolveLabelMap callback in getThread when non-system labels are present', async () => {
+      const mockLabelsList = vi.fn();
+      const resolveLabelMap = vi.fn().mockResolvedValue({
+        Label_1: 'Projects/123 Main St',
+        Label_2: 'Submittals',
+      });
+      const mockGetThread = vi.fn().mockResolvedValue({
         data: {
-          labels: [{ id: 'Label_1', name: 'Projects/123 Main St' }],
+          id: 'th-custom-resolver',
+          messages: [
+            { id: 'msg-th-1', labelIds: ['Label_1', 'INBOX'] },
+            { id: 'msg-th-2', labelIds: ['Label_2', 'SENT'] },
+          ],
         },
       });
 
-      const [res1, res2] = await Promise.all([p1, p2]);
-      expect(res1.labels).toEqual(['Projects/123 Main St']);
-      expect(res2.labels).toEqual(['Projects/123 Main St']);
-      expect(mockLabelsList).toHaveBeenCalledTimes(1);
+      const mockGmail = {
+        users: {
+          threads: { get: mockGetThread },
+          labels: { list: mockLabelsList },
+        },
+      } as unknown as gmail_v1.Gmail;
+
+      const client = new GoogleGmailClient({ gmail: mockGmail });
+      const thread = await client.getThread('th-custom-resolver', { resolveLabelMap });
+
+      expect(resolveLabelMap).toHaveBeenCalledTimes(1);
+      expect(mockLabelsList).not.toHaveBeenCalled();
+      expect(thread.messages[0].labels).toEqual(['Projects/123 Main St', 'INBOX']);
+      expect(thread.messages[1].labels).toEqual(['Submittals', 'SENT']);
     });
 
-    it('skips calling labels.list when message only contains system labels', async () => {
+    it('skips calling labels.list and resolveLabelMap when message or thread only contains system labels', async () => {
       const mockLabelsList = vi.fn();
+      const resolveLabelMap = vi.fn();
       const mockGetMessage = vi.fn().mockResolvedValue({
         data: {
           id: 'msg-system-only',
           labelIds: ['INBOX', 'UNREAD', 'STARRED', 'IMPORTANT', 'CATEGORY_PROMOTIONS', 'SENT', 'DRAFT', 'TRASH', 'SPAM', 'CHAT'],
         },
       });
+      const mockGetThread = vi.fn().mockResolvedValue({
+        data: {
+          id: 'th-system-only',
+          messages: [{ id: 'msg-th-sys', labelIds: ['INBOX', 'UNREAD'] }],
+        },
+      });
 
       const mockGmail = {
         users: {
           messages: { get: mockGetMessage },
+          threads: { get: mockGetThread },
           labels: { list: mockLabelsList },
         },
       } as unknown as gmail_v1.Gmail;
 
       const client = new GoogleGmailClient({ gmail: mockGmail });
-      const res = await client.getMessage('msg-system-only');
+      const res = await client.getMessage('msg-system-only', { resolveLabelMap });
+      const threadRes = await client.getThread('th-system-only', { resolveLabelMap });
 
       expect(mockLabelsList).not.toHaveBeenCalled();
+      expect(resolveLabelMap).not.toHaveBeenCalled();
       expect(res.labels).toEqual([
         'INBOX',
         'UNREAD',
@@ -2669,44 +2180,17 @@ describe('GoogleGmailClient', () => {
         'SPAM',
         'CHAT',
       ]);
+      expect(threadRes.messages[0].labels).toEqual(['INBOX', 'UNREAD']);
     });
 
-    it('falls back non-fatally to raw labelIds when labels.list fails or is unavailable', async () => {
+    it('falls back non-fatally to raw labelIds when labels.list or resolveLabelMap throws', async () => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const mockLabelsList = vi.fn().mockRejectedValue(new Error('Labels API unavailable'));
-      const mockGetMessage = vi.fn().mockResolvedValue({
-        data: {
-          id: 'msg-fail',
-          labelIds: ['Label_1', 'INBOX'],
-        },
-      });
-
-      const mockGmail = {
-        users: {
-          messages: { get: mockGetMessage },
-          labels: { list: mockLabelsList },
-        },
-      } as unknown as gmail_v1.Gmail;
-
-      const client = new GoogleGmailClient({ gmail: mockGmail });
-      const res = await client.getMessage('msg-fail');
-
-      expect(res.id).toBe('msg-fail');
-      // Falls back to raw label IDs
-      expect(res.labels).toEqual(['Label_1', 'INBOX']);
-      warnSpy.mockRestore();
-    });
-
-    it('clears labelMapCache when clearCache() is called', async () => {
-      const mockLabelsList = vi.fn().mockResolvedValue({
-        data: {
-          labels: [{ id: 'Label_1', name: 'Projects/123 Main St' }],
-        },
-      });
+      const resolveLabelMap = vi.fn().mockRejectedValue(new Error('Label resolver failed'));
       const mockGetMessage = vi.fn().mockImplementation(async ({ id }: { id: string }) => ({
         data: {
           id,
-          labelIds: ['Label_1'],
+          labelIds: ['Label_1', 'INBOX'],
         },
       }));
 
@@ -2718,13 +2202,15 @@ describe('GoogleGmailClient', () => {
       } as unknown as gmail_v1.Gmail;
 
       const client = new GoogleGmailClient({ gmail: mockGmail });
-      await client.getMessage('msg-1');
-      expect(mockLabelsList).toHaveBeenCalledTimes(1);
+      const res1 = await client.getMessage('msg-fail-list');
+      expect(res1.id).toBe('msg-fail-list');
+      expect(res1.labels).toEqual(['Label_1', 'INBOX']);
 
-      client.clearCache();
-
-      await client.getMessage('msg-2');
-      expect(mockLabelsList).toHaveBeenCalledTimes(2);
+      const res2 = await client.getMessage('msg-fail-callback', { resolveLabelMap });
+      expect(res2.id).toBe('msg-fail-callback');
+      expect(res2.labels).toEqual(['Label_1', 'INBOX']);
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+      warnSpy.mockRestore();
     });
 
     it('resolves user label IDs in getThread across all messages with a single labels.list call', async () => {

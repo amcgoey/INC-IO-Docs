@@ -13,6 +13,7 @@
     "test:live:cover-sheet": "vitest run --config vitest.live.config.mts test/live/submittal-cover-sheet.live.test.ts",
     "test:live:templates": "vitest run --config vitest.live.config.mts test/live/document-templates.live.test.ts",
     "test:live:space": "vitest run --config vitest.live.config.mts test/live/document-space.live.test.ts",
+    "test:live:cache": "vitest run --config vitest.live.config.mts test/live/cache.live.test.ts",
     "test:watch": "vitest",
     "dev": "tsx src/app/server.ts",
     "generate:manifest": "tsx infra/generate-deployment-manifest.ts",
