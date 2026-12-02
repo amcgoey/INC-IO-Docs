@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { CacheStore, LIVE_API_CACHE_MAX_ENTRY_BYTES } from './cache-store';
-import { CacheSession } from './cache-session';
+import { CacheSession, type CacheBatchTarget } from './cache-session';
 import { CacheTelemetryLogger, type CacheTelemetryLogEntry } from './cache-telemetry';
 import { buildCacheKey } from './cache-key';
 
@@ -552,5 +552,343 @@ describe('CacheSession', () => {
     const result = await pending;
     expect(result).toEqual(['fresh-projects']);
     expect(store.get('user:alice:document-space:projects')).toEqual(['fresh-projects']);
+  });
+
+  describe('getOrLoadMany', () => {
+    it('short-circuits on empty targets without calling batchLoader', async () => {
+      const store = new CacheStore();
+      const session = new CacheSession({ store, principalKey: 'user:alice' });
+      const batchLoader = vi.fn();
+
+      const result = await session.getOrLoadMany([], batchLoader);
+
+      expect(result.size).toBe(0);
+      expect(batchLoader).not.toHaveBeenCalled();
+    });
+
+    it('returns cached hits and fetches only missed targets in a single batchLoader call', async () => {
+      const store = new CacheStore();
+      const session = new CacheSession({ store, principalKey: 'user:alice' });
+
+      await session.getOrLoad('ns:item-1', async () => ({ v: 1 }), { ttlMs: 60_000 });
+
+      const batchLoader = vi.fn(
+        async (missed: readonly CacheBatchTarget<{ v: number }, { id: string }>[]) => {
+          const out = new Map<string, { v: number }>();
+          for (const item of missed) {
+            out.set(item.key, { v: Number(item.target.id) });
+          }
+          return out;
+        }
+      );
+
+      const result = await session.getOrLoadMany<{ v: number }, { id: string }>(
+        [
+          { key: 'ns:item-1', target: { id: '1' }, ttlMs: 60_000 },
+          { key: 'ns:item-2', target: { id: '2' }, ttlMs: 60_000 },
+          { key: 'ns:item-3', target: { id: '3' }, ttlMs: 60_000 },
+        ],
+        batchLoader
+      );
+
+      expect(batchLoader).toHaveBeenCalledTimes(1);
+      expect(batchLoader.mock.calls[0]?.[0].map((t) => t.key)).toEqual(['ns:item-2', 'ns:item-3']);
+      expect(result.get('ns:item-1')).toEqual({ v: 1 });
+      expect(result.get('ns:item-2')).toEqual({ v: 2 });
+      expect(result.get('ns:item-3')).toEqual({ v: 3 });
+      expect(store.get('user:alice:ns:item-2')).toEqual({ v: 2 });
+      expect(store.get('user:alice:ns:item-3')).toEqual({ v: 3 });
+    });
+
+    it('deduplicates duplicate keys within a call and across concurrent callers with fan-out', async () => {
+      const store = new CacheStore();
+      const session = new CacheSession({ store, principalKey: 'user:alice' });
+
+      let resolveBatch!: (value: Map<string, string>) => void;
+      const batchLoader = vi.fn<
+        (missed: readonly CacheBatchTarget<string, string>[]) => Promise<Map<string, string>>
+      >(
+        () =>
+          new Promise<Map<string, string>>((resolve) => {
+            resolveBatch = resolve;
+          })
+      );
+
+      const p1 = session.getOrLoadMany<string, string>(
+        [
+          { key: 'ns:a', target: 'a', ttlMs: 60_000 },
+          { key: 'ns:a', target: 'a-dup', ttlMs: 60_000 },
+          { key: 'ns:b', target: 'b', ttlMs: 60_000 },
+        ],
+        batchLoader
+      );
+      const p2 = session.getOrLoadMany<string, string>(
+        [{ key: 'ns:b', target: 'b-other', ttlMs: 60_000 }],
+        batchLoader
+      );
+
+      expect(batchLoader).toHaveBeenCalledTimes(1);
+      expect(batchLoader.mock.calls[0]?.[0].map((t) => t.key)).toEqual(['ns:a', 'ns:b']);
+
+      resolveBatch(
+        new Map([
+          ['ns:a', 'val-a'],
+          ['ns:b', 'val-b'],
+        ])
+      );
+
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(r1.get('ns:a')).toBe('val-a');
+      expect(r1.get('ns:b')).toBe('val-b');
+      expect(r2.get('ns:b')).toBe('val-b');
+    });
+
+    it('skips store.set and shouldCache when batchLoader omits a target key', async () => {
+      const store = new CacheStore();
+      const session = new CacheSession({ store, principalKey: 'user:alice' });
+      const shouldCache = vi.fn(() => true);
+
+      const batchLoader = vi.fn(async () => new Map([['ns:present', 'ok']]));
+
+      const result = await session.getOrLoadMany(
+        [
+          { key: 'ns:present', target: 'present', ttlMs: 60_000, shouldCache },
+          { key: 'ns:omitted', target: 'omitted', ttlMs: 60_000, shouldCache },
+        ],
+        batchLoader
+      );
+
+      expect(result.has('ns:present')).toBe(true);
+      expect(result.has('ns:omitted')).toBe(false);
+      expect(shouldCache).toHaveBeenCalledTimes(1);
+      expect(store.get('user:alice:ns:omitted')).toBeUndefined();
+    });
+
+    it('supports per-target ttlMs, shouldCache, isNegative, tags, namespace, and CacheTelemetryLogger parity', async () => {
+      vi.stubEnv('CACHE_DEBUG_LOGS', 'true');
+      const entries: CacheTelemetryLogEntry[] = [];
+      const telemetryLogger = new CacheTelemetryLogger({
+        sink: (entry) => entries.push(entry),
+      });
+      const store = new CacheStore();
+      const session = new CacheSession({
+        store,
+        principalKey: 'user:alice',
+        telemetryLogger,
+      });
+
+      const batchLoader = vi.fn(async () => ({
+        'ns:pos': { status: 'found' as const },
+        'ns:neg': { status: 'missing' as const },
+        'ns:err': { status: 'error' as const },
+      }));
+
+      const result = await session.getOrLoadMany<
+        { status: 'found' | 'missing' | 'error' },
+        string
+      >(
+        [
+          {
+            key: 'ns:pos',
+            target: 'pos',
+            namespace: 'document-log',
+            ttlMs: (v) => (v.status === 'found' ? 120_000 : 30_000),
+            tags: ['log:sheet-1'],
+            isNegative: (v) => v.status === 'missing',
+            shouldCache: (v) => v.status !== 'error',
+          },
+          {
+            key: 'ns:neg',
+            target: 'neg',
+            namespace: 'document-log',
+            ttlMs: (v) => (v.status === 'found' ? 120_000 : 30_000),
+            tags: ['log:sheet-1'],
+            isNegative: (v) => v.status === 'missing',
+            shouldCache: (v) => v.status !== 'error',
+          },
+          {
+            key: 'ns:err',
+            target: 'err',
+            namespace: 'document-log',
+            ttlMs: 60_000,
+            tags: ['log:sheet-1'],
+            shouldCache: (v) => v.status !== 'error',
+          },
+        ],
+        batchLoader
+      );
+
+      expect(result.get('ns:pos')).toEqual({ status: 'found' });
+      expect(result.get('ns:neg')).toEqual({ status: 'missing' });
+      expect(result.get('ns:err')).toEqual({ status: 'error' });
+      expect(store.get('user:alice:ns:pos')).toEqual({ status: 'found' });
+      expect(store.get('user:alice:ns:neg')).toEqual({ status: 'missing' });
+      expect(store.get('user:alice:ns:err')).toBeUndefined();
+
+      const outcomes = entries
+        .filter((e) => e.event === 'cache_operation')
+        .map((e) => ({ namespace: e.namespace, outcome: e.outcome }));
+      expect(outcomes).toEqual([
+        { namespace: 'document-log', outcome: 'miss' },
+        { namespace: 'document-log', outcome: 'negative' },
+        { namespace: 'document-log', outcome: 'miss' },
+      ]);
+
+      store.invalidateByTags(['log:sheet-1']);
+      expect(store.get('user:alice:ns:pos')).toBeUndefined();
+      expect(store.get('user:alice:ns:neg')).toBeUndefined();
+    });
+
+    it('supports bypassRead coalescing and preserveOnBypassSkip', async () => {
+      const store = new CacheStore();
+      const warmSession = new CacheSession({ store, principalKey: 'user:alice' });
+      await warmSession.getOrLoad('ns:k1', async () => ({ status: 'ok', v: 1 }), {
+        ttlMs: 60_000,
+      });
+
+      const refreshSession = new CacheSession({
+        store,
+        principalKey: 'user:alice',
+        bypassRead: true,
+      });
+
+      let resolveBatch!: (value: Map<string, { status: string; v: number }>) => void;
+      const batchLoader = vi.fn(
+        () =>
+          new Promise<Map<string, { status: string; v: number }>>((resolve) => {
+            resolveBatch = resolve;
+          })
+      );
+
+      const p1 = refreshSession.getOrLoadMany(
+        [
+          {
+            key: 'ns:k1',
+            target: 'k1',
+            ttlMs: 60_000,
+            shouldCache: (v) => v.status === 'ok',
+            preserveOnBypassSkip: true,
+          },
+        ],
+        batchLoader
+      );
+      const p2 = refreshSession.getOrLoadMany(
+        [
+          {
+            key: 'ns:k1',
+            target: 'k1',
+            ttlMs: 60_000,
+            shouldCache: (v) => v.status === 'ok',
+            preserveOnBypassSkip: true,
+          },
+        ],
+        batchLoader
+      );
+
+      expect(batchLoader).toHaveBeenCalledTimes(1);
+      resolveBatch(new Map([['ns:k1', { status: 'source_error', v: 0 }]]));
+
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(r1.get('ns:k1')).toEqual({ status: 'source_error', v: 0 });
+      expect(r2.get('ns:k1')).toEqual({ status: 'source_error', v: 0 });
+      // Warm entry is preserved because preserveOnBypassSkip is true
+      expect(store.get('user:alice:ns:k1')).toEqual({ status: 'ok', v: 1 });
+    });
+
+    it('races caller AbortSignal locally without cancelling shared batchLoader for other callers', async () => {
+      const store = new CacheStore();
+      const session = new CacheSession({ store, principalKey: 'user:alice' });
+
+      let resolveBatch!: (value: Map<string, string>) => void;
+      const batchLoader = vi.fn<
+        (missed: readonly CacheBatchTarget<string, string>[]) => Promise<Map<string, string>>
+      >(
+        () =>
+          new Promise<Map<string, string>>((resolve) => {
+            resolveBatch = resolve;
+          })
+      );
+
+      const controller1 = new AbortController();
+      const controller2 = new AbortController();
+
+      const p1 = session.getOrLoadMany(
+        [{ key: 'ns:k1', target: 'k1', ttlMs: 60_000 }],
+        batchLoader,
+        { signal: controller1.signal }
+      );
+      const p2 = session.getOrLoadMany(
+        [{ key: 'ns:k1', target: 'k1', ttlMs: 60_000 }],
+        batchLoader,
+        { signal: controller2.signal }
+      );
+
+      controller1.abort(new Error('caller 1 aborted'));
+      await expect(p1).rejects.toThrow('caller 1 aborted');
+
+      resolveBatch(new Map([['ns:k1', 'value-1']]));
+      const r2 = await p2;
+      expect(r2.get('ns:k1')).toBe('value-1');
+      expect(store.get('user:alice:ns:k1')).toBe('value-1');
+    });
+
+    it('skips storing invalidated targets when epoch changes during in-flight batchLoader', async () => {
+      const store = new CacheStore();
+      const session = new CacheSession({ store, principalKey: 'user:alice' });
+
+      let resolveBatch!: (value: Map<string, string>) => void;
+      const batchLoader = vi.fn<
+        (missed: readonly CacheBatchTarget<string, string>[]) => Promise<Map<string, string>>
+      >(
+        () =>
+          new Promise<Map<string, string>>((resolve) => {
+            resolveBatch = resolve;
+          })
+      );
+
+      const pending = session.getOrLoadMany(
+        [
+          { key: 'ns:k1', target: 'k1', ttlMs: 60_000, tags: ['log:s1'] },
+          { key: 'ns:k2', target: 'k2', ttlMs: 60_000, tags: ['log:s2'] },
+        ],
+        batchLoader
+      );
+
+      store.invalidateByTags(['log:s1']);
+      resolveBatch(
+        new Map([
+          ['ns:k1', 'stale'],
+          ['ns:k2', 'fresh'],
+        ])
+      );
+
+      const result = await pending;
+      expect(result.get('ns:k1')).toBe('stale');
+      expect(result.get('ns:k2')).toBe('fresh');
+      expect(store.get('user:alice:ns:k1')).toBeUndefined();
+      expect(store.get('user:alice:ns:k2')).toBe('fresh');
+    });
+
+    it('runs in disabled pass-through mode when principalKey is undefined or LIVE_API_CACHE_ENABLED=false', async () => {
+      const store = new CacheStore();
+      const noPrincipalSession = new CacheSession({ store, principalKey: undefined });
+      const batchLoader = vi.fn(async () => new Map([['ns:k1', 'v1']]));
+
+      const res1 = await noPrincipalSession.getOrLoadMany(
+        [{ key: 'ns:k1', target: 'k1', ttlMs: 60_000 }],
+        batchLoader
+      );
+      expect(res1.get('ns:k1')).toBe('v1');
+      expect(store.getStats().size).toBe(0);
+
+      vi.stubEnv('LIVE_API_CACHE_ENABLED', 'false');
+      const disabledSession = new CacheSession({ store, principalKey: 'user:alice' });
+      await disabledSession.getOrLoadMany(
+        [{ key: 'ns:k1', target: 'k1', ttlMs: 60_000 }],
+        batchLoader
+      );
+      expect(batchLoader).toHaveBeenCalledTimes(2);
+      expect(store.getStats().size).toBe(0);
+    });
   });
 });
