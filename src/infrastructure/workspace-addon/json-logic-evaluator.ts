@@ -8,47 +8,55 @@ export interface FormEvaluationResult {
 }
 
 interface DataFieldLike {
-  key: string;
-  defaultValue?: unknown;
+  readonly key: string;
+  readonly defaultValue?: unknown;
 }
 
 interface DataSchemaLike {
-  fields?: DataFieldLike[] | Record<string, unknown>;
+  readonly fields?: readonly DataFieldLike[] | Readonly<Record<string, unknown>>;
 }
 
 interface UiFieldLike {
-  computeValue?: unknown;
-  showIf?: unknown;
-  disableIf?: unknown;
+  readonly computeValue?: unknown;
+  readonly showIf?: unknown;
+  readonly disableIf?: unknown;
 }
 
 interface UiSchemaLike {
-  layout?: string[];
-  fields?: Record<string, UiFieldLike>;
-  evaluationOrder?: string[];
+  readonly layout?: readonly string[];
+  readonly fields?: Readonly<Record<string, UiFieldLike>>;
+  readonly evaluationOrder?: readonly string[];
 }
 
 /**
  * Deep module that evaluates JSON Logic expressions across form fields.
- * Computes topological execution order, applies computeValue rules in dependency sequence,
- * and checks visibility (showIf) and interactability (disableIf).
+ * Uses precomputed `uiSchema.evaluationOrder` when present, falling back to
+ * topological execution order computation, then applies computeValue, showIf, and disableIf rules.
  */
 export function evaluateFormChange(
-  rawFormData: Record<string, unknown>,
+  rawFormData: Readonly<Record<string, unknown>>,
   dataSchema?: unknown,
   uiSchema?: unknown
 ): FormEvaluationResult {
   const typedDataSchema = dataSchema as DataSchemaLike | undefined;
   const typedUiSchema = uiSchema as UiSchemaLike | undefined;
 
-  const evaluationOrder = computeEvaluationOrder(
-    typedDataSchema as
-      | string[]
-      | { fields?: Array<{ key: string }> | Record<string, unknown> }
-      | Record<string, unknown>
-      | undefined,
-    typedUiSchema as { layout?: string[]; fields?: Record<string, unknown>; evaluationOrder?: string[] } | undefined
-  );
+  const evaluationOrder =
+    typedUiSchema?.evaluationOrder ??
+    computeEvaluationOrder(
+      typedDataSchema as
+        | readonly string[]
+        | { readonly fields?: readonly { readonly key: string }[] | Readonly<Record<string, unknown>> }
+        | Readonly<Record<string, unknown>>
+        | undefined,
+      typedUiSchema as
+        | {
+            readonly layout?: readonly string[];
+            readonly fields?: Readonly<Record<string, unknown>>;
+            readonly evaluationOrder?: readonly string[];
+          }
+        | undefined
+    );
 
   const computedData: Record<string, unknown> = {};
 

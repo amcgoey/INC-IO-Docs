@@ -6,7 +6,6 @@ import {
   GoogleWorkspaceActionResponseSchema,
   type GoogleWorkspaceActionResponse,
 } from '../src/infrastructure/workspace-addon/ui-blocks';
-import type { AppManifestProvider } from '../src/infrastructure/manifest/app-manifest-provider';
 import { mockAllowedDocumentTypes } from './utils/manifest-test-helper';
 import {
   getDocumentTypeWidgetName,
@@ -1725,15 +1724,14 @@ describe('Driving Adapter: POST /workspace/action (processDocument)', () => {
 
   describe('per-test manifest mock routes', () => {
     let app: AppInstance;
-    let manifestProvider: AppManifestProvider;
 
     beforeEach(async () => {
-      ({ app, manifestProvider } = await createDriveIntegrationContext());
+      ({ app } = await createDriveIntegrationContext());
     });
 
     it('files communication-proposal into existing <contact> folder under projects Shared Drive space', async () => {
       // Inject test-scoped Manifest override at AppManifestProvider seam before startup hydration
-      ({ app, manifestProvider } = await createDriveIntegrationContext({
+      ({ app } = await createDriveIntegrationContext({
         beforeInitialize: (mp) =>
           mockAllowedDocumentTypes(mp, 'projects', ['communication-project', 'communication-proposal']),
       }));
@@ -1865,18 +1863,21 @@ describe('Driving Adapter: POST /workspace/action (processDocument)', () => {
       const file2Id = 'file-unchecked-2';
       const file2Name = 'Second.png';
 
-      const originalRead = manifestProvider.readParsedSchema.bind(manifestProvider);
-      vi.spyOn(manifestProvider, 'readParsedSchema').mockImplementation(async (relPath: string) => {
-        const parsed = (await originalRead(relPath)) as Record<string, unknown>;
-        return {
-          ...parsed,
-          allowEmptySourceFiles: false,
-        };
+      const ctx = await createDriveIntegrationContext({
+        beforeInitialize: (mp) => {
+          const originalRead = mp.readParsedSchema.bind(mp);
+          vi.spyOn(mp, 'readParsedSchema').mockImplementation(async (relPath: string) => {
+            const parsed = (await originalRead(relPath)) as Record<string, unknown>;
+            return relPath.includes('communication-project')
+              ? { ...parsed, allowEmptySourceFiles: false }
+              : parsed;
+          });
+        },
       });
 
       // No dynamic validation or Drive nocks since submission is blocked before activity engine is invoked!
 
-      const response = await app.server.inject({
+      const response = await ctx.app.server.inject({
         method: 'POST',
         url: '/workspace/action',
         headers: {

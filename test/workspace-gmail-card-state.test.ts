@@ -1,6 +1,10 @@
+import path from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
 import nock from 'nock';
 import { Value } from '@sinclair/typebox/value';
+import { createApp } from '../src/app/server';
+import { AppManifestProvider } from '../src/infrastructure/manifest/app-manifest-provider';
+import type { GoogleGmailClient } from '../src/infrastructure/gmail/gmail-client';
 import {
   GoogleWorkspaceActionResponseSchema,
   type GoogleWorkspaceActionResponse,
@@ -705,16 +709,27 @@ describe('Workspace Gmail Card Lifecycle, Auth & State Preservation Integration'
   });
 
   it('rejects submission on processDocument when zero attachments checked, SaveEmailToPdf is false, and allowEmptySourceFiles is false even if previousAttachments exists in parameters', async () => {
-    const originalRead = ctx.manifestProvider.readParsedSchema.bind(ctx.manifestProvider);
-    vi.spyOn(ctx.manifestProvider, 'readParsedSchema').mockImplementation(async (relPath: string) => {
+    const localManifestProvider = new AppManifestProvider({
+      manifestPath: path.resolve(__dirname, '../assets/manifest.json'),
+    });
+    const originalRead = localManifestProvider.readParsedSchema.bind(localManifestProvider);
+    vi.spyOn(localManifestProvider, 'readParsedSchema').mockImplementation(async (relPath: string) => {
       const parsed = (await originalRead(relPath)) as Record<string, unknown>;
-      return {
-        ...parsed,
-        allowEmptySourceFiles: false,
-      };
+      return relPath.includes('communication-project')
+        ? { ...parsed, allowEmptySourceFiles: false }
+        : parsed;
     });
 
-    const response = await ctx.app.server.inject({
+    const localApp = createApp({
+      manifestProvider: localManifestProvider,
+      authVerifier: ctx.mockAuthVerifier,
+      skipSpaceValidation: true,
+      storageAdapter: ctx.mockStorageAdapter,
+      gmailClient: ctx.mockGmailClient as GoogleGmailClient,
+    });
+    await localApp.initialize();
+
+    const response = await localApp.server.inject({
       method: 'POST',
       url: '/workspace/action',
       headers: { authorization: 'Bearer valid-jwt-token' },
@@ -876,16 +891,27 @@ describe('Workspace Gmail Card Lifecycle, Auth & State Preservation Integration'
   });
 
   it('rejects zero files in Gmail context when allowEmptySourceFiles is false or omitted with message "Please select at least one file to process or enable Save Email to PDF."', async () => {
-    const originalRead = ctx.manifestProvider.readParsedSchema.bind(ctx.manifestProvider);
-    vi.spyOn(ctx.manifestProvider, 'readParsedSchema').mockImplementation(async (relPath: string) => {
+    const localManifestProvider = new AppManifestProvider({
+      manifestPath: path.resolve(__dirname, '../assets/manifest.json'),
+    });
+    const originalRead = localManifestProvider.readParsedSchema.bind(localManifestProvider);
+    vi.spyOn(localManifestProvider, 'readParsedSchema').mockImplementation(async (relPath: string) => {
       const parsed = (await originalRead(relPath)) as Record<string, unknown>;
-      return {
-        ...parsed,
-        allowEmptySourceFiles: false,
-      };
+      return relPath.includes('communication-project')
+        ? { ...parsed, allowEmptySourceFiles: false }
+        : parsed;
     });
 
-    const response = await ctx.app.server.inject({
+    const localApp = createApp({
+      manifestProvider: localManifestProvider,
+      authVerifier: ctx.mockAuthVerifier,
+      skipSpaceValidation: true,
+      storageAdapter: ctx.mockStorageAdapter,
+      gmailClient: ctx.mockGmailClient as GoogleGmailClient,
+    });
+    await localApp.initialize();
+
+    const response = await localApp.server.inject({
       method: 'POST',
       url: '/workspace/action',
       headers: {

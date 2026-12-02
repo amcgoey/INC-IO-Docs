@@ -951,6 +951,33 @@ describe('workspace-addon.wiring (S3)', () => {
     expect(manifestProvider.readParsedSchema).toHaveBeenCalledTimes(1);
   });
 
+  it('returns uiProcessManifestPort from wireWorkspaceAddonRoutes for startup hydration (#464)', async () => {
+    const server = createHttpServer();
+    const getRawManifest = vi.fn().mockResolvedValue({
+      documentTypes: ['schemas/doc1.json'],
+    });
+    const readParsedSchema = vi.fn().mockResolvedValue({
+      key: 'doc1',
+      documentSchema: { fields: [{ key: 'title' }] },
+      documentUiSchema: { layout: ['title'], fields: { title: { label: 'Title' } } },
+    });
+
+    const result = wireWorkspaceAddonRoutes({
+      server,
+      authVerifier: createAuthVerifier(),
+      manifestProvider: { getRawManifest, readParsedSchema },
+      documentSpaceService: createSpaceService(),
+      gmailClient: createGmailClient(),
+    });
+
+    expect(result.uiProcessManifestPort).toBeDefined();
+    await result.uiProcessManifestPort!.initialize();
+    await result.uiProcessManifestPort!.getDocumentTypeSchemas('doc1');
+
+    expect(getRawManifest).toHaveBeenCalledTimes(1);
+    expect(readParsedSchema).toHaveBeenCalledTimes(1);
+  });
+
   it('forwards templateEvaluator into createSchemaDrivenUiWiring for document_success rendering', async () => {
     const server = createHttpServer();
     const parseMustacheTemplate = vi.fn(() => ({
