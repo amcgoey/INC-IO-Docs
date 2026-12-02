@@ -17,6 +17,7 @@ import {
 } from './document-success-view';
 import type {
   ActivityDispatcherPort,
+  DeepReadonly,
   DocumentSchemaRegistryPort,
   DocumentServicePort,
   DriveFileResult,
@@ -420,8 +421,8 @@ function sanitizeStringsDeepForPath(value: unknown): unknown {
 function resolveCalculatedFieldLookup(params: {
   calcFieldKey: string;
   lookupKey: string;
-  lookup: CalculatedFieldLookup;
-  documentSchema: DocumentSchema;
+  lookup: DeepReadonly<CalculatedFieldLookup>;
+  documentSchema: DeepReadonly<DocumentSchema>;
   dynamicTables: Readonly<Record<string, DocumentOptionTableResolution>>;
 }): { ok: true; value: string } | { ok: false; error: string } {
   const { calcFieldKey, lookupKey, lookup, documentSchema, dynamicTables } = params;
@@ -528,7 +529,7 @@ function applyCalculatedFieldTransforms(
 
 function createPathSafeDocument(
   document: Document,
-  documentType: DocumentType,
+  documentType: DeepReadonly<DocumentType>,
   evaluator: TemplateEvaluatorPort
 ): Document {
   const sanitizedData = sanitizeStringsDeepForPath(document.data) as Record<string, unknown>;
@@ -608,10 +609,10 @@ function resolvePayloadTemplates(
 }
 
 function isDynamicOptionField(
-  field: DocumentField,
-  documentSchema: DocumentSchema
-): field is DocumentField & {
-  options: DocumentFieldOption;
+  field: DeepReadonly<DocumentField>,
+  documentSchema: DeepReadonly<DocumentSchema>
+): field is DeepReadonly<DocumentField> & {
+  readonly options: DeepReadonly<DocumentFieldOption>;
 } {
   return (
     field.options !== undefined &&
@@ -624,8 +625,8 @@ function getSpaceStorageId(space?: DocumentSpace): string | undefined {
 }
 
 export function buildFieldSchema(
-  field: DocumentField,
-  documentSchema: DocumentSchema,
+  field: DeepReadonly<DocumentField>,
+  documentSchema: DeepReadonly<DocumentSchema>,
   documentTypeKey: string
 ): TSchema {
   let fieldSchema: TSchema;
@@ -674,7 +675,7 @@ export function buildFieldSchema(
   return fieldSchema;
 }
 
-export function buildDocumentTypeSchema(documentType: DocumentType): TSchema {
+export function buildDocumentTypeSchema(documentType: DeepReadonly<DocumentType>): TSchema {
   const properties: Record<string, TSchema> = {};
   for (const field of documentType.documentSchema.fields) {
     properties[field.key] = buildFieldSchema(
@@ -787,7 +788,7 @@ function createActivityExecutionContext(
 }
 
 export class DocumentService implements DocumentServicePort {
-  private documentTypes: DocumentType[] = [];
+  private documentTypes: readonly DeepReadonly<DocumentType>[] = [];
 
   constructor(
     private readonly dispatcher: ActivityDispatcherPort,
@@ -827,8 +828,8 @@ export class DocumentService implements DocumentServicePort {
   }
 
   private collectDynamicQueries(
-    fields: readonly DocumentField[],
-    documentSchema: DocumentSchema,
+    fields: readonly DeepReadonly<DocumentField>[],
+    documentSchema: DeepReadonly<DocumentSchema>,
     rawData: Record<string, unknown>,
     skipFieldKeys?: ReadonlySet<string>
   ): { queries: DynamicValidationQuery[]; queryFieldKeys: Map<string, string> } {
@@ -909,12 +910,15 @@ export class DocumentService implements DocumentServicePort {
     const spaceId = getSpaceStorageId(document.space);
 
     const linkedFields = documentType.documentSchema.fields.filter(
-      (f): f is DocumentField & { linkedField: LinkedField } => f.linkedField !== undefined
+      (
+        f
+      ): f is DeepReadonly<DocumentField> & { readonly linkedField: DeepReadonly<LinkedField> } =>
+        f.linkedField !== undefined
     );
 
     if (linkedFields.length > 0) {
       const sourceFieldKeys = new Set(linkedFields.map((f) => f.linkedField.sourceField));
-      const preCandidateFields: DocumentField[] = [];
+      const preCandidateFields: DeepReadonly<DocumentField>[] = [];
 
       for (const sourceKey of sourceFieldKeys) {
         const sourceField = documentType.documentSchema.fields.find((f) => f.key === sourceKey);
@@ -1064,7 +1068,7 @@ export class DocumentService implements DocumentServicePort {
   }
 
   private async resolveDriveSourceFile(
-    documentType: DocumentType,
+    documentType: DeepReadonly<DocumentType>,
     file: SourceFile
   ): Promise<{ ok: true; file: SourceFile } | { ok: false; error: string }> {
     const isDriveItem =
@@ -1144,7 +1148,7 @@ export class DocumentService implements DocumentServicePort {
   }
 
   private async validateAndResolveSourceFiles(
-    documentType: DocumentType,
+    documentType: DeepReadonly<DocumentType>,
     sourceFiles: readonly SourceFile[] | undefined
   ): Promise<{ ok: true; sourceFiles?: SourceFile[] } | { ok: false; errors: string[] }> {
     if (sourceFiles === undefined) {

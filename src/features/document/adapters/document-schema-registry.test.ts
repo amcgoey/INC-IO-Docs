@@ -911,6 +911,40 @@ describe('DocumentSchemaRegistryAdapter', () => {
       expect(mockProvider.readParsedSchema).toHaveBeenCalledTimes(1);
     });
 
+    it('returns the exact same deeply frozen array and schema references across repeated loadAll() calls', async () => {
+      const docType = {
+        key: 'frozen-doc',
+        name: 'Frozen Doc',
+        documentSchema: {
+          fields: [{ key: 'title', name: 'Title', type: 'string', required: true }],
+          options: {
+            actions: [{ key: 'approve', name: 'Approve', aliases: ['ok'] }],
+          },
+        },
+        documentUiSchema: {
+          layout: ['title'],
+        },
+      };
+      const mockProvider = createMockManifestProvider([docType]);
+      const adapter = new DocumentSchemaRegistryAdapter(mockProvider, mockEvaluator);
+
+      const first = await adapter.loadAll();
+      const second = await adapter.loadAll();
+
+      expect(first).toBe(second);
+      expect(first[0]).toBe(second[0]);
+      expect(Object.isFrozen(first)).toBe(true);
+      expect(Object.isFrozen(first[0])).toBe(true);
+      expect(Object.isFrozen(first[0]?.documentSchema)).toBe(true);
+      expect(Object.isFrozen(first[0]?.documentSchema.fields)).toBe(true);
+      expect(Object.isFrozen(first[0]?.documentSchema.fields[0])).toBe(true);
+      expect(
+        Object.isFrozen(
+          (first[0]?.documentUiSchema as { layout?: readonly string[] } | undefined)?.layout
+        )
+      ).toBe(true);
+    });
+
     it('accepts valid submittal-style successView including LinkedField and safe Card HTML with HandlebarsAdapter', async () => {
       const realEvaluator = new HandlebarsAdapter();
       const validDoc = {
