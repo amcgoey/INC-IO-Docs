@@ -6,11 +6,19 @@ import {
   extractWorkspaceExecutionContext,
   type WorkspaceExecutionContext,
 } from './context';
+import {
+  GoogleUserIdTokenVerifier,
+  type VerifyUserIdTokenResult,
+} from './jwt-verifier';
 
 export interface WorkspaceAuthVerifier {
   verifyToken(authHeader?: string): Promise<{ isValid: boolean; error?: string | undefined; payload?: unknown }>;
 }
 export type WorkspaceAuthVerifierPort = WorkspaceAuthVerifier;
+
+export interface WorkspaceUserIdTokenVerifierPort {
+  verifyUserIdToken(userIdToken?: string): Promise<VerifyUserIdTokenResult>;
+}
 
 export interface WorkspaceUiOrchestratorPort {
   processUiEvent(context: WorkspaceExecutionContext): Promise<unknown>;
@@ -20,8 +28,79 @@ export type WorkspaceUiHandler = (context: WorkspaceExecutionContext) => Promise
 
 export interface WorkspaceAddonApiOptions {
   authVerifier: WorkspaceAuthVerifierPort;
+  userIdTokenVerifier?: WorkspaceUserIdTokenVerifierPort | undefined;
   uiOrchestrator: WorkspaceUiOrchestratorPort | WorkspaceUiHandler;
   appBaseUrl?: string | undefined;
+}
+
+function deriveDevPrincipalKey(bodyObj: Record<string, unknown> | undefined): string {
+  const userId =
+    typeof bodyObj?.['userId'] === 'string' && bodyObj['userId'].trim() !== ''
+      ? bodyObj['userId'].trim()
+      : undefined;
+  const userEmail =
+    typeof bodyObj?.['userEmail'] === 'string' && bodyObj['userEmail'].trim() !== ''
+      ? bodyObj['userEmail'].trim()
+      : undefined;
+  return `dev:${userId ?? userEmail ?? 'dev-user-id'}`;
+}
+
+async function resolvePrincipalKey(
+  body: unknown,
+  verifier: WorkspaceUserIdTokenVerifierPort,
+  hasCustomVerifier: boolean
+): Promise<{ ok: true; principalKey: string | undefined } | { ok: false; message: string }> {
+  const skipJwtVerification = process.env.SKIP_JWT_VERIFICATION === 'true';
+  const bodyObj =
+    body !== null && typeof body === 'object' && !Array.isArray(body)
+      ? (body as Record<string, unknown>)
+      : undefined;
+  const authEventObj =
+    bodyObj &&
+    bodyObj['authorizationEventObject'] !== null &&
+    typeof bodyObj['authorizationEventObject'] === 'object' &&
+    !Array.isArray(bodyObj['authorizationEventObject'])
+      ? (bodyObj['authorizationEventObject'] as Record<string, unknown>)
+      : undefined;
+
+  const rawUserIdToken =
+    authEventObj !== undefined && 'userIdToken' in authEventObj
+      ? authEventObj['userIdToken']
+      : undefined;
+
+  if (rawUserIdToken === undefined) {
+    return {
+      ok: true,
+      principalKey: skipJwtVerification ? deriveDevPrincipalKey(bodyObj) : undefined,
+    };
+  }
+
+  if (typeof rawUserIdToken !== 'string' || rawUserIdToken.trim() === '') {
+    return {
+      ok: false,
+      message: 'Invalid userIdToken: expected non-empty string',
+    };
+  }
+
+  if (skipJwtVerification && !hasCustomVerifier) {
+    return {
+      ok: true,
+      principalKey: deriveDevPrincipalKey(bodyObj),
+    };
+  }
+
+  const result = await verifier.verifyUserIdToken(rawUserIdToken);
+  if (!result.isValid || typeof result.sub !== 'string' || result.sub.trim() === '') {
+    return {
+      ok: false,
+      message: result.error ?? 'Invalid userIdToken',
+    };
+  }
+
+  return {
+    ok: true,
+    principalKey: `user:${result.sub.trim()}`,
+  };
 }
 
 function withAuthentication(
@@ -61,16 +140,37 @@ export function registerWorkspaceAddonRoutes(
   opts: WorkspaceAddonApiOptions
 ): void {
   const { authVerifier, uiOrchestrator, appBaseUrl } = opts;
+  const hasCustomUserIdTokenVerifier = opts.userIdTokenVerifier !== undefined;
+  const userIdTokenVerifier = opts.userIdTokenVerifier ?? new GoogleUserIdTokenVerifier();
 
   const handleUiRoute = (endpointName: string) =>
     withAuthentication(authVerifier, async (request) => {
+      const principalResult = await resolvePrincipalKey(
+        request.body,
+        userIdTokenVerifier,
+        hasCustomUserIdTokenVerifier
+      );
+      if (!principalResult.ok) {
+        return {
+          status: 401,
+          body: {
+            error: 'Unauthorized',
+            message: principalResult.message,
+          },
+        };
+      }
+
       try {
         const traceHeader = request.headers?.['x-cloud-trace-context'] as string | undefined;
         const context: WorkspaceExecutionContext = extractWorkspaceExecutionContext(
           request.body,
           traceHeader,
           request.headers,
-          appBaseUrl
+          appBaseUrl,
+          {
+            principalKey: principalResult.principalKey,
+            endpoint: endpointName,
+          }
         );
         const handler =
           typeof uiOrchestrator === 'function'

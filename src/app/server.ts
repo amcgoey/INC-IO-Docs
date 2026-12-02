@@ -50,6 +50,7 @@ import type {
 } from '../features/document/ports';
 import type {
   WorkspaceAuthVerifierPort,
+  WorkspaceUserIdTokenVerifierPort,
 } from '../infrastructure/workspace-addon/api';
 import type { WorkspaceConfigProviderPort } from '../infrastructure/workspace-addon/config';
 import type { DriveSourceContextClientPort } from '../features/source-parser/ports';
@@ -70,6 +71,7 @@ export interface AppOptions {
   activityEngine?: ActivityDispatcherPort | undefined;
   templateEvaluator?: TemplateEvaluatorPort | undefined;
   authVerifier?: WorkspaceAuthVerifierPort | undefined;
+  userIdTokenVerifier?: WorkspaceUserIdTokenVerifierPort | undefined;
   driveService?: DriveServicePort | undefined;
   driveContextClient?: DriveSourceContextClientPort | undefined;
   gmailClient?: GoogleGmailClient | undefined;
@@ -282,6 +284,7 @@ export function createApp(options?: AppOptions): AppInstance {
     documentSpaceService: options?.documentSpaceService,
     createDocumentSpaceService,
     authVerifier: options?.authVerifier,
+    userIdTokenVerifier: options?.userIdTokenVerifier,
     configProvider: manifestProvider,
     manifestProvider,
     manifestAdapter: schemaDrivenUiManifestAdapter,
