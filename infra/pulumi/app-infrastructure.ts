@@ -15,6 +15,22 @@ function isValidDriveFileId(value: string): boolean {
   return DRIVE_FILE_ID_PATTERN.test(trimmed);
 }
 
+function isValidMinInstances(value: number): boolean {
+  return Number.isInteger(value) && value >= 0;
+}
+
+function isValidWorkspaceAddonOauthClientId(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return false;
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower === "null" || lower === "undefined") {
+    return false;
+  }
+  return !/\s/.test(trimmed);
+}
+
 export interface AppInfrastructureArgs {
   /**
    * GCP Project ID. Defaults to GCP provider project.
@@ -62,10 +78,21 @@ export interface AppInfrastructureArgs {
   maxInstanceRequestConcurrency?: pulumi.Input<number>;
 
   /**
+   * Minimum number of warm Cloud Run instances to retain. Defaults to 0 (scale-to-zero).
+   */
+  minInstances?: pulumi.Input<number>;
+
+  /**
    * Confidential Drive file ID for the Submittal Cover Sheet template.
    * Injected as SUBMITTAL_COVER_SHEET_TEMPLATE_ID on Cloud Run when configured.
    */
   submittalCoverSheetTemplateId?: pulumi.Input<string | undefined>;
+
+  /**
+   * Non-secret Google Workspace Add-on OAuth 2.0 Client ID used to verify userIdToken.
+   * Injected as WORKSPACE_ADDON_OAUTH_CLIENT_ID on Cloud Run when configured.
+   */
+  workspaceAddonOauthClientId?: pulumi.Input<string | undefined>;
 }
 
 export class AppInfrastructure extends pulumi.ComponentResource {
@@ -94,11 +121,24 @@ export class AppInfrastructure extends pulumi.ComponentResource {
     const port = args.port ?? 8080;
     const image = args.image ?? "us-docker.pkg.dev/cloudrun/container/hello";
     const maxInstanceRequestConcurrency = args.maxInstanceRequestConcurrency ?? 4;
+    const minInstances = args.minInstances ?? 0;
+
+    if (typeof args.minInstances === "number" && !isValidMinInstances(args.minInstances)) {
+      throw new Error("Invalid minInstances: must be a non-negative integer.");
+    }
 
     if (typeof args.submittalCoverSheetTemplateId === "string") {
       if (!isValidDriveFileId(args.submittalCoverSheetTemplateId)) {
         throw new Error(
           "Invalid submittalCoverSheetTemplateId: must be a valid Google Drive file ID (non-empty, not null/undefined)."
+        );
+      }
+    }
+
+    if (typeof args.workspaceAddonOauthClientId === "string") {
+      if (!isValidWorkspaceAddonOauthClientId(args.workspaceAddonOauthClientId)) {
+        throw new Error(
+          "Invalid workspaceAddonOauthClientId: must be a non-empty OAuth client ID (not null/undefined)."
         );
       }
     }
@@ -175,6 +215,14 @@ export class AppInfrastructure extends pulumi.ComponentResource {
         template: {
           serviceAccount: runtimeServiceAccount.email,
           maxInstanceRequestConcurrency,
+          scaling: {
+            minInstanceCount: pulumi.output(minInstances).apply((count) => {
+              if (!isValidMinInstances(count)) {
+                throw new Error("Invalid minInstances: must be a non-negative integer.");
+              }
+              return count;
+            }),
+          },
           containers: [
             {
               image: image,
@@ -187,35 +235,52 @@ export class AppInfrastructure extends pulumi.ComponentResource {
                   cpu: "2",
                 },
               },
-              envs: pulumi.output(args.submittalCoverSheetTemplateId).apply((templateId) => {
-                const baseEnvs = [
-                  {
-                    name: "NODE_ENV",
-                    value: "production",
-                  },
-                  {
-                    name: "NODE_OPTIONS",
-                    value: "--max-old-space-size=3584",
-                  },
-                  {
-                    name: "SKIP_SPACE_VALIDATION",
-                    value: "true",
-                  },
-                ];
-                if (templateId !== undefined) {
-                  const normalizedTemplateId = templateId.trim();
-                  if (!isValidDriveFileId(normalizedTemplateId)) {
-                    throw new Error(
-                      "Invalid submittalCoverSheetTemplateId: must be a valid Google Drive file ID (non-empty, not null/undefined)."
-                    );
+              envs: pulumi
+                .all([
+                  pulumi.output(args.submittalCoverSheetTemplateId),
+                  pulumi.output(args.workspaceAddonOauthClientId),
+                ])
+                .apply(([templateId, oauthClientId]) => {
+                  const baseEnvs = [
+                    {
+                      name: "NODE_ENV",
+                      value: "production",
+                    },
+                    {
+                      name: "NODE_OPTIONS",
+                      value: "--max-old-space-size=3584",
+                    },
+                    {
+                      name: "SKIP_SPACE_VALIDATION",
+                      value: "true",
+                    },
+                  ];
+                  if (templateId !== undefined) {
+                    const normalizedTemplateId = templateId.trim();
+                    if (!isValidDriveFileId(normalizedTemplateId)) {
+                      throw new Error(
+                        "Invalid submittalCoverSheetTemplateId: must be a valid Google Drive file ID (non-empty, not null/undefined)."
+                      );
+                    }
+                    baseEnvs.push({
+                      name: "SUBMITTAL_COVER_SHEET_TEMPLATE_ID",
+                      value: normalizedTemplateId,
+                    });
                   }
-                  baseEnvs.push({
-                    name: "SUBMITTAL_COVER_SHEET_TEMPLATE_ID",
-                    value: normalizedTemplateId,
-                  });
-                }
-                return baseEnvs;
-              }),
+                  if (oauthClientId !== undefined) {
+                    const normalizedOauthClientId = oauthClientId.trim();
+                    if (!isValidWorkspaceAddonOauthClientId(normalizedOauthClientId)) {
+                      throw new Error(
+                        "Invalid workspaceAddonOauthClientId: must be a non-empty OAuth client ID (not null/undefined)."
+                      );
+                    }
+                    baseEnvs.push({
+                      name: "WORKSPACE_ADDON_OAUTH_CLIENT_ID",
+                      value: normalizedOauthClientId,
+                    });
+                  }
+                  return baseEnvs;
+                }),
             },
           ],
         },

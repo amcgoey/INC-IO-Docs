@@ -121,6 +121,15 @@ jobs:
             exit 1
           fi
 
+      - name: Validate Required Workspace Add-on OAuth Client ID
+        env:
+          WORKSPACE_ADDON_OAUTH_CLIENT_ID: ${{ vars.WORKSPACE_ADDON_OAUTH_CLIENT_ID }}
+        run: |
+          if [ -z "$WORKSPACE_ADDON_OAUTH_CLIENT_ID" ] || [ "$WORKSPACE_ADDON_OAUTH_CLIENT_ID" = "null" ] || [ "$WORKSPACE_ADDON_OAUTH_CLIENT_ID" = "undefined" ]; then
+            echo "Error: WORKSPACE_ADDON_OAUTH_CLIENT_ID variable is missing or invalid in the $DEPLOY_ENV environment." >&2
+            exit 1
+          fi
+
       - name: Deploy App to Cloud Run
         uses: pulumi/actions@v7
         with:
@@ -135,6 +144,8 @@ jobs:
             submittalCoverSheetTemplateId:
               value: "${{ secrets.SUBMITTAL_COVER_SHEET_TEMPLATE_ID }}"
               secret: true
+            workspaceAddonOauthClientId:
+              value: "${{ vars.WORKSPACE_ADDON_OAUTH_CLIENT_ID }}"
         env:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE || '' }}
 

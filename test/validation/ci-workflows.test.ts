@@ -347,6 +347,15 @@ describe('CI/CD & Release Workflow Contract Validation', () => {
         value: '${{ secrets.SUBMITTAL_COVER_SHEET_TEMPLATE_ID }}',
         secret: true,
       });
+      expect(parsedConfigMap.workspaceAddonOauthClientId).toEqual({
+        value: '${{ vars.WORKSPACE_ADDON_OAUTH_CLIENT_ID }}',
+      });
+      expect(parsedConfigMap.workspaceAddonOauthClientId?.secret).toBeUndefined();
+
+      const validateOauthStep = steps.find(
+        (s) => s.run && s.run.includes('WORKSPACE_ADDON_OAUTH_CLIENT_ID')
+      );
+      expect(validateOauthStep).toBeDefined();
     });
 
     it('generates Workspace Add-on manifest with dynamic --environment flag', () => {
