@@ -478,6 +478,7 @@ export interface UiProcessManagerWiringOptions {
   getLookupOptionsInvalidator?:
     | ((context: WorkspaceExecutionContext) => { invalidate(scope?: { spaceId?: string | undefined }): void })
     | undefined;
+  templateEvaluator?: unknown;
 }
 
 export type UiProcessOrchestratorResolver = (
@@ -896,6 +897,9 @@ export function createUiProcessManagerWiring(
           ...(options.optionsFetcher !== undefined ? { optionsFetcher: options.optionsFetcher } : {}),
           ...(options.uiContextQuery !== undefined ? { uiContextQuery: options.uiContextQuery } : {}),
           ...(options.driveClient !== undefined ? { driveClient: options.driveClient } : {}),
+          ...(options.templateEvaluator !== undefined
+            ? { templateEvaluator: options.templateEvaluator }
+            : {}),
         }).schemaDrivenUiService);
 
   const requestScopedWrapper = createUiProcessRequestWrapper(

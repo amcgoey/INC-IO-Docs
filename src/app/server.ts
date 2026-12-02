@@ -323,6 +323,7 @@ export function createApp(options?: AppOptions): AppInstance {
     if (typeof maybeDocService.initialize === 'function') {
       await (maybeDocService as { initialize: () => Promise<unknown> }).initialize();
     }
+    await documentSpaceWiring.documentSpaceRegistry.initialize();
     await documentSpaceService.initialize();
     const shouldSkipValidation =
       options?.skipSpaceValidation ??

@@ -307,13 +307,13 @@ export interface DocumentTypeDisplayNameResolverPort {
 }
 
 export interface MustacheTemplateToken {
-  original: string;
-  parts: string[];
+  readonly original: string;
+  readonly parts: readonly string[];
 }
 
 export interface ParsedMustacheTemplate {
-  tokens: MustacheTemplateToken[];
-  literals: string[];
+  readonly tokens: readonly MustacheTemplateToken[];
+  readonly literals: readonly string[];
 }
 
 export interface TemplateParserPort {

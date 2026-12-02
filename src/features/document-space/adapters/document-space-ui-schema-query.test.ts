@@ -1,71 +1,75 @@
 import { describe, it, expect, vi } from 'vitest';
 import { DocumentSpaceUiSchemaQueryAdapter } from './document-space-ui-schema-query';
-import type { RawManifestProviderPort } from '../ports';
+import { DocumentSpaceManifestRegistryAdapter } from './document-space-manifest-registry';
+import type { DocumentSpaceManifestRegistryPort, RawManifestProviderPort } from '../ports';
 
 describe('DocumentSpaceUiSchemaQueryAdapter', () => {
-  it('returns undefined if manifest has no DocumentSpaceTypes', async () => {
-    const mockManifestProvider: RawManifestProviderPort = {
-      getRawManifest: vi.fn().mockResolvedValue({}),
+  it('returns undefined if registry has no DocumentSpaceTypes', async () => {
+    const mockRegistry: DocumentSpaceManifestRegistryPort = {
+      getDocumentSpaceTypes: vi.fn().mockResolvedValue([]),
     };
 
-    const adapter = new DocumentSpaceUiSchemaQueryAdapter(mockManifestProvider);
+    const adapter = new DocumentSpaceUiSchemaQueryAdapter(mockRegistry);
     const result = await adapter.getSpaceUiSchema('non-existent');
 
     expect(result).toBeUndefined();
-    expect(mockManifestProvider.getRawManifest).toHaveBeenCalledOnce();
+    expect(mockRegistry.getDocumentSpaceTypes).toHaveBeenCalledOnce();
   });
 
-  it('fetches and returns SpaceUiSchema from manifest DocumentSpaceTypes', async () => {
-    const mockManifestProvider: RawManifestProviderPort = {
-      getRawManifest: vi.fn().mockResolvedValue({
-        DocumentSpaceTypes: [
-          {
-            id: 'space-alpha',
-            displayName: 'Alpha Space',
-            spaceUiSchema: {
-              layout: ['spaceName'],
-              fields: {
-                spaceName: { widget: 'textInput', label: 'Custom Space Name' },
-              },
-            },
-          },
-        ],
+  it('returns SpaceUiSchema directly from hydrated DocumentSpaceManifestRegistryPort snapshot', async () => {
+    const frozenUiSchema = Object.freeze({
+      layout: Object.freeze(['spaceName']),
+      fields: Object.freeze({
+        spaceName: Object.freeze({ widget: 'textInput', label: 'Custom Space Name' }),
       }),
+    });
+    const mockRegistry: DocumentSpaceManifestRegistryPort = {
+      getDocumentSpaceTypes: vi.fn().mockResolvedValue([
+        {
+          id: 'space-alpha',
+          displayName: 'Alpha Space',
+          spaceSchema: { allowedDocumentTypes: ['doc-a'] },
+          storageConfig: { provider: 'google_drive' },
+          spaceUiSchema: frozenUiSchema,
+        },
+      ]),
     };
 
-    const adapter = new DocumentSpaceUiSchemaQueryAdapter(mockManifestProvider);
+    const adapter = new DocumentSpaceUiSchemaQueryAdapter(mockRegistry);
     const result = await adapter.getSpaceUiSchema('space-alpha');
 
-    expect(result).toBeDefined();
+    expect(result).toBe(frozenUiSchema);
     expect(result?.layout).toEqual(['spaceName']);
     expect(result?.fields?.spaceName?.label).toBe('Custom Space Name');
   });
 
   it('returns undefined if spaceUiSchema is not present on space type', async () => {
-    const mockManifestProvider: RawManifestProviderPort = {
-      getRawManifest: vi.fn().mockResolvedValue({
-        DocumentSpaceTypes: [
-          {
-            id: 'space-beta',
-            displayName: 'Beta Space',
-          },
-        ],
-      }),
+    const mockRegistry: DocumentSpaceManifestRegistryPort = {
+      getDocumentSpaceTypes: vi.fn().mockResolvedValue([
+        {
+          id: 'space-beta',
+          displayName: 'Beta Space',
+          spaceSchema: { allowedDocumentTypes: ['doc-b'] },
+          storageConfig: { provider: 'google_drive' },
+        },
+      ]),
     };
 
-    const adapter = new DocumentSpaceUiSchemaQueryAdapter(mockManifestProvider);
+    const adapter = new DocumentSpaceUiSchemaQueryAdapter(mockRegistry);
     const result = await adapter.getSpaceUiSchema('space-beta');
 
     expect(result).toBeUndefined();
   });
 
-  it('ensures evaluationOrder on SpaceUiSchema when fields with computeValue are present', async () => {
+  it('reads precomputed evaluationOrder from DocumentSpaceManifestRegistryAdapter without duplicate manifest reads', async () => {
     const mockManifestProvider: RawManifestProviderPort = {
       getRawManifest: vi.fn().mockResolvedValue({
         DocumentSpaceTypes: [
           {
             id: 'space-computed',
             displayName: 'Computed Space',
+            spaceSchema: { allowedDocumentTypes: ['doc-c'] },
+            storageConfig: { provider: 'google_drive' },
             spaceUiSchema: {
               layout: ['base', 'derived'],
               fields: {
@@ -87,11 +91,18 @@ describe('DocumentSpaceUiSchemaQueryAdapter', () => {
       return spaceUi;
     });
 
-    const adapter = new DocumentSpaceUiSchemaQueryAdapter(mockManifestProvider, mockEnsurer);
-    const result = await adapter.getSpaceUiSchema('space-computed');
+    const registry = new DocumentSpaceManifestRegistryAdapter(mockManifestProvider, mockEnsurer);
+    await registry.initialize();
 
-    expect(result).toBeDefined();
-    expect(mockEnsurer).toHaveBeenCalled();
-    expect(result?.evaluationOrder).toEqual(['base', 'derived']);
+    const adapter = new DocumentSpaceUiSchemaQueryAdapter(registry);
+    const result1 = await adapter.getSpaceUiSchema('space-computed');
+    const result2 = await adapter.getSpaceUiSchema('space-computed');
+
+    expect(result1).toBeDefined();
+    expect(result1).toBe(result2);
+    expect(Object.isFrozen(result1)).toBe(true);
+    expect(mockEnsurer).toHaveBeenCalledTimes(1);
+    expect(mockManifestProvider.getRawManifest).toHaveBeenCalledTimes(1);
+    expect(result1?.evaluationOrder).toEqual(['base', 'derived']);
   });
 });

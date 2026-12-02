@@ -1732,8 +1732,11 @@ describe('Driving Adapter: POST /workspace/action (processDocument)', () => {
     });
 
     it('files communication-proposal into existing <contact> folder under projects Shared Drive space', async () => {
-      // Inject test-scoped Manifest override at AppManifestProvider seam to allow communication-proposal under projects space
-      mockAllowedDocumentTypes(manifestProvider, 'projects', ['communication-project', 'communication-proposal']);
+      // Inject test-scoped Manifest override at AppManifestProvider seam before startup hydration
+      ({ app, manifestProvider } = await createDriveIntegrationContext({
+        beforeInitialize: (mp) =>
+          mockAllowedDocumentTypes(mp, 'projects', ['communication-project', 'communication-proposal']),
+      }));
 
       const fileId = 'file-prop-proj-456';
       const fileName = 'RFP_Proposal_Response.pdf';
