@@ -49,13 +49,53 @@ describe('document.wiring', () => {
   };
 
   describe('createDocumentFeatureWiring', () => {
-    it('initializes documentSchemaRegistry and compiledSchemaRegistry singleton', () => {
+    it('initializes documentSchemaRegistry, compiledSchemaRegistry, and templateRegistry singletons', () => {
       const wiring = createDocumentFeatureWiring({
         manifestProvider: mockManifestProvider,
       });
 
       expect(wiring.documentSchemaRegistry).toBeDefined();
       expect(wiring.compiledSchemaRegistry).toBeDefined();
+      expect(wiring.templateRegistry).toBeDefined();
+    });
+
+    it('reuses a single EnvTemplateRegistryAdapter across fresh per-request services and honors live env overrides', async () => {
+      const getTemplatesConfig = vi.fn().mockResolvedValue({
+        coverSheet: 'TEST_TEMPLATE_ENV_VAR',
+      });
+      const compiledRegistry = new CompiledSchemaRegistry(mockSchemaRegistry);
+      await compiledRegistry.initialize();
+
+      const factory = createDocumentServiceFactory({
+        documentSchemaRegistry: mockSchemaRegistry,
+        templateEvaluator: mockEvaluator,
+        compiledSchemaRegistry: compiledRegistry,
+        configProvider: {
+          getDriveConfig: vi.fn().mockResolvedValue(undefined),
+          getTemplatesConfig,
+        },
+      });
+
+      try {
+        vi.stubEnv('TEST_TEMPLATE_ENV_VAR', 'template-id-first-0001');
+        const serviceA = (await factory({})) as unknown as {
+          templateRegistry?: { resolveTemplate: (key: string) => Promise<{ fileId: string }> };
+        };
+        const resolvedA = await serviceA.templateRegistry?.resolveTemplate('coverSheet');
+        expect(resolvedA?.fileId).toBe('template-id-first-0001');
+
+        vi.stubEnv('TEST_TEMPLATE_ENV_VAR', 'template-id-second-0002');
+        const serviceB = (await factory({})) as unknown as {
+          templateRegistry?: { resolveTemplate: (key: string) => Promise<{ fileId: string }> };
+        };
+        const resolvedB = await serviceB.templateRegistry?.resolveTemplate('coverSheet');
+        expect(resolvedB?.fileId).toBe('template-id-second-0002');
+
+        expect(serviceA.templateRegistry).toBe(serviceB.templateRegistry);
+        expect(getTemplatesConfig).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.unstubAllEnvs();
+      }
     });
   });
 

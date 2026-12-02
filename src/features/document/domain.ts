@@ -1,4 +1,5 @@
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
+import { TypeCompiler, type TypeCheck } from '@sinclair/typebox/compiler';
 import { Value } from '@sinclair/typebox/value';
 import {
   DocumentFormFieldBindingSchema,
@@ -17,6 +18,7 @@ import {
 } from './document-success-view';
 import type {
   ActivityDispatcherPort,
+  DeepReadonly,
   DocumentSchemaRegistryPort,
   DocumentServicePort,
   DriveFileResult,
@@ -77,6 +79,13 @@ export const DocumentModel = Type.Object({
 
 export type Document = Static<typeof DocumentModel>;
 export type DocumentModel = Document;
+
+let compiledDocumentModel: TypeCheck<typeof DocumentModel> | undefined;
+
+function getCompiledDocumentModel(): TypeCheck<typeof DocumentModel> {
+  compiledDocumentModel ??= TypeCompiler.Compile(DocumentModel);
+  return compiledDocumentModel;
+}
 
 const ACTIVITY_ID_PATTERN = '^[A-Za-z_][A-Za-z0-9_-]*$';
 const ACTIVITY_ID_REGEX = new RegExp(ACTIVITY_ID_PATTERN);
@@ -420,8 +429,8 @@ function sanitizeStringsDeepForPath(value: unknown): unknown {
 function resolveCalculatedFieldLookup(params: {
   calcFieldKey: string;
   lookupKey: string;
-  lookup: CalculatedFieldLookup;
-  documentSchema: DocumentSchema;
+  lookup: DeepReadonly<CalculatedFieldLookup>;
+  documentSchema: DeepReadonly<DocumentSchema>;
   dynamicTables: Readonly<Record<string, DocumentOptionTableResolution>>;
 }): { ok: true; value: string } | { ok: false; error: string } {
   const { calcFieldKey, lookupKey, lookup, documentSchema, dynamicTables } = params;
@@ -528,7 +537,7 @@ function applyCalculatedFieldTransforms(
 
 function createPathSafeDocument(
   document: Document,
-  documentType: DocumentType,
+  documentType: DeepReadonly<DocumentType>,
   evaluator: TemplateEvaluatorPort
 ): Document {
   const sanitizedData = sanitizeStringsDeepForPath(document.data) as Record<string, unknown>;
@@ -607,11 +616,11 @@ function resolvePayloadTemplates(
   return value;
 }
 
-function isDynamicOptionField(
-  field: DocumentField,
-  documentSchema: DocumentSchema
-): field is DocumentField & {
-  options: DocumentFieldOption;
+export function isDynamicOptionField(
+  field: DeepReadonly<DocumentField>,
+  documentSchema: DeepReadonly<DocumentSchema>
+): field is DeepReadonly<DocumentField> & {
+  readonly options: DeepReadonly<DocumentFieldOption>;
 } {
   return (
     field.options !== undefined &&
@@ -624,8 +633,8 @@ function getSpaceStorageId(space?: DocumentSpace): string | undefined {
 }
 
 export function buildFieldSchema(
-  field: DocumentField,
-  documentSchema: DocumentSchema,
+  field: DeepReadonly<DocumentField>,
+  documentSchema: DeepReadonly<DocumentSchema>,
   documentTypeKey: string
 ): TSchema {
   let fieldSchema: TSchema;
@@ -674,7 +683,7 @@ export function buildFieldSchema(
   return fieldSchema;
 }
 
-export function buildDocumentTypeSchema(documentType: DocumentType): TSchema {
+export function buildDocumentTypeSchema(documentType: DeepReadonly<DocumentType>): TSchema {
   const properties: Record<string, TSchema> = {};
   for (const field of documentType.documentSchema.fields) {
     properties[field.key] = buildFieldSchema(
@@ -787,7 +796,7 @@ function createActivityExecutionContext(
 }
 
 export class DocumentService implements DocumentServicePort {
-  private documentTypes: DocumentType[] = [];
+  private documentTypes: readonly DeepReadonly<DocumentType>[] = [];
 
   constructor(
     private readonly dispatcher: ActivityDispatcherPort,
@@ -827,8 +836,8 @@ export class DocumentService implements DocumentServicePort {
   }
 
   private collectDynamicQueries(
-    fields: readonly DocumentField[],
-    documentSchema: DocumentSchema,
+    fields: readonly DeepReadonly<DocumentField>[],
+    documentSchema: DeepReadonly<DocumentSchema>,
     rawData: Record<string, unknown>,
     skipFieldKeys?: ReadonlySet<string>
   ): { queries: DynamicValidationQuery[]; queryFieldKeys: Map<string, string> } {
@@ -909,12 +918,15 @@ export class DocumentService implements DocumentServicePort {
     const spaceId = getSpaceStorageId(document.space);
 
     const linkedFields = documentType.documentSchema.fields.filter(
-      (f): f is DocumentField & { linkedField: LinkedField } => f.linkedField !== undefined
+      (
+        f
+      ): f is DeepReadonly<DocumentField> & { readonly linkedField: DeepReadonly<LinkedField> } =>
+        f.linkedField !== undefined
     );
 
     if (linkedFields.length > 0) {
       const sourceFieldKeys = new Set(linkedFields.map((f) => f.linkedField.sourceField));
-      const preCandidateFields: DocumentField[] = [];
+      const preCandidateFields: DeepReadonly<DocumentField>[] = [];
 
       for (const sourceKey of sourceFieldKeys) {
         const sourceField = documentType.documentSchema.fields.find((f) => f.key === sourceKey);
@@ -926,14 +938,20 @@ export class DocumentService implements DocumentServicePort {
           continue;
         }
         if (isDynamicOptionField(sourceField, documentType.documentSchema)) {
-          if (
-            this.dynamicValidator &&
-            Value.Check(
-              buildFieldSchema(sourceField, documentType.documentSchema, documentType.key),
-              rawSourceVal
-            )
-          ) {
-            preCandidateFields.push(sourceField);
+          if (this.dynamicValidator) {
+            const fieldValidator = this.compiledSchemaRegistry.getFieldValidator?.(
+              documentType.key,
+              sourceField.key
+            );
+            const isValid = fieldValidator
+              ? fieldValidator.Check(rawSourceVal)
+              : Value.Check(
+                  buildFieldSchema(sourceField, documentType.documentSchema, documentType.key),
+                  rawSourceVal
+                );
+            if (isValid) {
+              preCandidateFields.push(sourceField);
+            }
           }
         } else {
           const optionTuples =
@@ -1064,7 +1082,7 @@ export class DocumentService implements DocumentServicePort {
   }
 
   private async resolveDriveSourceFile(
-    documentType: DocumentType,
+    documentType: DeepReadonly<DocumentType>,
     file: SourceFile
   ): Promise<{ ok: true; file: SourceFile } | { ok: false; error: string }> {
     const isDriveItem =
@@ -1144,7 +1162,7 @@ export class DocumentService implements DocumentServicePort {
   }
 
   private async validateAndResolveSourceFiles(
-    documentType: DocumentType,
+    documentType: DeepReadonly<DocumentType>,
     sourceFiles: readonly SourceFile[] | undefined
   ): Promise<{ ok: true; sourceFiles?: SourceFile[] } | { ok: false; errors: string[] }> {
     if (sourceFiles === undefined) {
@@ -1205,15 +1223,16 @@ export class DocumentService implements DocumentServicePort {
     payload?: unknown,
     eventName?: string
   ): Promise<ProcessDocumentResult> {
-    if (!Value.Check(DocumentModel, payload)) {
-      const errors = formatValidationErrors(DocumentModel, payload);
+    const documentValidator = getCompiledDocumentModel();
+    if (!documentValidator.Check(payload)) {
+      const errors = [...documentValidator.Errors(payload)].map((e) => `${e.path}: ${e.message}`);
       return {
         success: false,
         errors: errors.length > 0 ? errors : ['Invalid document payload'],
       };
     }
 
-    const document = payload;
+    const document: Document = payload;
     const validationResult = await this.validateDocument(document);
     if (!validationResult.success) {
       return {

@@ -159,17 +159,25 @@ export type UiProcessDocumentSpaceDto = Static<typeof UiProcessDocumentSpaceDtoS
 
 // --- Driven Ports ---
 
+type DeepReadonly<T> = T extends (...args: never[]) => unknown
+  ? T
+  : T extends readonly (infer U)[]
+    ? readonly DeepReadonly<U>[]
+    : T extends object
+      ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+      : T;
+
 export interface UiProcessConfigProviderPort {
   getWorkspaceConfig(): Promise<ProcessUiStateConfig | undefined>;
 }
 
 export interface UiProcessSpaceCollection {
-  type?: UiProcessSpaceType | undefined;
+  type?: DeepReadonly<UiProcessSpaceType> | undefined;
   spaces: UiProcessSpaceItem[];
 }
 
 export interface UiProcessSpaceProviderPort {
-  getAllTypes(): UiProcessSpaceType[];
+  getAllTypes(): readonly DeepReadonly<UiProcessSpaceType>[];
   getCollection(typeId: string): Promise<UiProcessSpaceCollection>;
 }
 
@@ -179,13 +187,20 @@ export interface RawManifestProviderPort {
 }
 
 export interface UiProcessManifestPort {
+  initialize?(): Promise<void>;
   resolveDocumentTypeKey(nameOrKey: string): Promise<string | undefined>;
-  getAllDocumentTypes(): Promise<Array<{ key: string; name?: string | undefined; displayName?: string | undefined }>>;
+  getAllDocumentTypes(): Promise<
+    readonly {
+      readonly key: string;
+      readonly name?: string | undefined;
+      readonly displayName?: string | undefined;
+    }[]
+  >;
   getDocumentTypeSchemas(key: string): Promise<{
-    docSchema?: unknown;
-    uiSchema?: unknown;
-    allowEmptySourceFiles?: boolean | undefined;
-    maxSourceFiles?: number | undefined;
+    readonly docSchema?: unknown;
+    readonly uiSchema?: unknown;
+    readonly allowEmptySourceFiles?: boolean | undefined;
+    readonly maxSourceFiles?: number | undefined;
   }>;
 }
 

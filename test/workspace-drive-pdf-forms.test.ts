@@ -853,10 +853,15 @@ describe('Workspace-to-Drive E2E: PDF AcroForm Pre-Population & Degradation', ()
       });
 
       it('preserves user edits on manual onDocumentTypeChange and onSpaceTypeChange while advancing multi-token cursor to fill remaining blank fields', async () => {
-        const allowedSpy = mockAllowedDocumentTypes(manifestProvider, 'projects', [
-          'communication-project',
-          'submittal-arch',
-        ]);
+        let allowedSpy: ReturnType<typeof mockAllowedDocumentTypes> | undefined;
+        ({ app, manifestProvider } = await createDriveIntegrationContext({
+          beforeInitialize: (mp) => {
+            allowedSpy = mockAllowedDocumentTypes(mp, 'projects', [
+              'communication-project',
+              'submittal-arch',
+            ]);
+          },
+        }));
         const pdfBuffer = await buildFullArchCoverPdf({
           submittalNo: '081100-002-C',
           selectedAction: 'No Exceptions Taken',
@@ -932,8 +937,10 @@ describe('Workspace-to-Drive E2E: PDF AcroForm Pre-Population & Degradation', ()
         expect(getSwitchSelected('action')).toBe('NET');
 
         // 2. onSpaceTypeChange targeting projects (with submittal-arch resolved as space default) preserves user edits and re-evaluates reactive UiView
-        allowedSpy.mockRestore();
-        mockAllowedDocumentTypes(manifestProvider, 'projects', ['submittal-arch']);
+        allowedSpy?.mockRestore();
+        ({ app, manifestProvider } = await createDriveIntegrationContext({
+          beforeInitialize: (mp) => mockAllowedDocumentTypes(mp, 'projects', ['submittal-arch']),
+        }));
         mockDocumentLogSearch({ sharedDriveId: 'shared-drive-proj-root', name: 'Active Projects Document Log' });
         const spaceSwitchRes = await app.server.inject({
           method: 'POST',

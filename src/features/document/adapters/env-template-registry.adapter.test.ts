@@ -98,4 +98,64 @@ describe('EnvTemplateRegistryAdapter (#379)', () => {
     expect(redactTemplateId('Unchanged message', undefined)).toBe('Unchanged message');
     expect(redactTemplateId('Unchanged message', '')).toBe('Unchanged message');
   });
+
+  it('initialize() is idempotent, concurrency-safe, retries on failure, and keeps runtime env lookup live', async () => {
+    let shouldFail = true;
+    const getTemplatesConfig = vi.fn(async () => {
+      if (shouldFail) {
+        throw new Error('transient config error');
+      }
+      return {
+        submittalCoverSheet: 'SUBMITTAL_COVER_SHEET_TEMPLATE_ID',
+      };
+    });
+
+    const adapter = new EnvTemplateRegistryAdapter({ getTemplatesConfig });
+
+    await expect(adapter.initialize()).rejects.toThrow(/transient config error/);
+    expect(getTemplatesConfig).toHaveBeenCalledTimes(1);
+
+    shouldFail = false;
+    await Promise.all([adapter.initialize(), adapter.initialize()]);
+    await adapter.initialize();
+    expect(getTemplatesConfig).toHaveBeenCalledTimes(2);
+
+    const firstId = 'synthetic-secret-template-id-first';
+    vi.stubEnv('SUBMITTAL_COVER_SHEET_TEMPLATE_ID', firstId);
+    expect(adapter.redactSecrets(`Failed loading ${firstId}`)).toBe(
+      `Failed loading ${REDACTED_TEMPLATE_ID_PLACEHOLDER}`
+    );
+
+    const firstResolved = await adapter.resolveTemplate('submittalCoverSheet');
+    expect(firstResolved.fileId).toBe(firstId);
+    expect(getTemplatesConfig).toHaveBeenCalledTimes(2);
+
+    const updatedId = 'synthetic-secret-template-id-second';
+    vi.stubEnv('SUBMITTAL_COVER_SHEET_TEMPLATE_ID', updatedId);
+
+    const secondResolved = await adapter.resolveTemplate('submittalCoverSheet');
+    expect(secondResolved.fileId).toBe(updatedId);
+    expect(getTemplatesConfig).toHaveBeenCalledTimes(2);
+    expect(adapter.redactSecrets(`Failed loading ${updatedId}`)).toBe(
+      `Failed loading ${REDACTED_TEMPLATE_ID_PLACEHOLDER}`
+    );
+  });
+
+  it('lazily hydrates templatesConfig on resolveTemplate() when initialize() was not called beforehand', async () => {
+    const confidentialTemplateId = 'synthetic-secret-template-id-lazy';
+    vi.stubEnv('SUBMITTAL_COVER_SHEET_TEMPLATE_ID', confidentialTemplateId);
+
+    const getTemplatesConfig = vi.fn(async () => ({
+      submittalCoverSheet: 'SUBMITTAL_COVER_SHEET_TEMPLATE_ID',
+    }));
+
+    const adapter = new EnvTemplateRegistryAdapter({ getTemplatesConfig });
+
+    const first = await adapter.resolveTemplate('submittalCoverSheet');
+    const second = await adapter.resolveTemplate('submittalCoverSheet');
+
+    expect(first.fileId).toBe(confidentialTemplateId);
+    expect(second.fileId).toBe(confidentialTemplateId);
+    expect(getTemplatesConfig).toHaveBeenCalledTimes(1);
+  });
 });

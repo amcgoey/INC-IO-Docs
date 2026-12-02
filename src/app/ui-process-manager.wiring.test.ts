@@ -2985,6 +2985,60 @@ describe('ui-process-manager.wiring (CQRS Loop)', () => {
         ).toBe(true);
       }
     });
+
+    it('exposes manifestPort handle for startup hydration and reuses cached schemas across requests (#464)', async () => {
+      const getRawManifest = vi.fn().mockResolvedValue({
+        documentTypes: ['schemas/comm-project.json'],
+      });
+      const readParsedSchema = vi.fn().mockResolvedValue({
+        key: 'comm-project',
+        name: 'Communication Project',
+        documentSchema: { fields: [{ key: 'title' }] },
+        documentUiSchema: { layout: ['title'], fields: { title: { label: 'Title' } } },
+      });
+
+      const wiring = createUiProcessManagerWiring({
+        configProvider: mockConfigProvider,
+        documentSpaceService: mockDocumentSpaceService,
+        manifestProvider: { getRawManifest, readParsedSchema },
+        schemaDrivenUiService: {
+          generateView: vi.fn().mockResolvedValue({
+            viewId: 'form',
+            title: 'Form',
+            sections: [{ widgets: [{ textParagraph: { text: 'ok' } }] }],
+          }),
+        } as unknown as SchemaDrivenUiService,
+        evaluateFormChange: (formData) => ({
+          computedData: formData,
+          hiddenFields: [],
+          disabledFields: [],
+        }),
+      });
+
+      await wiring.manifestPort.initialize();
+      await wiring.manifestPort.initialize();
+
+      expect(getRawManifest).toHaveBeenCalledTimes(1);
+      expect(readParsedSchema).toHaveBeenCalledTimes(1);
+
+      const formChangeCtx: WorkspaceExecutionContext = {
+        actionName: 'onFormChange',
+        formData: {
+          SelectDocumentSpaceType: 'projects',
+          SelectDocumentSpace: 'Project Alpha',
+          SelectDocumentType: 'comm-project',
+          title: 'Hello',
+        },
+      };
+
+      await wiring.requestScopedWrapper.processUiEvent(formChangeCtx);
+      await wiring.requestScopedWrapper.processUiEvent(formChangeCtx);
+
+      const schemas = await wiring.manifestPort.getDocumentTypeSchemas('comm-project');
+      expect((schemas.uiSchema as { evaluationOrder?: string[] }).evaluationOrder).toEqual(['title']);
+      expect(getRawManifest).toHaveBeenCalledTimes(1);
+      expect(readParsedSchema).toHaveBeenCalledTimes(1);
+    });
   });
 });
 

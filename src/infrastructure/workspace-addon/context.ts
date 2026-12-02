@@ -1,5 +1,5 @@
 import { Type, type Static } from '@sinclair/typebox';
-import { Value } from '@sinclair/typebox/value';
+import { compileValidator } from '../validation/json-schema';
 
 export const WorkspaceDriveSelectedItemType = Type.Object({
   id: Type.String(),
@@ -53,6 +53,10 @@ export const WorkspaceRequestHeadersSchema = Type.Record(
   Type.String(),
   Type.Union([Type.String(), Type.Array(Type.String()), Type.Undefined()])
 );
+
+const appBaseUrlEnvValidator = compileValidator(AppBaseUrlEnvSchema);
+const workspaceEventPayloadValidator = compileValidator(WorkspaceEventPayloadType);
+const workspaceRequestHeadersValidator = compileValidator(WorkspaceRequestHeadersSchema);
 
 export interface WorkspaceExecutionContext {
   userOAuthToken?: string | undefined;
@@ -112,7 +116,7 @@ export function extractBaseUrl(
   }
 
   if (
-    Value.Check(AppBaseUrlEnvSchema, appBaseUrl) &&
+    appBaseUrlEnvValidator.check(appBaseUrl) &&
     appBaseUrl !== undefined &&
     appBaseUrl.trim() !== ''
   ) {
@@ -129,10 +133,10 @@ export function extractWorkspaceExecutionContext(
   appBaseUrl?: string
 ): WorkspaceExecutionContext {
   const event: Partial<WorkspaceEventPayload> =
-    Value.Check(WorkspaceEventPayloadType, payload) ? payload : {};
+    workspaceEventPayloadValidator.check(payload) ? payload : {};
 
   const headers: Record<string, string | string[] | undefined> =
-    Value.Check(WorkspaceRequestHeadersSchema, rawHeaders) ? rawHeaders : {};
+    workspaceRequestHeadersValidator.check(rawHeaders) ? rawHeaders : {};
 
   const userOAuthToken =
     event.authorizationEventObject?.userOAuthToken ??

@@ -7,7 +7,7 @@ import { DocumentSpaceManifestRegistryAdapter } from '../features/document-space
 import { DocumentSpaceUiSchemaQueryAdapter } from '../features/document-space/adapters/document-space-ui-schema-query';
 import {
   DocumentSpaceService,
-  type DocumentSpaceCollection,
+  type ReadonlyDocumentSpaceCollection,
 } from '../features/document-space/domain';
 import { ensureEvaluationOrder } from '../infrastructure/validation/json-logic-graph';
 import { GoogleDriveStorageAdapter } from '../features/document-space/adapters/google-drive-storage-adapter';
@@ -46,8 +46,6 @@ export function createDocumentSpaceFeatureWiring(
     storageAdapter
   );
   const documentSpaceUiSchemaQuery = new DocumentSpaceUiSchemaQueryAdapter(
-    options.rawManifestProvider,
-    ensureEvaluationOrder,
     documentSpaceRegistry
   );
 
@@ -100,9 +98,9 @@ const memoizedSpaceServiceFactories = new WeakSet<DocumentSpaceServiceFactory>()
 function wrapWithPerRequestCollectionCache(
   service: DocumentSpaceService
 ): DocumentSpaceService {
-  const collectionCache = new Map<string, Promise<DocumentSpaceCollection>>();
+  const collectionCache = new Map<string, Promise<ReadonlyDocumentSpaceCollection>>();
   const proxy = Object.create(service) as DocumentSpaceService;
-  proxy.getCollection = (typeId: string): Promise<DocumentSpaceCollection> => {
+  proxy.getCollection = (typeId: string): Promise<ReadonlyDocumentSpaceCollection> => {
     const existing = collectionCache.get(typeId);
     if (existing) {
       return existing;

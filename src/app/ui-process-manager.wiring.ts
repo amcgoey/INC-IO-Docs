@@ -478,6 +478,7 @@ export interface UiProcessManagerWiringOptions {
   getLookupOptionsInvalidator?:
     | ((context: WorkspaceExecutionContext) => { invalidate(scope?: { spaceId?: string | undefined }): void })
     | undefined;
+  templateEvaluator?: unknown;
 }
 
 export type UiProcessOrchestratorResolver = (
@@ -571,6 +572,7 @@ export function createUiProcessRequestWrapper(
 export interface UiProcessManagerWiring {
   orchestrator: WorkspaceAddonAdapter;
   requestScopedWrapper: RequestScopedUiWrapper;
+  manifestPort: ManifestAdapter;
 }
 
 function mapGmailMessageToDescriptor(
@@ -896,6 +898,9 @@ export function createUiProcessManagerWiring(
           ...(options.optionsFetcher !== undefined ? { optionsFetcher: options.optionsFetcher } : {}),
           ...(options.uiContextQuery !== undefined ? { uiContextQuery: options.uiContextQuery } : {}),
           ...(options.driveClient !== undefined ? { driveClient: options.driveClient } : {}),
+          ...(options.templateEvaluator !== undefined
+            ? { templateEvaluator: options.templateEvaluator }
+            : {}),
         }).schemaDrivenUiService);
 
   const requestScopedWrapper = createUiProcessRequestWrapper(
@@ -906,5 +911,6 @@ export function createUiProcessManagerWiring(
   return {
     orchestrator,
     requestScopedWrapper,
+    manifestPort,
   };
 }

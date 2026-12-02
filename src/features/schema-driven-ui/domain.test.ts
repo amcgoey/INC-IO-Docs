@@ -790,6 +790,31 @@ describe('SchemaDrivenUiService (Guarded Read Domain)', () => {
     expect(adapter.composeView).not.toHaveBeenCalled();
   });
 
+  it('skips per-request UiSchema re-validation when fetched UiSchema is frozen', async () => {
+    const frozenUiSchema = Object.freeze({
+      fields: {
+        badField: {
+          onChange: 12345 as unknown as boolean,
+        },
+      },
+    });
+
+    const manifestPort = createMockManifestPort({
+      getUiSchema: vi.fn().mockResolvedValue(frozenUiSchema),
+    });
+
+    const adapter = createMockAdapter('frozen-schema-view');
+    const service = new SchemaDrivenUiService(manifestPort, [adapter]);
+
+    const view = await service.generateView({
+      viewId: 'frozen-schema-view',
+      documentTypeKey: 'frozen-doc',
+    });
+
+    expect(view.id).toBe('frozen-schema-view');
+    expect(adapter.composeView).toHaveBeenCalledTimes(1);
+  });
+
   it('guards and rejects when adapter emits invalid UiView structure', async () => {
     const manifestPort = createMockManifestPort();
     const adapter = createMockAdapter('corrupted-view', undefined, async () => {
@@ -806,6 +831,53 @@ describe('SchemaDrivenUiService (Guarded Read Domain)', () => {
         viewId: 'corrupted-view',
       })
     ).rejects.toThrow(/Generated UiView failed validation/i);
+  });
+
+  it('lazily compiles GenerateViewRequestSchema and UiViewModel once and reuses compiled validators across generateView calls', async () => {
+    vi.resetModules();
+    const { TypeCompiler } = await import('@sinclair/typebox/compiler');
+    const compileSpy = vi.spyOn(TypeCompiler, 'Compile');
+
+    const freshDomain = await import('./domain.js');
+    const freshPorts = await import('./ports.js');
+    expect(compileSpy).not.toHaveBeenCalled();
+
+    let returnCorruptedView = false;
+    const freshAdapter: UiViewSchemaAdapterPort = {
+      viewId: 'lazy-view',
+      composeView: vi.fn(async () =>
+        returnCorruptedView
+          ? ({ id: 'lazy-view', sections: 'invalid' } as unknown as UiView)
+          : {
+              id: 'lazy-view',
+              header: { title: 'Lazy View' },
+              sections: [{ widgets: [{ textParagraph: { text: 'OK' } }] }],
+            }
+      ),
+    };
+    const freshService = new freshDomain.SchemaDrivenUiService(
+      createMockManifestPort(),
+      [freshAdapter]
+    );
+
+    await freshService.generateView({ viewId: 'lazy-view' });
+    expect(compileSpy).toHaveBeenCalledTimes(2);
+    expect(compileSpy).toHaveBeenNthCalledWith(1, freshPorts.GenerateViewRequestSchema);
+    expect(compileSpy).toHaveBeenNthCalledWith(2, freshDomain.UiViewModel);
+
+    // Subsequent valid and invalid calls must reuse the compiled validators without recompiling
+    await freshService.generateView({ viewId: 'lazy-view' });
+    await expect(freshService.generateView({ viewId: '' })).rejects.toThrow(
+      /Invalid GenerateViewRequest: \/viewId:/i
+    );
+
+    returnCorruptedView = true;
+    await expect(freshService.generateView({ viewId: 'lazy-view' })).rejects.toThrow(
+      /Generated UiView failed validation: \/sections:/i
+    );
+
+    expect(compileSpy).toHaveBeenCalledTimes(2);
+    compileSpy.mockRestore();
   });
 
   it('allows valid UiView without header and empty sections', async () => {

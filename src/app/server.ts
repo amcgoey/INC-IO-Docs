@@ -27,6 +27,7 @@ import {
 import { createLookupOptionsWiring } from './lookup-options.wiring';
 import { createSourceParserWiring } from './source-parser.wiring';
 import { createDocumentLogWiring } from './document-log.wiring';
+import { createManifestUiAdapter } from './schema-driven-ui.wiring';
 import { PdfProcessor } from '../infrastructure/pdf/pdf-processor';
 import type { SheetsClient, SheetsConfigProvider } from '../infrastructure/sheets';
 import type { DocumentLogPort, LogSchemaRegistryPort } from '../features/document-log/ports';
@@ -44,6 +45,7 @@ import type {
   DocumentSchemaRegistryPort,
   CompiledSchemaRegistryPort,
   TemplateEvaluatorPort,
+  TemplateRegistryPort,
   RawManifestProviderPort,
 } from '../features/document/ports';
 import type {
@@ -64,6 +66,7 @@ export interface AppOptions {
   manifestPath?: string | undefined;
   documentSchemaRegistry?: DocumentSchemaRegistryPort | undefined;
   compiledSchemaRegistry?: CompiledSchemaRegistryPort | undefined;
+  templateRegistry?: TemplateRegistryPort | undefined;
   activityEngine?: ActivityDispatcherPort | undefined;
   templateEvaluator?: TemplateEvaluatorPort | undefined;
   authVerifier?: WorkspaceAuthVerifierPort | undefined;
@@ -91,6 +94,7 @@ export interface AppInstance {
   documentSpaceService: DocumentSpaceService;
   documentSchemaRegistry: DocumentSchemaRegistryPort;
   compiledSchemaRegistry?: CompiledSchemaRegistryPort | undefined;
+  templateRegistry?: TemplateRegistryPort | undefined;
   documentSpaceUiSchemaQuery?: DocumentSpaceUiSchemaQueryPort | undefined;
   documentLogService?: DocumentLogPort | undefined;
   logSchemaRegistry?: LogSchemaRegistryPort | undefined;
@@ -121,16 +125,21 @@ export function createApp(options?: AppOptions): AppInstance {
     options?.documentSchemaRegistry;
   let compiledSchemaRegistry: CompiledSchemaRegistryPort | undefined =
     options?.compiledSchemaRegistry;
+  let templateRegistry: TemplateRegistryPort | undefined =
+    options?.templateRegistry;
 
   if (manifestProvider) {
     const documentWiring = createDocumentFeatureWiring({
       manifestProvider,
+      configProvider: manifestProvider,
       templateEvaluator,
       documentSchemaRegistry: options?.documentSchemaRegistry,
       compiledSchemaRegistry: options?.compiledSchemaRegistry,
+      templateRegistry: options?.templateRegistry,
     });
     documentSchemaRegistry = documentWiring.documentSchemaRegistry;
     compiledSchemaRegistry = documentWiring.compiledSchemaRegistry;
+    templateRegistry = documentWiring.templateRegistry;
   }
 
   if (!documentSchemaRegistry) {
@@ -214,6 +223,7 @@ export function createApp(options?: AppOptions): AppInstance {
     activityEngine: options?.activityEngine,
     documentService: options?.documentService,
     compiledSchemaRegistry,
+    ...(templateRegistry !== undefined ? { templateRegistry } : {}),
     documentLogService: documentLogWiring.documentLogService,
     getDocumentLogService: (requestContext) =>
       documentLogWiring.getPerRequestService(requestContext),
@@ -259,7 +269,14 @@ export function createApp(options?: AppOptions): AppInstance {
     ...(options?.docsClient !== undefined ? { docsClient: options.docsClient } : {}),
   });
 
-  wireWorkspaceAddonRoutes({
+  const schemaDrivenUiManifestAdapter = createManifestUiAdapter(
+    manifestProvider ?? {
+      getRawManifest: async () => ({}),
+      readParsedSchema: async () => undefined,
+    }
+  );
+
+  const workspaceAddonWiring = wireWorkspaceAddonRoutes({
     server,
     documentService: options?.documentService,
     documentSpaceService: options?.documentSpaceService,
@@ -267,9 +284,11 @@ export function createApp(options?: AppOptions): AppInstance {
     authVerifier: options?.authVerifier,
     configProvider: manifestProvider,
     manifestProvider,
+    manifestAdapter: schemaDrivenUiManifestAdapter,
     appBaseUrl,
     compiledSchemaRegistry,
     documentSchemaRegistry,
+    ...(templateRegistry !== undefined ? { templateRegistry } : {}),
     templateEvaluator,
     driveClient,
     gmailClient,
@@ -293,13 +312,22 @@ export function createApp(options?: AppOptions): AppInstance {
   const initialize = async () => {
     await sourceParserWiring.parseSchemaRegistry.initialize();
     await documentLogWiring.logSchemaRegistry.initialize();
+    if (workspaceAddonWiring.uiProcessManifestPort) {
+      await workspaceAddonWiring.uiProcessManifestPort.initialize();
+    }
+    await lookupOptionsWiring.manifestPort.initialize?.();
+    await schemaDrivenUiManifestAdapter.initialize();
     if (compiledSchemaRegistry) {
       await compiledSchemaRegistry.initialize();
+    }
+    if (templateRegistry?.initialize) {
+      await templateRegistry.initialize();
     }
     const maybeDocService = documentService as { initialize?: unknown };
     if (typeof maybeDocService.initialize === 'function') {
       await (maybeDocService as { initialize: () => Promise<unknown> }).initialize();
     }
+    await documentSpaceWiring.documentSpaceRegistry.initialize();
     await documentSpaceService.initialize();
     const shouldSkipValidation =
       options?.skipSpaceValidation ??
@@ -323,6 +351,7 @@ export function createApp(options?: AppOptions): AppInstance {
     documentSpaceService,
     documentSchemaRegistry,
     compiledSchemaRegistry,
+    templateRegistry,
     documentSpaceUiSchemaQuery: documentSpaceWiring.documentSpaceUiSchemaQuery,
     documentLogService: documentLogWiring.documentLogService,
     logSchemaRegistry: documentLogWiring.logSchemaRegistry,

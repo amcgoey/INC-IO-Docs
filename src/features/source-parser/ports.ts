@@ -347,7 +347,6 @@ export const ParsedMustacheTemplateSchema = Type.Object(
   },
   { additionalProperties: false }
 );
-export type ParsedMustacheTemplate = Static<typeof ParsedMustacheTemplateSchema>;
 
 export const FormTemplateTokenSchema = Type.Object(
   {
@@ -507,19 +506,44 @@ export interface DriveSourceContextPort {
 }
 
 export interface SourceParserSpaceConfigPort {
-  getDocumentSpaceTypes(): Promise<SourceParserSpaceTypeConfig[]> | SourceParserSpaceTypeConfig[];
+  getDocumentSpaceTypes():
+    | Promise<readonly DeepReadonly<SourceParserSpaceTypeConfig>[]>
+    | readonly DeepReadonly<SourceParserSpaceTypeConfig>[];
 }
 
 export interface SourceParserConfigPort {
   getWorkspaceTimeZone(): Promise<string | undefined> | string | undefined;
 }
 
+export type DeepReadonly<T> = T extends (...args: never[]) => unknown
+  ? T
+  : T extends readonly (infer U)[]
+    ? readonly DeepReadonly<U>[]
+    : T extends object
+      ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+      : T;
+
 export interface ParseSchemaRegistryPort {
   initialize(): Promise<void>;
-  getParseSchema(documentTypeKey: string): Promise<DocumentParseSchema | undefined> | DocumentParseSchema | undefined;
-  getTargetSchema(documentTypeKey: string): Promise<ParseTargetDocumentSchema | undefined> | ParseTargetDocumentSchema | undefined;
-  getDocumentFormSchema?(documentTypeKey: string): Promise<DocumentFormSchema | undefined> | DocumentFormSchema | undefined;
-  getAliasDictionary?(sourceKey: string): AliasDictionary | undefined;
+  getParseSchema(
+    documentTypeKey: string
+  ):
+    | Promise<DeepReadonly<DocumentParseSchema> | undefined>
+    | DeepReadonly<DocumentParseSchema>
+    | undefined;
+  getTargetSchema(
+    documentTypeKey: string
+  ):
+    | Promise<DeepReadonly<ParseTargetDocumentSchema> | undefined>
+    | DeepReadonly<ParseTargetDocumentSchema>
+    | undefined;
+  getDocumentFormSchema?(
+    documentTypeKey: string
+  ):
+    | Promise<DeepReadonly<DocumentFormSchema> | undefined>
+    | DeepReadonly<DocumentFormSchema>
+    | undefined;
+  getAliasDictionary?(sourceKey: string): DeepReadonly<AliasDictionary> | undefined;
 }
 
 export interface DriveFormMediaClientPort {
@@ -547,7 +571,10 @@ export interface FormExtractorPort {
 }
 
 export interface FormTemplateParserPort {
-  parseMustacheTemplate(template: string): ParsedMustacheTemplate;
+  parseMustacheTemplate(template: string): {
+    readonly tokens: readonly { readonly original: string; readonly parts: readonly string[] }[];
+    readonly literals: readonly string[];
+  };
 }
 
 export interface CanonicalOptionsProviderPort {

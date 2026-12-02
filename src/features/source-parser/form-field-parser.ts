@@ -2,6 +2,7 @@ import {
   SUPPORTED_FORM_MIME_TYPES,
   type CanonicalOptionsProviderPort,
   type DocumentFormFieldBinding,
+  type DeepReadonly,
   type DocumentFormSchema,
   type DriveItemHierarchy,
   type ExtractFieldsRequest,
@@ -88,7 +89,7 @@ export function parseDocumentFieldTemplate(
 
   return {
     tokens,
-    literals: parsed.literals,
+    literals: [...parsed.literals],
   };
 }
 
@@ -181,7 +182,7 @@ function isTargetableField(
 
 function hasUnpopulatedTargetToken(
   tokens: FormTemplateToken[],
-  targetSchema: ParseTargetDocumentSchema | undefined,
+  targetSchema: DeepReadonly<ParseTargetDocumentSchema> | undefined,
   workingFields: Readonly<Record<string, unknown>>
 ): boolean {
   return tokens.some((token) => {
@@ -193,7 +194,7 @@ function hasUnpopulatedTargetToken(
 function consumeSixDigitCodeToken(
   remaining: string,
   targetField: ParseTargetDocumentField,
-  targetSchema: ParseTargetDocumentSchema | undefined
+  targetSchema: DeepReadonly<ParseTargetDocumentSchema> | undefined
 ): { value: string; nextRemaining: string } | undefined {
   const match = remaining.match(SIX_DIGIT_CODE_TOKEN_REGEX);
   if (!match) {
@@ -214,7 +215,7 @@ function consumeNumericSequenceToken(
   remaining: string,
   matchedSixDigitInField: boolean,
   targetField: ParseTargetDocumentField,
-  targetSchema: ParseTargetDocumentSchema | undefined
+  targetSchema: DeepReadonly<ParseTargetDocumentSchema> | undefined
 ): { value: string; nextRemaining: string } | undefined {
   if (matchedSixDigitInField && EXPLICIT_REVISION_PREFIX_REGEX.test(remaining)) {
     return undefined;
@@ -243,7 +244,7 @@ function consumeNumericSequenceToken(
 function resolveRevisionToken(
   remaining: string,
   targetField: ParseTargetDocumentField,
-  targetSchema: ParseTargetDocumentSchema | undefined
+  targetSchema: DeepReadonly<ParseTargetDocumentSchema> | undefined
 ): string | undefined {
   const stripped = remaining.replace(LEADING_FORM_SEPARATOR_REGEX, '');
   if (stripped.length === 0) {
@@ -258,10 +259,10 @@ async function resolveLookupCandidate(params: {
   candidate: string;
   property: string | undefined;
   targetField: ParseTargetDocumentField;
-  targetSchema: ParseTargetDocumentSchema | undefined;
+  targetSchema: DeepReadonly<ParseTargetDocumentSchema> | undefined;
   spaceId: string | undefined;
   resolverDeps: CanonicalOptionResolverDeps;
-}): Promise<{ value: string; matchedTuple?: ParseTargetDocumentOptionTuple | undefined } | undefined> {
+}): Promise<{ value: string; matchedTuple?: DeepReadonly<ParseTargetDocumentOptionTuple> | undefined } | undefined> {
   const { candidate, property, targetField, targetSchema, spaceId, resolverDeps } = params;
   const useCanonicalLookup =
     (targetField.options?.source !== undefined &&
@@ -306,13 +307,13 @@ async function consumeLookupFieldToken(params: {
   remaining: string;
   property: string | undefined;
   targetField: ParseTargetDocumentField;
-  targetSchema: ParseTargetDocumentSchema | undefined;
+  targetSchema: DeepReadonly<ParseTargetDocumentSchema> | undefined;
   spaceId: string | undefined;
   resolverDeps: CanonicalOptionResolverDeps;
 }): Promise<
   | {
       value: string;
-      matchedTuple?: ParseTargetDocumentOptionTuple | undefined;
+      matchedTuple?: DeepReadonly<ParseTargetDocumentOptionTuple> | undefined;
       nextRemaining: string;
     }
   | undefined
@@ -363,8 +364,8 @@ async function consumeLookupFieldToken(params: {
 function recordExtractedField(params: {
   fieldKey: string;
   value: string;
-  matchedTuple: ParseTargetDocumentOptionTuple | undefined;
-  targetSchema: ParseTargetDocumentSchema | undefined;
+  matchedTuple: DeepReadonly<ParseTargetDocumentOptionTuple> | undefined;
+  targetSchema: DeepReadonly<ParseTargetDocumentSchema> | undefined;
   workingFields: Record<string, unknown>;
   extractedFields: Record<string, unknown>;
 }): void {
@@ -379,7 +380,7 @@ function recordExtractedField(params: {
 async function evaluateMultiTokenBinding(params: {
   parsed: ParsedFormTemplate;
   rawCandidate: string;
-  targetSchema: ParseTargetDocumentSchema | undefined;
+  targetSchema: DeepReadonly<ParseTargetDocumentSchema> | undefined;
   workingFields: Record<string, unknown>;
   extractedFields: Record<string, unknown>;
   spaceId: string | undefined;
@@ -540,10 +541,10 @@ async function resolveSingleTokenLookupCandidate(params: {
   binding: DocumentFormFieldBinding;
   property: string | undefined;
   targetField: ParseTargetDocumentField;
-  targetSchema: ParseTargetDocumentSchema | undefined;
+  targetSchema: DeepReadonly<ParseTargetDocumentSchema> | undefined;
   spaceId: string | undefined;
   resolverDeps: CanonicalOptionResolverDeps;
-}): Promise<{ value: string; matchedTuple?: ParseTargetDocumentOptionTuple | undefined } | undefined> {
+}): Promise<{ value: string; matchedTuple?: DeepReadonly<ParseTargetDocumentOptionTuple> | undefined } | undefined> {
   const { rawCandidate, binding, property, targetField, targetSchema, spaceId, resolverDeps } =
     params;
   const mappedKey =
@@ -569,10 +570,10 @@ async function resolveSingleTokenLookupCandidate(params: {
 }
 
 export async function extractFormExtractorFields(params: {
-  extractor: FormExtractorRule;
+  extractor: DeepReadonly<FormExtractorRule>;
   validItemIds: string[];
   request: ExtractFieldsRequest;
-  targetSchema: ParseTargetDocumentSchema | undefined;
+  targetSchema: DeepReadonly<ParseTargetDocumentSchema> | undefined;
   jsonLogicContext: Record<string, unknown>;
   existingFields: Readonly<Record<string, unknown>>;
   parseSchemaRegistry: ParseSchemaRegistryPort;
@@ -607,7 +608,7 @@ export async function extractFormExtractorFields(params: {
     return emptyResult;
   }
 
-  const documentFormSchema: DocumentFormSchema | undefined =
+  const documentFormSchema: DeepReadonly<DocumentFormSchema> | undefined =
     await parseSchemaRegistry.getDocumentFormSchema?.(request.documentTypeKey);
   if (!documentFormSchema || Object.keys(documentFormSchema.fields).length === 0) {
     return emptyResult;

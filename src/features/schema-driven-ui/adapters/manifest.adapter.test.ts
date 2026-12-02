@@ -282,17 +282,95 @@ describe('ManifestUiAdapter', () => {
     expect(uiB?.evaluationOrder).toEqual(['field1']);
     expect(missingUi).toBeUndefined();
 
-    // Mutate returned objects and verify subsequent reads are unaffected
-    uiA1!.layout!.push('mutated-field');
-    docA1!.fields.push({ key: 'mutated', type: 'string' });
+    // Verify identical deeply frozen references are returned across reads
+    expect(uiA1).toBe(uiA2);
+    expect(docA1).toBe(docA2);
+    expect(Object.isFrozen(uiA1)).toBe(true);
+    expect(Object.isFrozen(uiA1?.layout)).toBe(true);
+    expect(Object.isFrozen(docA1)).toBe(true);
+    expect(Object.isFrozen(docA1?.fields)).toBe(true);
+    expect(() => (uiA1!.layout as string[]).push('mutated-field')).toThrow(TypeError);
+    expect(() => (docA1!.fields as unknown[]).push({ key: 'mutated', type: 'string' })).toThrow(
+      TypeError
+    );
 
     const uiA3 = await adapter.getUiSchema('doc-a');
     const docA3 = await adapter.getDocumentSchema('doc-a');
 
-    expect(uiA2?.layout).toEqual(['field1']);
+    expect(uiA3).toBe(uiA1);
+    expect(docA3).toBe(docA1);
     expect(uiA3?.layout).toEqual(['field1']);
-    expect(docA2?.fields).toHaveLength(1);
     expect(docA3?.fields).toHaveLength(1);
+    expect(ensurer).toHaveBeenCalledTimes(2);
+  });
+
+  it('hydrates idempotently and concurrency-safely via initialize()', async () => {
+    const getRawManifest = vi.fn().mockResolvedValue({
+      documentTypes: ['./doc-a.json'],
+    });
+    const readParsedSchema = vi.fn().mockResolvedValue({
+      key: 'doc-a',
+      name: 'Doc A Name',
+      documentSchema: { fields: [{ key: 'field1', type: 'string' }] },
+      documentUiSchema: { layout: ['field1'] },
+    });
+    const ensurer = vi.fn().mockImplementation((uiSchema) => ({
+      ...uiSchema,
+      evaluationOrder: ['field1'],
+    }));
+
+    const adapter = new ManifestUiAdapter({ getRawManifest, readParsedSchema }, ensurer);
+
+    await Promise.all([adapter.initialize(), adapter.initialize()]);
+    await adapter.initialize();
+
+    const [uiA, docA, nameA] = await Promise.all([
+      adapter.getUiSchema('doc-a'),
+      adapter.getDocumentSchema('doc-a'),
+      adapter.getDisplayName('doc-a'),
+    ]);
+
+    expect(getRawManifest).toHaveBeenCalledTimes(1);
+    expect(readParsedSchema).toHaveBeenCalledTimes(1);
+    expect(ensurer).toHaveBeenCalledTimes(1);
+    expect(uiA?.evaluationOrder).toEqual(['field1']);
+    expect(docA?.fields).toHaveLength(1);
+    expect(nameA).toBe('Doc A Name');
+  });
+
+  it('clears initPromise on rejection during initialize() so subsequent calls recover', async () => {
+    const getRawManifest = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('transient manifest error'))
+      .mockResolvedValue({
+        documentTypes: ['./doc-a.json'],
+      });
+    const readParsedSchema = vi.fn().mockResolvedValue({
+      key: 'doc-a',
+      name: 'Doc A Name',
+      documentSchema: { fields: [{ key: 'field1', type: 'string' }] },
+      documentUiSchema: { layout: ['field1'] },
+    });
+    const ensurer = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        throw new Error('transient ensurer error');
+      })
+      .mockImplementation((uiSchema) => ({
+        ...uiSchema,
+        evaluationOrder: ['field1'],
+      }));
+
+    const adapter = new ManifestUiAdapter({ getRawManifest, readParsedSchema }, ensurer);
+
+    await expect(adapter.initialize()).rejects.toThrow('transient manifest error');
+    await expect(adapter.initialize()).rejects.toThrow('transient ensurer error');
+    await expect(adapter.initialize()).resolves.toBeUndefined();
+
+    const recovered = await adapter.getUiSchema('doc-a');
+    expect(recovered?.evaluationOrder).toEqual(['field1']);
+    expect(getRawManifest).toHaveBeenCalledTimes(3);
+    expect(readParsedSchema).toHaveBeenCalledTimes(2);
     expect(ensurer).toHaveBeenCalledTimes(2);
   });
 
@@ -326,8 +404,8 @@ describe('ManifestUiAdapter', () => {
 
     const recovered = await adapter.getUiSchema('doc-a');
     expect(recovered?.evaluationOrder).toEqual(['field1']);
-    expect(getRawManifest).toHaveBeenCalledTimes(2);
-    expect(readParsedSchema).toHaveBeenCalledTimes(1);
+    expect(getRawManifest).toHaveBeenCalledTimes(3);
+    expect(readParsedSchema).toHaveBeenCalledTimes(2);
     expect(ensurer).toHaveBeenCalledTimes(2);
   });
 });

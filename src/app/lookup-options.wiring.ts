@@ -2,6 +2,7 @@ import {
   DriveOptionSourceAdapter,
   LookupOptionsService,
   ManifestLookupSchemaAdapter,
+  type DeepReadonly,
   type DocumentLogOptionSourcePort,
   type DriveFolderListClient,
   type LookupDocumentSchema,
@@ -10,6 +11,7 @@ import {
   type LookupSpaceContext,
   type RawLookupManifestProviderPort,
 } from '../features/lookup-options';
+import { deepFreeze } from '../infrastructure/validation/json-schema';
 import {
   DocumentLogConfigurationError,
   type DocumentLogPort,
@@ -40,6 +42,7 @@ export type SpaceLookupResolver = (
 ) => Promise<LookupSpaceContext | undefined>;
 
 export interface LookupOptionsWiringOptions {
+  manifestPort?: LookupManifestPort | undefined;
   manifestProvider?: RawLookupManifestProviderPort | undefined;
   documentSchemaRegistry?: DocumentSchemaRegistryPort | undefined;
   driveClient?: DriveFolderListClient | undefined;
@@ -55,6 +58,7 @@ export interface LookupOptionsWiringOptions {
 }
 
 export interface LookupOptionsWiring {
+  manifestPort: LookupManifestPort;
   createLookupOptions(context?: WorkspaceExecutionContext): LookupOptionsPort;
   getPerRequestLookupOptions(context: WorkspaceExecutionContext): LookupOptionsPort;
   createOptionsFetcher(context: WorkspaceExecutionContext): OptionsFetcherPort;
@@ -67,37 +71,48 @@ export interface LookupOptionsWiring {
 function createLookupManifestPortFromRegistry(
   registry: DocumentSchemaRegistryPort
 ): LookupManifestPort {
-  let cachedSchemasPromise: Promise<Map<string, LookupDocumentSchema>> | undefined;
+  let cachedSchemasPromise: Promise<Map<string, DeepReadonly<LookupDocumentSchema>>> | undefined;
+  const loadSchemas = (): Promise<Map<string, DeepReadonly<LookupDocumentSchema>>> => {
+    if (!cachedSchemasPromise) {
+      cachedSchemasPromise = registry
+        .loadAll()
+        .then((docTypes) => {
+          const map = new Map<string, DeepReadonly<LookupDocumentSchema>>();
+          for (const docType of docTypes) {
+            const schema: LookupDocumentSchema = {
+              fields: docType.documentSchema.fields.map((f) => ({
+                key: f.key,
+                ...(f.options !== undefined ? { options: { ...f.options } } : {}),
+                ...(f.linkedField !== undefined ? { linkedField: { ...f.linkedField } } : {}),
+              })),
+              ...(docType.documentSchema.options !== undefined
+                ? { options: structuredClone(docType.documentSchema.options) as LookupDocumentSchema['options'] }
+                : {}),
+              ...(docType.documentSchema.optionSources !== undefined
+                ? {
+                    optionSources: structuredClone(
+                      docType.documentSchema.optionSources
+                    ) as LookupDocumentSchema['optionSources'],
+                  }
+                : {}),
+            };
+            map.set(docType.key, deepFreeze(schema));
+          }
+          return map;
+        })
+        .catch((error) => {
+          cachedSchemasPromise = undefined;
+          throw error;
+        });
+    }
+    return cachedSchemasPromise;
+  };
   return {
+    initialize: async () => {
+      await loadSchemas();
+    },
     getDocumentSchema: async (documentTypeKey: string) => {
-      if (!cachedSchemasPromise) {
-        cachedSchemasPromise = registry
-          .loadAll()
-          .then((docTypes) => {
-            const map = new Map<string, LookupDocumentSchema>();
-            for (const docType of docTypes) {
-              map.set(docType.key, {
-                fields: docType.documentSchema.fields.map((f) => ({
-                  key: f.key,
-                  ...(f.options !== undefined ? { options: f.options } : {}),
-                  ...(f.linkedField !== undefined ? { linkedField: f.linkedField } : {}),
-                })),
-                ...(docType.documentSchema.options !== undefined
-                  ? { options: docType.documentSchema.options }
-                  : {}),
-                ...(docType.documentSchema.optionSources !== undefined
-                  ? { optionSources: docType.documentSchema.optionSources }
-                  : {}),
-              });
-            }
-            return map;
-          })
-          .catch((error) => {
-            cachedSchemasPromise = undefined;
-            throw error;
-          });
-      }
-      const map = await cachedSchemasPromise;
+      const map = await loadSchemas();
       return map.get(documentTypeKey);
     },
   };
@@ -105,14 +120,19 @@ function createLookupManifestPortFromRegistry(
 
 function createEmptyManifestPort(): LookupManifestPort {
   return {
+    initialize: async () => {},
     getDocumentSchema: async () => undefined,
   };
 }
 
 function createLookupManifestPort(options: {
+  manifestPort?: LookupManifestPort | undefined;
   manifestProvider?: RawLookupManifestProviderPort | undefined;
   documentSchemaRegistry?: DocumentSchemaRegistryPort | undefined;
 }): LookupManifestPort {
+  if (options.manifestPort) {
+    return options.manifestPort;
+  }
   if (options.manifestProvider) {
     return new ManifestLookupSchemaAdapter(options.manifestProvider);
   }
@@ -497,6 +517,7 @@ export function createLookupOptionsService(
   options: LookupOptionsWiringOptions
 ): LookupOptionsPort {
   const manifestPort = createLookupManifestPort({
+    manifestPort: options.manifestPort,
     manifestProvider: options.manifestProvider,
     documentSchemaRegistry: options.documentSchemaRegistry,
   });
@@ -520,6 +541,7 @@ export function createLookupOptionsWiring(
   options: LookupOptionsWiringOptions
 ): LookupOptionsWiring {
   const manifestPort = createLookupManifestPort({
+    manifestPort: options.manifestPort,
     manifestProvider: options.manifestProvider,
     documentSchemaRegistry: options.documentSchemaRegistry,
   });
@@ -563,6 +585,7 @@ export function createLookupOptionsWiring(
   };
 
   return {
+    manifestPort,
     createLookupOptions,
     getPerRequestLookupOptions,
     createOptionsFetcher: (context) =>

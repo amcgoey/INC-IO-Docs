@@ -6,6 +6,7 @@ import type {
   ParseSchemaRegistryPort,
   ParseTargetDocumentField,
   ParseTargetDocumentOptionTuple,
+  DeepReadonly,
   ParseTargetDocumentSchema,
   PredicateEvaluatorPort,
 } from './ports';
@@ -27,7 +28,7 @@ export interface ParsedRecipient {
 
 export interface ValidatedCandidate {
   value: string;
-  matchedTuple?: ParseTargetDocumentOptionTuple | undefined;
+  matchedTuple?: DeepReadonly<ParseTargetDocumentOptionTuple> | undefined;
 }
 
 export interface YearMonthDay {
@@ -329,7 +330,7 @@ export function applyFieldCandidateNormalize(
   }
 }
 
-function getTupleKey(tuple: ParseTargetDocumentOptionTuple, keyProp: string): string {
+function getTupleKey(tuple: DeepReadonly<ParseTargetDocumentOptionTuple>, keyProp: string): string {
   if (tuple[keyProp] !== undefined && tuple[keyProp] !== null) {
     return String(tuple[keyProp]);
   }
@@ -339,7 +340,7 @@ function getTupleKey(tuple: ParseTargetDocumentOptionTuple, keyProp: string): st
   return '';
 }
 
-function getTupleName(tuple: ParseTargetDocumentOptionTuple, nameProp: string): string | undefined {
+function getTupleName(tuple: DeepReadonly<ParseTargetDocumentOptionTuple>, nameProp: string): string | undefined {
   const raw = tuple[nameProp] ?? tuple.name;
   if (raw === undefined || raw === null) {
     return undefined;
@@ -367,7 +368,7 @@ function passesFieldConstraints(
 export function validateCandidateWithTuple(
   candidate: string | undefined,
   targetField: ParseTargetDocumentField,
-  targetSchema?: ParseTargetDocumentSchema
+  targetSchema?: DeepReadonly<ParseTargetDocumentSchema>
 ): ValidatedCandidate | undefined {
   if (candidate === undefined || candidate === null) {
     return undefined;
@@ -408,8 +409,8 @@ export function validateCandidateWithTuple(
 
 export function deriveLinkedFields(
   fieldKey: string,
-  matchedTuple: ParseTargetDocumentOptionTuple | undefined,
-  targetSchema: ParseTargetDocumentSchema | undefined,
+  matchedTuple: DeepReadonly<ParseTargetDocumentOptionTuple> | undefined,
+  targetSchema: DeepReadonly<ParseTargetDocumentSchema> | undefined,
   existingFields: Readonly<Record<string, unknown>>
 ): Record<string, unknown> {
   const derived: Record<string, unknown> = {};
@@ -437,8 +438,8 @@ export function deriveLinkedFields(
 
 export function populateLinkedFields(
   fieldKey: string,
-  matchedTuple: ParseTargetDocumentOptionTuple | undefined,
-  targetSchema: ParseTargetDocumentSchema | undefined,
+  matchedTuple: DeepReadonly<ParseTargetDocumentOptionTuple> | undefined,
+  targetSchema: DeepReadonly<ParseTargetDocumentSchema> | undefined,
   populatedFields: Record<string, unknown>
 ): void {
   Object.assign(
@@ -448,12 +449,12 @@ export function populateLinkedFields(
 }
 
 interface TierOption {
-  tuple: ParseTargetDocumentOptionTuple;
+  tuple: DeepReadonly<ParseTargetDocumentOptionTuple>;
   aliases: string[];
 }
 
 type TierMatchOutcome =
-  | { kind: 'matched'; tuple: ParseTargetDocumentOptionTuple }
+  | { kind: 'matched'; tuple: DeepReadonly<ParseTargetDocumentOptionTuple> }
   | { kind: 'ambiguous' }
   | { kind: 'none' };
 
@@ -477,7 +478,7 @@ function matchEmailOrDomainInTier(
   options: TierOption[],
   keyProp: string
 ): TierMatchOutcome {
-  const matches = new Map<string, ParseTargetDocumentOptionTuple>();
+  const matches = new Map<string, DeepReadonly<ParseTargetDocumentOptionTuple>>();
   const candidateLower = candidate.trim().toLowerCase();
   const bareAtDomain =
     candidateLower.startsWith('@') && !/\s/.test(candidateLower)
@@ -532,7 +533,7 @@ function matchExactInTier(
   nameProp: string,
   includeCanonical: boolean
 ): TierMatchOutcome {
-  const matches = new Map<string, ParseTargetDocumentOptionTuple>();
+  const matches = new Map<string, DeepReadonly<ParseTargetDocumentOptionTuple>>();
   const candidateLower = candidate.trim().toLowerCase();
   const displayNameLower = parsed.displayName ? parsed.displayName.trim().toLowerCase() : undefined;
 
@@ -582,7 +583,7 @@ function matchBoundedPhraseInTier(
   nameProp: string,
   includeCanonical: boolean
 ): TierMatchOutcome {
-  const step3Matches = new Map<string, { tuple: ParseTargetDocumentOptionTuple; longestNeedle: string }>();
+  const step3Matches = new Map<string, { tuple: DeepReadonly<ParseTargetDocumentOptionTuple>; longestNeedle: string }>();
   const haystack = candidate;
 
   for (const opt of options) {
@@ -661,9 +662,9 @@ export async function resolveCanonicalOptionFromCandidate(
   candidate: string,
   targetField: ParseTargetDocumentField,
   spaceId: string | undefined,
-  targetSchema: ParseTargetDocumentSchema | undefined,
+  targetSchema: DeepReadonly<ParseTargetDocumentSchema> | undefined,
   deps: CanonicalOptionResolverDeps | undefined
-): Promise<{ value: string; matchedTuple: ParseTargetDocumentOptionTuple } | undefined> {
+): Promise<{ value: string; matchedTuple: DeepReadonly<ParseTargetDocumentOptionTuple> } | undefined> {
   const trimmed = candidate.trim();
   if (trimmed.length === 0) {
     return undefined;
@@ -672,7 +673,7 @@ export async function resolveCanonicalOptionFromCandidate(
   const parsed = parseRecipient(trimmed);
   const emailTokens = extractEmailTokens(trimmed, parsed);
 
-  let canonicalTuples: ParseTargetDocumentOptionTuple[] = [];
+  let canonicalTuples: readonly DeepReadonly<ParseTargetDocumentOptionTuple>[] = [];
 
   if (targetField.options?.source && targetSchema?.optionSources?.[targetField.options.source]) {
     const cleanSpace = spaceId ? spaceId.trim() : '';
@@ -697,7 +698,7 @@ export async function resolveCanonicalOptionFromCandidate(
   const nameProp = targetField.options?.name ?? 'name';
   const sourceKey = targetField.options?.source ?? '';
   const localTuples = targetSchema?.options?.[sourceKey] ?? [];
-  const localTuplesMap = new Map<string, ParseTargetDocumentOptionTuple>();
+  const localTuplesMap = new Map<string, DeepReadonly<ParseTargetDocumentOptionTuple>>();
   for (const t of localTuples) {
     const normLocalKey = getTupleKey(t, keyProp).trim().toLowerCase();
     if (normLocalKey.length > 0 && !localTuplesMap.has(normLocalKey)) {
@@ -766,7 +767,7 @@ export async function resolveCanonicalOptionFromCandidate(
       matchBoundedPhraseInTier(trimmed, tierOptions, keyProp, nameProp, tierIndex === 0),
   ];
 
-  let matchedTuple: ParseTargetDocumentOptionTuple | undefined;
+  let matchedTuple: DeepReadonly<ParseTargetDocumentOptionTuple> | undefined;
   for (const evaluateStep of stepEvaluators) {
     for (let tierIndex = 0; tierIndex < tiers.length; tierIndex++) {
       const outcome = evaluateStep(tiers[tierIndex], tierIndex);

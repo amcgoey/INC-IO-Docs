@@ -1,8 +1,13 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import Handlebars from 'handlebars';
 import { HandlebarsAdapter } from './handlebars-adapter';
 
 describe('HandlebarsAdapter', () => {
   const adapter = new HandlebarsAdapter();
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
 
   describe('extractVariables', () => {
     it('extracts variable names from standard Handlebars template', () => {
@@ -30,6 +35,41 @@ describe('HandlebarsAdapter', () => {
 
     it('returns empty array when template syntax is malformed', () => {
       expect(adapter.extractVariables('{{unclosed')).toEqual([]);
+    });
+
+    it('returns a frozen readonly array and reuses cached extraction on repeated calls', () => {
+      const localAdapter = new HandlebarsAdapter();
+      const parseSpy = vi.spyOn(Handlebars, 'parse');
+
+      const first = localAdapter.extractVariables('{{Alpha}}-{{Beta}}');
+      const second = localAdapter.extractVariables('{{Alpha}}-{{Beta}}');
+
+      expect(parseSpy).toHaveBeenCalledTimes(1);
+      expect(second).toBe(first);
+      expect(Object.isFrozen(first)).toBe(true);
+      expect(() => {
+        (first as string[]).push('Gamma');
+      }).toThrow(TypeError);
+    });
+
+    it('evicts least-recently-used entries in O(1) order when maxCacheSize is exceeded', () => {
+      const lruAdapter = new HandlebarsAdapter({ maxCacheSize: 2 });
+      const parseSpy = vi.spyOn(Handlebars, 'parse');
+
+      lruAdapter.extractVariables('{{A}}'); // miss (1): [A]
+      lruAdapter.extractVariables('{{B}}'); // miss (2): [A, B]
+      lruAdapter.extractVariables('{{A}}'); // hit  (2): [B, A]
+      lruAdapter.extractVariables('{{C}}'); // miss (3): evicts B -> [A, C]
+
+      expect(parseSpy).toHaveBeenCalledTimes(3);
+
+      // A was refreshed, so it must still be cached
+      lruAdapter.extractVariables('{{A}}');
+      expect(parseSpy).toHaveBeenCalledTimes(3);
+
+      // B was evicted, so it must re-parse
+      lruAdapter.extractVariables('{{B}}');
+      expect(parseSpy).toHaveBeenCalledTimes(4);
     });
   });
 
@@ -99,6 +139,17 @@ describe('HandlebarsAdapter', () => {
       const template = '{{OtherNamespace.foo}}';
       expect(adapter.validate(template, ['Context.*'])).toBe(false);
     });
+
+    it('reuses cached AST analysis across validate and extractVariables calls', () => {
+      const localAdapter = new HandlebarsAdapter();
+      const parseSpy = vi.spyOn(Handlebars, 'parse');
+
+      expect(localAdapter.validate('{{Date}}-{{Contact}}', ['Date', 'Contact'])).toBe(true);
+      expect(localAdapter.validate('{{Date}}-{{Contact}}', ['Date'])).toBe(false);
+      expect(localAdapter.extractVariables('{{Date}}-{{Contact}}')).toEqual(['Date', 'Contact']);
+
+      expect(parseSpy).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('evaluate', () => {
@@ -131,6 +182,40 @@ describe('HandlebarsAdapter', () => {
       };
       const result = adapter.evaluate(template, context);
       expect(result).toBe('260825--Jane Doe');
+    });
+
+    it('caches compiled template delegates across repeated evaluate calls', () => {
+      const localAdapter = new HandlebarsAdapter();
+      const compileSpy = vi.spyOn(Handlebars, 'compile');
+
+      expect(localAdapter.evaluate('{{Name}}-{{Role}}', { Name: 'Alice', Role: 'Lead' })).toBe(
+        'Alice-Lead'
+      );
+      expect(localAdapter.evaluate('{{Name}}-{{Role}}', { Name: 'Bob', Role: 'PM' })).toBe(
+        'Bob-PM'
+      );
+
+      expect(compileSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('evicts least-recently-used compiled delegates when maxCacheSize is exceeded', () => {
+      const lruAdapter = new HandlebarsAdapter({ maxCacheSize: 2 });
+      const compileSpy = vi.spyOn(Handlebars, 'compile');
+
+      expect(lruAdapter.evaluate('{{A}}', { A: '1' })).toBe('1'); // miss (1): [A]
+      expect(lruAdapter.evaluate('{{B}}', { B: '2' })).toBe('2'); // miss (2): [A, B]
+      expect(lruAdapter.evaluate('{{A}}', { A: '3' })).toBe('3'); // hit  (2): [B, A]
+      expect(lruAdapter.evaluate('{{C}}', { C: '4' })).toBe('4'); // miss (3): evicts B -> [A, C]
+
+      expect(compileSpy).toHaveBeenCalledTimes(3);
+
+      // A was refreshed, so it must still be cached
+      expect(lruAdapter.evaluate('{{A}}', { A: '5' })).toBe('5');
+      expect(compileSpy).toHaveBeenCalledTimes(3);
+
+      // B was evicted, so it must re-compile
+      expect(lruAdapter.evaluate('{{B}}', { B: '6' })).toBe('6');
+      expect(compileSpy).toHaveBeenCalledTimes(4);
     });
   });
 
@@ -211,6 +296,48 @@ describe('HandlebarsAdapter', () => {
       ['./property reference', '{{./section}}'],
     ])('rejects %s: %s', (_label, template) => {
       expect(() => adapter.parseMustacheTemplate(template)).toThrow();
+    });
+
+    it('returns a deeply frozen result and reuses cached parsed templates on repeated calls', () => {
+      const localAdapter = new HandlebarsAdapter();
+      const parseSpy = vi.spyOn(Handlebars, 'parse');
+
+      const first = localAdapter.parseMustacheTemplate('SUB-{{specTag.key}}-{{revision}}');
+      const second = localAdapter.parseMustacheTemplate('SUB-{{specTag.key}}-{{revision}}');
+
+      expect(parseSpy).toHaveBeenCalledTimes(1);
+      expect(second).toBe(first);
+      expect(Object.isFrozen(first)).toBe(true);
+      expect(Object.isFrozen(first.tokens)).toBe(true);
+      expect(Object.isFrozen(first.literals)).toBe(true);
+      expect(Object.isFrozen(first.tokens[0])).toBe(true);
+      expect(Object.isFrozen(first.tokens[0].parts)).toBe(true);
+      expect(() => {
+        (first.literals as string[]).push('mutated');
+      }).toThrow(TypeError);
+      expect(() => {
+        (first.tokens[0].parts as string[]).push('mutated');
+      }).toThrow(TypeError);
+    });
+
+    it('evicts least-recently-used parsed mustache templates when maxCacheSize is exceeded', () => {
+      const lruAdapter = new HandlebarsAdapter({ maxCacheSize: 2 });
+      const parseSpy = vi.spyOn(Handlebars, 'parse');
+
+      lruAdapter.parseMustacheTemplate('{{a}}'); // miss (1): [a]
+      lruAdapter.parseMustacheTemplate('{{b}}'); // miss (2): [a, b]
+      lruAdapter.parseMustacheTemplate('{{a}}'); // hit  (2): [b, a]
+      lruAdapter.parseMustacheTemplate('{{c}}'); // miss (3): evicts b -> [a, c]
+
+      expect(parseSpy).toHaveBeenCalledTimes(3);
+
+      // a was refreshed, so it must still be cached
+      lruAdapter.parseMustacheTemplate('{{a}}');
+      expect(parseSpy).toHaveBeenCalledTimes(3);
+
+      // b was evicted, so it must re-parse
+      lruAdapter.parseMustacheTemplate('{{b}}');
+      expect(parseSpy).toHaveBeenCalledTimes(4);
     });
   });
 });

@@ -289,9 +289,17 @@ export type StandardWidgetCustomProps = Static<typeof StandardWidgetCustomPropsS
 
 // --- Port Interfaces ---
 
+export type DeepReadonly<T> = T extends (...args: never[]) => unknown
+  ? T
+  : T extends readonly (infer U)[]
+    ? readonly DeepReadonly<U>[]
+    : T extends object
+      ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+      : T;
+
 export interface UiManifestPort {
-  getUiSchema(documentTypeKey: string): Promise<UiSchema | undefined>;
-  getDocumentSchema(documentTypeKey: string): Promise<AbstractDataSchema | undefined>;
+  getUiSchema(documentTypeKey: string): Promise<DeepReadonly<UiSchema> | undefined>;
+  getDocumentSchema(documentTypeKey: string): Promise<DeepReadonly<AbstractDataSchema> | undefined>;
 }
 
 export interface DocumentTypeDisplayNameResolverPort {
@@ -299,13 +307,13 @@ export interface DocumentTypeDisplayNameResolverPort {
 }
 
 export interface MustacheTemplateToken {
-  original: string;
-  parts: string[];
+  readonly original: string;
+  readonly parts: readonly string[];
 }
 
 export interface ParsedMustacheTemplate {
-  tokens: MustacheTemplateToken[];
-  literals: string[];
+  readonly tokens: readonly MustacheTemplateToken[];
+  readonly literals: readonly string[];
 }
 
 export interface TemplateParserPort {
@@ -313,10 +321,10 @@ export interface TemplateParserPort {
 }
 
 export interface UiViewAdapterContext extends GenerateViewRequest {
-  uiSchema?: UiSchema | undefined;
-  documentSchema?: AbstractDataSchema | undefined;
-  dynamicOptions?: Record<string, DynamicOptionResolution | DynamicOptionItem[]> | undefined;
-  uiContext?: Record<string, unknown> | undefined;
+  readonly uiSchema?: DeepReadonly<UiSchema> | undefined;
+  readonly documentSchema?: DeepReadonly<AbstractDataSchema> | undefined;
+  readonly dynamicOptions?: Record<string, DynamicOptionResolution | DynamicOptionItem[]> | undefined;
+  readonly uiContext?: Record<string, unknown> | undefined;
 }
 
 export interface UiViewSchemaAdapterPort {

@@ -10,6 +10,10 @@ import {
 import { mockAllowedDocumentTypes } from '../utils/manifest-test-helper';
 import { AppManifestProvider } from '../../src/infrastructure/manifest/app-manifest-provider';
 import { GoogleDriveClient } from '../../src/infrastructure/drive/drive-client';
+import { GoogleSheetsClient, type GoogleSheetsClientOptions } from '../../src/infrastructure/sheets';
+import { CompiledSchemaRegistry } from '../../src/features/document/adapters/compiled-schema-registry';
+import { HandlebarsAdapter } from '../../src/infrastructure/template-engine/handlebars-adapter';
+import * as jsonLogicGraph from '../../src/infrastructure/validation/json-logic-graph';
 import type { WorkspaceAuthVerifierPort } from '../../src/infrastructure/workspace-addon/api';
 import type { DocumentSpaceStoragePort } from '../../src/features/document-space/ports';
 import type { DriveServicePort, DocumentServicePort } from '../../src/features/document/ports';
@@ -541,8 +545,20 @@ describe('Workspace Addon UI E2E Test Suite', () => {
     });
 
     it('executes onDocumentTypeChange, avoids field collisions on switching document type, and retains data when switching back', async () => {
-      // Inject test-scoped Manifest override at AppManifestProvider seam to permit multi-document-type intra-space switching
+      // Inject test-scoped Manifest override at AppManifestProvider seam before startup hydration
       mockAllowedDocumentTypes(manifestProvider, 'projects', ['communication-project', 'communication-proposal']);
+      app = createApp({
+        manifestProvider,
+        authVerifier: mockAuthVerifier,
+        storageAdapter: mockStorageAdapter,
+        driveService: mockDriveService,
+        driveContextClient: {
+          getFile: (fileId: string) => mockDriveService.getFile(fileId),
+          listSharedDrives: vi.fn().mockResolvedValue({ drives: [] }),
+        },
+        documentService: mockDocumentService,
+      });
+      await app.initialize();
 
       // Step 1: Switch document type from 'communication-project' to 'communication-proposal' within 'projects' space
       const docTypeChangeToProposalPayload = {
@@ -993,14 +1009,31 @@ describe('Workspace Addon UI E2E Test Suite', () => {
     });
 
     it('returns error update card with status message when all items in SelectFiles are unchecked on processDocument and allowEmptySourceFiles is false', async () => {
-      const originalRead = manifestProvider.readParsedSchema.bind(manifestProvider);
-      vi.spyOn(manifestProvider, 'readParsedSchema').mockImplementation(async (relPath: string) => {
-        const parsed = (await originalRead(relPath)) as Record<string, unknown>;
-        return {
-          ...parsed,
-          allowEmptySourceFiles: false,
-        };
+      const localManifestProvider = new AppManifestProvider({
+        manifestPath: path.resolve(__dirname, '../../assets/manifest.json'),
       });
+      const originalRead = localManifestProvider.readParsedSchema.bind(localManifestProvider);
+      vi.spyOn(localManifestProvider, 'readParsedSchema').mockImplementation(
+        async (relPath: string) => {
+          const parsed = (await originalRead(relPath)) as Record<string, unknown>;
+          return relPath.includes('communication-project')
+            ? { ...parsed, allowEmptySourceFiles: false }
+            : parsed;
+        }
+      );
+
+      const localApp = createApp({
+        manifestProvider: localManifestProvider,
+        authVerifier: mockAuthVerifier,
+        storageAdapter: mockStorageAdapter,
+        driveService: mockDriveService,
+        driveContextClient: {
+          getFile: (fileId: string) => mockDriveService.getFile(fileId),
+          listSharedDrives: vi.fn().mockResolvedValue({ drives: [] }),
+        },
+        documentService: mockDocumentService,
+      });
+      await localApp.initialize();
 
       const inputs = baseProcessInputs();
       delete (inputs as Record<string, unknown>).SelectFiles;
@@ -1028,7 +1061,7 @@ describe('Workspace Addon UI E2E Test Suite', () => {
         },
       };
 
-      const response = await injectWorkspaceRequest(app.server, {
+      const response = await injectWorkspaceRequest(localApp.server, {
         method: 'POST',
         url: '/workspace/action',
         headers: {
@@ -1278,14 +1311,31 @@ describe('Workspace Addon UI E2E Test Suite', () => {
     });
 
     it('aborts submission and returns pre-submit validation error card when submitting processDocument without selected items and allowEmptySourceFiles is false', async () => {
-      const originalRead = manifestProvider.readParsedSchema.bind(manifestProvider);
-      vi.spyOn(manifestProvider, 'readParsedSchema').mockImplementation(async (relPath: string) => {
-        const parsed = (await originalRead(relPath)) as Record<string, unknown>;
-        return {
-          ...parsed,
-          allowEmptySourceFiles: false,
-        };
+      const localManifestProvider = new AppManifestProvider({
+        manifestPath: path.resolve(__dirname, '../../assets/manifest.json'),
       });
+      const originalRead = localManifestProvider.readParsedSchema.bind(localManifestProvider);
+      vi.spyOn(localManifestProvider, 'readParsedSchema').mockImplementation(
+        async (relPath: string) => {
+          const parsed = (await originalRead(relPath)) as Record<string, unknown>;
+          return relPath.includes('communication-project')
+            ? { ...parsed, allowEmptySourceFiles: false }
+            : parsed;
+        }
+      );
+
+      const localApp = createApp({
+        manifestProvider: localManifestProvider,
+        authVerifier: mockAuthVerifier,
+        storageAdapter: mockStorageAdapter,
+        driveService: mockDriveService,
+        driveContextClient: {
+          getFile: (fileId: string) => mockDriveService.getFile(fileId),
+          listSharedDrives: vi.fn().mockResolvedValue({ drives: [] }),
+        },
+        documentService: mockDocumentService,
+      });
+      await localApp.initialize();
 
       const processPayload = {
         authorizationEventObject: {
@@ -1304,7 +1354,7 @@ describe('Workspace Addon UI E2E Test Suite', () => {
         },
       };
 
-      const response = await injectWorkspaceRequest(app.server, {
+      const response = await injectWorkspaceRequest(localApp.server, {
         method: 'POST',
         url: '/workspace/action',
         headers: {
@@ -1808,6 +1858,444 @@ describe('Workspace Addon UI E2E Test Suite', () => {
       const freshCard = body.action?.navigations?.[1]?.updateCard;
       expect(freshCard?.header?.title).toBe('INC-IO Engine');
       expect(findSection(freshCard.sections, 'Document Data')).toBeDefined();
+    });
+  });
+
+  describe('Compiled Artifact Cache Multi-Turn E2E (#465)', () => {
+    function createSubmittalFfeSheetsMock(manifestPath: string): GoogleSheetsClient {
+      const statuses = [['Status'], ['Open'], ['Closed'], ['---']];
+      const actions = [
+        ['Key', 'Name', 'Suffix', 'Order'],
+        ['REC', 'Received', '', '1'],
+        ['REF', 'Referred', '_REF', '2'],
+        ['---', '', '', ''],
+      ];
+      const contacts = [
+        ['Type', 'Key', 'Name', 'Aliases'],
+        ['INC', 'INC', 'INC Architecture & Design', ''],
+        ['---', '', '', ''],
+      ];
+      const vendors = [
+        ['Type', 'Key', 'Name', 'Aliases'],
+        ['Casegoods', 'BM', 'Berman Falk', ''],
+        ['---', '', '', ''],
+      ];
+      const specs = [
+        ['Tag', 'Title', 'Aliases'],
+        ['CG104', 'BED - KING', ''],
+        ['---', '', ''],
+      ];
+      const logRows = [
+        [
+          'Status',
+          'Spec Tag',
+          'Related Tag',
+          'Revision',
+          'Spec Title',
+          'Vendor',
+          'Date',
+          'Contact',
+          'Action',
+          'Notes',
+          'Calc Link',
+        ],
+        ['<--->', '', '', '', '', '', '', '', '', '', ''],
+      ];
+
+      return new GoogleSheetsClient({
+        sheets: {
+          spreadsheets: {
+            get: vi.fn().mockImplementation(async ({ spreadsheetId }: { spreadsheetId: string }) => ({
+              data: {
+                spreadsheetId,
+                sheets: [
+                  { properties: { sheetId: 102, title: 'Submittal FF&E' } },
+                  { properties: { sheetId: 104, title: '_Config Submittal FF&E' } },
+                ],
+                namedRanges: [
+                  {
+                    namedRangeId: 'nr-ffe-log',
+                    name: 'Log_Submittal_FFE',
+                    range: {
+                      sheetId: 102,
+                      startRowIndex: 2,
+                      endRowIndex: 10,
+                      startColumnIndex: 0,
+                      endColumnIndex: 11,
+                    },
+                  },
+                  {
+                    namedRangeId: 'nr-ffe-statuses',
+                    name: 'Options_Submittal_FFE_Statuses',
+                    range: {
+                      sheetId: 104,
+                      startRowIndex: 2,
+                      endRowIndex: 2 + statuses.length,
+                      startColumnIndex: 0,
+                      endColumnIndex: 1,
+                    },
+                  },
+                  {
+                    namedRangeId: 'nr-ffe-actions',
+                    name: 'Options_Submittal_FFE_Actions',
+                    range: {
+                      sheetId: 104,
+                      startRowIndex: 2,
+                      endRowIndex: 2 + actions.length,
+                      startColumnIndex: 2,
+                      endColumnIndex: 6,
+                    },
+                  },
+                  {
+                    namedRangeId: 'nr-ffe-contacts',
+                    name: 'Options_Submittal_FFE_Contacts',
+                    range: {
+                      sheetId: 104,
+                      startRowIndex: 2,
+                      endRowIndex: 2 + contacts.length,
+                      startColumnIndex: 7,
+                      endColumnIndex: 11,
+                    },
+                  },
+                  {
+                    namedRangeId: 'nr-ffe-vendors',
+                    name: 'Options_Submittal_FFE_Vendors',
+                    range: {
+                      sheetId: 104,
+                      startRowIndex: 2,
+                      endRowIndex: 2 + vendors.length,
+                      startColumnIndex: 11,
+                      endColumnIndex: 15,
+                    },
+                  },
+                  {
+                    namedRangeId: 'nr-ffe-specs',
+                    name: 'Options_Submittal_FFE_Specs',
+                    range: {
+                      sheetId: 104,
+                      startRowIndex: 2,
+                      endRowIndex: 2 + specs.length,
+                      startColumnIndex: 15,
+                      endColumnIndex: 18,
+                    },
+                  },
+                ],
+              },
+            })),
+            batchUpdate: vi.fn().mockResolvedValue({ data: {} }),
+            values: {
+              get: vi.fn().mockResolvedValue({ data: { values: logRows } }),
+              batchGet: vi.fn().mockImplementation(
+                async ({ ranges }: { ranges?: string[] }) => ({
+                  data: {
+                    spreadsheetId: 'ffe-log-e2e-1',
+                    valueRanges: (ranges ?? []).map((r) => {
+                      if (r.includes('_Config Submittal FF&E')) {
+                        if (r.includes('!A3:')) return { range: r, values: statuses };
+                        if (r.includes('!C3:')) return { range: r, values: actions };
+                        if (r.includes('!H3:')) return { range: r, values: contacts };
+                        if (r.includes('!L3:')) return { range: r, values: vendors };
+                        if (r.includes('!P3:')) return { range: r, values: specs };
+                      }
+                      if (r.includes('Submittal FF&E')) {
+                        return { range: r, values: logRows };
+                      }
+                      return { range: r, values: [] };
+                    }),
+                  },
+                })
+              ),
+              update: vi.fn().mockResolvedValue({ data: {} }),
+            },
+          },
+        } as unknown as NonNullable<GoogleSheetsClientOptions['sheets']>,
+        configProvider: new AppManifestProvider({ manifestPath }),
+      });
+    }
+
+    it('hydrates all registries from real manifest, runs multi-turn Workspace Addon requests against frozen artifacts, uses shared HandlebarsAdapter, consumes precomputed evaluationOrder, and validates dynamic/LinkedField inputs through DocumentService', async () => {
+      const manifestPath = path.resolve(__dirname, '../../assets/manifest.json');
+      const realManifestProvider = new AppManifestProvider({ manifestPath });
+      const getRawManifestSpy = vi.spyOn(realManifestProvider, 'getRawManifest');
+      const readParsedSchemaSpy = vi.spyOn(realManifestProvider, 'readParsedSchema');
+      const computeOrderSpy = vi.spyOn(jsonLogicGraph, 'computeEvaluationOrder');
+      const getFieldValidatorSpy = vi.spyOn(CompiledSchemaRegistry.prototype, 'getFieldValidator');
+      const seenHandlebars = new Set<HandlebarsAdapter>();
+      const origEval = HandlebarsAdapter.prototype.evaluate;
+      const evalSpy = vi
+        .spyOn(HandlebarsAdapter.prototype, 'evaluate')
+        .mockImplementation(function (this: HandlebarsAdapter, tpl: string, ctx: Record<string, unknown>) {
+          seenHandlebars.add(this);
+          return origEval.call(this, tpl, ctx);
+        });
+
+      const sheetsClient = createSubmittalFfeSheetsMock(manifestPath);
+      vi.spyOn(GoogleDriveClient.prototype, 'searchFiles').mockResolvedValue([
+        {
+          id: 'ffe-log-e2e-1',
+          name: 'Active Projects Document Log',
+          mimeType: 'application/vnd.google-apps.spreadsheet',
+        },
+      ]);
+      vi.spyOn(GoogleDriveClient.prototype, 'getFile').mockResolvedValue({
+        id: 'drive-file-ffe-1',
+        name: 'CG104-0 Berman Falk.pdf',
+        mimeType: 'application/pdf',
+        parents: ['root'],
+        webViewLink: 'https://drive.google.com/file/d/drive-file-ffe-1/view',
+      });
+      vi.spyOn(GoogleDriveClient.prototype, 'resolveFolderPath').mockResolvedValue({
+        id: 'resolved-folder-ffe-1',
+        name: 'CG104',
+        parents: ['root'],
+      });
+      vi.spyOn(GoogleDriveClient.prototype, 'findOrCreateFolder').mockResolvedValue({
+        id: 'resolved-folder-ffe-1',
+        name: 'CG104',
+        parents: ['root'],
+      });
+      vi.spyOn(GoogleDriveClient.prototype, 'move').mockResolvedValue({
+        id: 'drive-file-ffe-1',
+        name: 'CG104-0 Berman Falk - 260921 INC_REF.pdf',
+        parents: ['resolved-folder-ffe-1'],
+        webViewLink: 'https://drive.google.com/file/d/drive-file-ffe-1/view',
+      });
+      vi.spyOn(GoogleDriveClient.prototype, 'rename').mockResolvedValue({
+        id: 'drive-file-ffe-1',
+        name: 'CG104-0 Berman Falk - 260921 INC_REF.pdf',
+        parents: ['resolved-folder-ffe-1'],
+        webViewLink: 'https://drive.google.com/file/d/drive-file-ffe-1/view',
+      });
+
+      const realApp = createApp({
+        manifestProvider: realManifestProvider,
+        authVerifier: mockAuthVerifier,
+        storageAdapter: mockStorageAdapter,
+        driveService: mockDriveService,
+        driveContextClient: {
+          getFile: (fileId: string) => mockDriveService.getFile(fileId),
+          listSharedDrives: vi.fn().mockResolvedValue({ drives: [] }),
+        },
+        sheetsClient,
+      });
+
+      await realApp.initialize();
+
+      // 1. Verify startup hydration froze static artifacts and populated registries
+      const loadedDocTypes = await realApp.documentSchemaRegistry.loadAll();
+      expect(Object.isFrozen(loadedDocTypes)).toBe(true);
+      const ffeDocType = loadedDocTypes.find((d) => d.key === 'submittal-ffe');
+      expect(ffeDocType).toBeDefined();
+      expect(Object.isFrozen(ffeDocType)).toBe(true);
+      expect(Object.isFrozen(ffeDocType!.documentUiSchema)).toBe(true);
+      expect(
+        (ffeDocType!.documentUiSchema as { evaluationOrder?: readonly string[] }).evaluationOrder
+      ).toBeDefined();
+      expect(realApp.compiledSchemaRegistry?.get('submittal-ffe')).toBeDefined();
+      expect(realApp.compiledSchemaRegistry?.getFieldValidator?.('submittal-ffe', 'specTag')).toBeDefined();
+
+      const rawManifestCallsAtBoot = getRawManifestSpy.mock.calls.length;
+      const readSchemaCallsAtBoot = readParsedSchemaSpy.mock.calls.length;
+      expect(rawManifestCallsAtBoot).toBeGreaterThan(0);
+      expect(readSchemaCallsAtBoot).toBeGreaterThan(0);
+
+      // Reset computeOrderSpy after startup hydration so we only observe request-time calls
+      computeOrderSpy.mockClear();
+
+      // Turn 1: Initial drive-items-selected
+      const turn1Res = await injectWorkspaceRequest(realApp.server, {
+        method: 'POST',
+        url: '/workspace/drive-items-selected',
+        headers: { authorization: 'Bearer valid-e2e-token' },
+        payload: {
+          authorizationEventObject: { userOAuthToken: 'ya29.sample-e2e-token' },
+          drive: {
+            selectedItems: [
+              { id: 'drive-file-ffe-1', title: 'CG104-0 Berman Falk.pdf', mimeType: 'application/pdf' },
+            ],
+          },
+        },
+      });
+      expect(turn1Res.statusCode).toBe(200);
+      const turn1Body = JSON.parse(turn1Res.payload);
+      expect(Value.Check(GoogleWorkspaceActionResponseSchema, turn1Body)).toBe(true);
+
+      // Turn 2: Switch document type to submittal-ffe
+      const turn2Res = await injectWorkspaceRequest(realApp.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-e2e-token' },
+        payload: {
+          authorizationEventObject: { userOAuthToken: 'ya29.sample-e2e-token' },
+          drive: {
+            selectedItems: [
+              { id: 'drive-file-ffe-1', title: 'CG104-0 Berman Falk.pdf', mimeType: 'application/pdf' },
+            ],
+          },
+          commonEventObject: {
+            parameters: { action: 'onDocumentTypeChange' },
+            formInputs: {
+              SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
+              [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
+              [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-ffe'] } },
+            },
+          },
+        },
+      });
+      expect(turn2Res.statusCode).toBe(200);
+      const turn2Body = JSON.parse(turn2Res.payload);
+      expect(Value.Check(GoogleWorkspaceActionResponseSchema, turn2Body)).toBe(true);
+      expect(turn2Body.action?.navigations?.[0]?.updateCard).toBeDefined();
+
+      // Turn 3: onFormChange on submittal-ffe -> evaluateFormChange consumes precomputed evaluationOrder
+      const turn3Res = await injectWorkspaceRequest(realApp.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-e2e-token' },
+        payload: {
+          authorizationEventObject: { userOAuthToken: 'ya29.sample-e2e-token' },
+          drive: {
+            selectedItems: [
+              { id: 'drive-file-ffe-1', title: 'CG104-0 Berman Falk.pdf', mimeType: 'application/pdf' },
+            ],
+          },
+          commonEventObject: {
+            parameters: { action: 'onFormChange', previousSpaceId: 'space-projects-1' },
+            formInputs: {
+              SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
+              [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
+              [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-ffe'] } },
+              [getDocumentInfoWidgetName('specTag', 'submittal-ffe')]: {
+                stringInputs: { value: ['CG104'] },
+              },
+            },
+          },
+        },
+      });
+      expect(turn3Res.statusCode).toBe(200);
+      expect(computeOrderSpy).not.toHaveBeenCalled();
+
+      // Turn 4: processDocument with invalid dynamic option (status: 'InvalidStatus') & LinkedField source (specTag: '   ')
+      // Exercises real DocumentService + CompiledSchemaRegistry pre-compiled validators
+      const turn4Res = await injectWorkspaceRequest(realApp.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-e2e-token' },
+        payload: {
+          authorizationEventObject: { userOAuthToken: 'ya29.sample-e2e-token' },
+          drive: {
+            selectedItems: [
+              { id: 'drive-file-ffe-1', title: 'CG104-0 Berman Falk.pdf', mimeType: 'application/pdf' },
+            ],
+          },
+          commonEventObject: {
+            parameters: { action: 'processDocument' },
+            formInputs: {
+              SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
+              [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
+              [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-ffe'] } },
+              SelectFiles: { stringInputs: { value: ['drive-file-ffe-1'] } },
+              [getDocumentInfoWidgetName('status', 'submittal-ffe')]: {
+                stringInputs: { value: ['InvalidStatus'] },
+              },
+              [getDocumentInfoWidgetName('specTag', 'submittal-ffe')]: {
+                stringInputs: { value: ['   '] },
+              },
+              [getDocumentInfoWidgetName('revision', 'submittal-ffe')]: {
+                stringInputs: { value: ['0'] },
+              },
+              [getDocumentInfoWidgetName('specTitle', 'submittal-ffe')]: {
+                stringInputs: { value: ['BED - KING'] },
+              },
+              [getDocumentInfoWidgetName('vendor', 'submittal-ffe')]: {
+                stringInputs: { value: ['BM'] },
+              },
+              [getDocumentInfoWidgetName('date', 'submittal-ffe')]: {
+                stringInputs: { value: ['260921'] },
+              },
+              [getDocumentInfoWidgetName('contact', 'submittal-ffe')]: {
+                stringInputs: { value: ['INC'] },
+              },
+              [getDocumentInfoWidgetName('action', 'submittal-ffe')]: {
+                stringInputs: { value: ['REF'] },
+              },
+            },
+          },
+        },
+      });
+      expect(turn4Res.statusCode).toBe(200);
+      const turn4Body = JSON.parse(turn4Res.payload);
+      expect(Value.Check(GoogleWorkspaceActionResponseSchema, turn4Body)).toBe(true);
+      expect(getFieldValidatorSpy).toHaveBeenCalledWith('submittal-ffe', 'specTag');
+      const turn4Card = turn4Body.action?.navigations?.[0]?.updateCard;
+      expect(turn4Card).toBeDefined();
+      const turn4StatusSection = turn4Card.sections.find((s: SectionStub) =>
+        s.widgets.some((w) => w.textParagraph?.text?.includes('Validation Errors:'))
+      );
+      expect(turn4StatusSection).toBeDefined();
+
+      // Turn 5: processDocument with valid dynamic & LinkedField values -> renders successCard via shared HandlebarsAdapter
+      const turn5Res = await injectWorkspaceRequest(realApp.server, {
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-e2e-token' },
+        payload: {
+          authorizationEventObject: { userOAuthToken: 'ya29.sample-e2e-token' },
+          drive: {
+            selectedItems: [
+              { id: 'drive-file-ffe-1', title: 'CG104-0 Berman Falk.pdf', mimeType: 'application/pdf' },
+            ],
+          },
+          commonEventObject: {
+            parameters: { action: 'processDocument' },
+            formInputs: {
+              SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
+              [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
+              [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-ffe'] } },
+              SelectFiles: { stringInputs: { value: ['drive-file-ffe-1'] } },
+              [getDocumentInfoWidgetName('status', 'submittal-ffe')]: {
+                stringInputs: { value: ['Open'] },
+              },
+              [getDocumentInfoWidgetName('specTag', 'submittal-ffe')]: {
+                stringInputs: { value: ['CG104'] },
+              },
+              [getDocumentInfoWidgetName('revision', 'submittal-ffe')]: {
+                stringInputs: { value: ['0'] },
+              },
+              [getDocumentInfoWidgetName('specTitle', 'submittal-ffe')]: {
+                stringInputs: { value: ['BED - KING'] },
+              },
+              [getDocumentInfoWidgetName('vendor', 'submittal-ffe')]: {
+                stringInputs: { value: ['BM'] },
+              },
+              [getDocumentInfoWidgetName('date', 'submittal-ffe')]: {
+                stringInputs: { value: ['260921'] },
+              },
+              [getDocumentInfoWidgetName('contact', 'submittal-ffe')]: {
+                stringInputs: { value: ['INC'] },
+              },
+              [getDocumentInfoWidgetName('action', 'submittal-ffe')]: {
+                stringInputs: { value: ['REF'] },
+              },
+            },
+          },
+        },
+      });
+      expect(turn5Res.statusCode).toBe(200);
+      const turn5Body = JSON.parse(turn5Res.payload);
+      expect(Value.Check(GoogleWorkspaceActionResponseSchema, turn5Body)).toBe(true);
+      const successCard = turn5Body.action?.navigations?.[0]?.pushCard;
+      expect(successCard).toBeDefined();
+      expect(successCard.header?.subtitle).toBe('Active Projects');
+      expect(JSON.stringify(successCard)).toContain('Berman Falk — BED - KING');
+
+      // Verify zero additional manifest reads occurred after app.initialize(),
+      // zero computeEvaluationOrder fallbacks, and single shared HandlebarsAdapter instance
+      expect(getRawManifestSpy).toHaveBeenCalledTimes(rawManifestCallsAtBoot);
+      expect(readParsedSchemaSpy).toHaveBeenCalledTimes(readSchemaCallsAtBoot);
+      expect(computeOrderSpy).not.toHaveBeenCalled();
+      expect(evalSpy).toHaveBeenCalled();
+      expect(seenHandlebars.size).toBe(1);
     });
   });
 });

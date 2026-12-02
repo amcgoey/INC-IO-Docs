@@ -5,6 +5,7 @@ import type {
   OptionSource,
 } from './domain';
 import type {
+  DeepReadonly,
   ParsedMustacheTemplate,
   TemplateEvaluatorPort,
 } from './ports';
@@ -379,7 +380,7 @@ function parseTemplateWithFallback(
   if (evaluator.parseMustacheTemplate) {
     return evaluator.parseMustacheTemplate(template);
   }
-  const tokens: ParsedMustacheTemplate['tokens'] = [];
+  const tokens: { original: string; parts: string[] }[] = [];
   const literals: string[] = [];
   const mustacheRegex = /\{\{([^{}]+)\}\}/g;
   let lastIndex = 0;
@@ -558,8 +559,8 @@ function resolveWriteValueMap(
 }
 
 export interface EvaluateWritableDocumentFormFieldsParams {
-  documentFormSchema: DocumentFormSchema | undefined;
-  documentSchema: DocumentSchema;
+  documentFormSchema: DeepReadonly<DocumentFormSchema> | undefined;
+  documentSchema: DeepReadonly<DocumentSchema>;
   data: Readonly<Record<string, unknown>>;
   templateEvaluator: TemplateEvaluatorPort;
   fieldsAllowlist?: readonly string[] | undefined;
@@ -585,7 +586,7 @@ export function evaluateWritableDocumentFormFields(
   }
 
   const fieldsByKey = new Map(documentSchema.fields.map((f) => [f.key, f]));
-  const selectedEntries: Array<[string, DocumentFormFieldBinding]> = [];
+  const selectedEntries: Array<[string, DeepReadonly<DocumentFormFieldBinding>]> = [];
 
   if (fieldsAllowlist !== undefined) {
     for (const fieldName of fieldsAllowlist) {

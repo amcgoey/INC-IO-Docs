@@ -1,4 +1,4 @@
-import { Value } from '@sinclair/typebox/value';
+import { compileValidator } from '../../../infrastructure/validation/json-schema';
 import {
   DOCUMENT_LOG_CONTEXT_KEY,
   DocumentLogPanelContextSchema,
@@ -35,6 +35,8 @@ export type WorkspaceAddonViewComposer = (
   displayNameResolver?: DocumentTypeDisplayNameResolverPort
 ) => Promise<UiView> | UiView;
 
+const documentLogPanelContextValidator = compileValidator(DocumentLogPanelContextSchema);
+
 function extractDocumentLogPanelContext(
   uiContext: Record<string, unknown> | undefined
 ): DocumentLogPanelContext | undefined {
@@ -42,13 +44,10 @@ function extractDocumentLogPanelContext(
   if (raw === undefined || raw === null) {
     return undefined;
   }
-  if (!Value.Check(DocumentLogPanelContextSchema, raw)) {
-    const details = [...Value.Errors(DocumentLogPanelContextSchema, raw)]
-      .map((e) => `${e.path}: ${e.message}`)
-      .join(', ');
-    throw new Error(`Invalid uiContext["${DOCUMENT_LOG_CONTEXT_KEY}"]: ${details}`);
-  }
-  return raw;
+  return documentLogPanelContextValidator.validate(
+    raw,
+    `Invalid uiContext["${DOCUMENT_LOG_CONTEXT_KEY}"]`
+  );
 }
 
 export function extractSharedActionParameters(
@@ -133,7 +132,7 @@ function buildViewFromSections(
     },
     sections,
     ...(context.uiSchema?.evaluationOrder
-      ? { evaluationOrder: context.uiSchema.evaluationOrder }
+      ? { evaluationOrder: [...context.uiSchema.evaluationOrder] }
       : {}),
   };
 }

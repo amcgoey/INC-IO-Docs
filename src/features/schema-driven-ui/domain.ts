@@ -1,6 +1,8 @@
 import { Type, type Static, type TSchema, type TTuple } from '@sinclair/typebox';
+import { TypeCompiler, type TypeCheck } from '@sinclair/typebox/compiler';
 import { Value } from '@sinclair/typebox/value';
 import type {
+  DeepReadonly,
   UiManifestPort,
   UiViewSchemaAdapterPort,
   UiViewAdapterContext,
@@ -344,9 +346,25 @@ function validateOrThrow<T extends TSchema>(schema: T, value: unknown, errorMess
   }
 }
 
+function createLazyValidator<T extends TSchema>(
+  schema: T
+): (value: unknown, errorMessagePrefix: string) => void {
+  let compiled: TypeCheck<T> | undefined;
+  return (value: unknown, errorMessagePrefix: string): void => {
+    compiled ??= TypeCompiler.Compile(schema);
+    if (!compiled.Check(value)) {
+      const errors = [...compiled.Errors(value)].map((e) => `${e.path}: ${e.message}`);
+      throw new Error(`${errorMessagePrefix}: ${errors.join(', ')}`);
+    }
+  };
+}
+
+const validateGenerateViewRequest = createLazyValidator(GenerateViewRequestSchema);
+const validateUiView = createLazyValidator(UiViewModel);
+
 export function isDynamicLookupField(
   options: unknown,
-  docSchema?: { optionSources?: Record<string, unknown> | undefined }
+  docSchema?: { readonly optionSources?: Readonly<Record<string, unknown>> | undefined }
 ): options is { source: string } {
   if (!options || typeof options !== 'object') return false;
   const record = options as Record<string, unknown>;
@@ -390,7 +408,7 @@ export class SchemaDrivenUiService {
   }
 
   async generateView(request: GenerateViewRequest): Promise<UiView> {
-    validateOrThrow(GenerateViewRequestSchema, request, 'Invalid GenerateViewRequest');
+    validateGenerateViewRequest(request, 'Invalid GenerateViewRequest');
 
     const adapter = this.adapters.get(request.viewId);
     if (!adapter) {
@@ -401,7 +419,7 @@ export class SchemaDrivenUiService {
       request.spaceId ??
       (typeof request.formData?.spaceId === 'string' ? request.formData.spaceId : undefined);
 
-    let resolvedUiSchema: UiSchema | undefined = undefined;
+    let resolvedUiSchema: DeepReadonly<UiSchema> | undefined = undefined;
     let resolvedDocSchema: UiViewAdapterContext['documentSchema'] = undefined;
     let dynamicOptionsPromise:
       | Promise<Record<string, DynamicOptionResolution | DynamicOptionItem[]>>
@@ -417,7 +435,7 @@ export class SchemaDrivenUiService {
           if (requiresUiSchema === 'required') {
             throw new Error(`UiSchema not found for documentTypeKey "${request.documentTypeKey}"`);
           }
-        } else {
+        } else if (!Object.isFrozen(resolvedUiSchema)) {
           validateOrThrow(
             UiSchema,
             resolvedUiSchema,
@@ -439,7 +457,16 @@ export class SchemaDrivenUiService {
                 const optionSource = resolvedDocSchema.optionSources?.[options.source];
                 queries.push({
                   sourceKey: options.source,
-                  ...(optionSource !== undefined ? { optionSource } : {}),
+                  ...(optionSource !== undefined
+                    ? {
+                        optionSource: {
+                          ...optionSource,
+                          properties: optionSource.properties
+                            ? [...optionSource.properties]
+                            : undefined,
+                        },
+                      }
+                    : {}),
                 });
               }
             }
@@ -540,7 +567,7 @@ export class SchemaDrivenUiService {
 
     const view = await adapter.composeView(adapterContext);
 
-    validateOrThrow(UiViewModel, view, 'Generated UiView failed validation');
+    validateUiView(view, 'Generated UiView failed validation');
 
     return view;
   }

@@ -22,17 +22,22 @@ import {
   type DocumentSpaceServiceFactory,
   type SchemaDrivenUiServiceFactory,
 } from './ui-process-manager.wiring';
-import { createSchemaDrivenUiWiring } from './schema-driven-ui.wiring';
+import {
+  createManifestUiAdapter,
+  createSchemaDrivenUiWiring,
+} from './schema-driven-ui.wiring';
+import type { ManifestUiAdapter } from '../features/schema-driven-ui/adapters';
 import {
   createLookupOptionsWiring,
   type LookupOptionsWiring,
 } from './lookup-options.wiring';
-import type { RawManifestProviderPort } from '../features/ui-process-manager';
+import type { ManifestAdapter, RawManifestProviderPort } from '../features/ui-process-manager';
 import type { WorkspaceConfigProviderPort } from '../infrastructure/workspace-addon/config';
 import type {
   ActivityHandler,
   CompiledSchemaRegistryPort,
   DocumentSchemaRegistryPort,
+  TemplateRegistryPort,
   TemplateEvaluatorPort,
   AppConfigurationProviderPort,
 } from '../features/document/ports';
@@ -63,6 +68,7 @@ export interface WorkspaceAddonWiringOptions {
   createDocumentService?: DocumentServiceFactory | undefined;
   documentSpaceService?: DocumentSpaceService | undefined;
   createDocumentSpaceService?: DocumentSpaceServiceFactory | undefined;
+  manifestAdapter?: ManifestUiAdapter | undefined;
   createSchemaDrivenUiService?: SchemaDrivenUiServiceFactory | undefined;
   authVerifier?: WorkspaceAuthVerifierPort | undefined;
   configProvider?: (WorkspaceConfigProviderPort & Partial<AppConfigurationProviderPort>) | undefined;
@@ -72,6 +78,7 @@ export interface WorkspaceAddonWiringOptions {
   appBaseUrl?: string | undefined;
   compiledSchemaRegistry?: CompiledSchemaRegistryPort | undefined;
   documentSchemaRegistry?: DocumentSchemaRegistryPort | undefined;
+  templateRegistry?: TemplateRegistryPort | undefined;
   templateEvaluator?: TemplateEvaluatorPort | undefined;
   driveClient?: GoogleDriveClient | undefined;
   gmailClient?: GoogleGmailClient | undefined;
@@ -115,12 +122,17 @@ export function createRetryableInitializer(init: () => Promise<void>): () => Pro
   };
 }
 
+export interface WorkspaceAddonWiringResult {
+  uiProcessManifestPort?: ManifestAdapter | undefined;
+}
+
 export function wireWorkspaceAddonRoutes(
   options: WorkspaceAddonWiringOptions
-): void {
+): WorkspaceAddonWiringResult {
   const authVerifier: WorkspaceAuthVerifierPort = options.authVerifier ?? new GoogleJwtVerifier();
 
   let uiOrchestrator = options.uiOrchestrator;
+  let uiProcessManifestPort: ManifestAdapter | undefined;
   if (!uiOrchestrator) {
     const manifestProvider: RawManifestProviderPort = options.manifestProvider ?? {
       getRawManifest: async () => ({}),
@@ -135,6 +147,7 @@ export function wireWorkspaceAddonRoutes(
         : undefined);
 
     const gmailClient = options.gmailClient ?? new GoogleGmailClient();
+    const sharedTemplateEvaluator = options.templateEvaluator ?? new HandlebarsAdapter();
 
     let createDocumentSpaceService = options.createDocumentSpaceService;
     if (!createDocumentSpaceService) {
@@ -162,7 +175,7 @@ export function wireWorkspaceAddonRoutes(
             configProvider: appConfigProvider,
             driveClient: options.driveClient,
             sheetsClient: options.sheetsClient,
-            templateEvaluator: options.templateEvaluator,
+            templateEvaluator: sharedTemplateEvaluator,
             documentLogService: options.documentLogService,
           })
         : undefined);
@@ -233,8 +246,11 @@ export function wireWorkspaceAddonRoutes(
         createDocumentService = createDocumentServiceFactory({
           manifestProvider,
           documentSchemaRegistry: options.documentSchemaRegistry,
-          templateEvaluator: options.templateEvaluator ?? new HandlebarsAdapter(),
+          templateEvaluator: sharedTemplateEvaluator,
           compiledSchemaRegistry: options.compiledSchemaRegistry,
+          ...(options.templateRegistry !== undefined
+            ? { templateRegistry: options.templateRegistry }
+            : {}),
           configProvider: appConfigProvider,
           driveClient: options.driveClient,
           gmailClient,
@@ -287,6 +303,8 @@ export function wireWorkspaceAddonRoutes(
             })
         : undefined;
 
+    const manifestAdapter = options.manifestAdapter ?? createManifestUiAdapter(manifestProvider);
+
     let createSchemaDrivenUiService = options.createSchemaDrivenUiService;
     if (!createSchemaDrivenUiService) {
       createSchemaDrivenUiService = (context: WorkspaceExecutionContext) => {
@@ -296,7 +314,9 @@ export function wireWorkspaceAddonRoutes(
           : undefined;
         return createSchemaDrivenUiWiring({
           manifestProvider,
+          manifestAdapter,
           optionsFetcher,
+          templateEvaluator: sharedTemplateEvaluator,
           ...(uiContextQuery !== undefined ? { uiContextQuery } : {}),
         }).schemaDrivenUiService;
       };
@@ -323,9 +343,7 @@ export function wireWorkspaceAddonRoutes(
         workspaceConfigProvider: options.configProvider,
         ...(options.pdfProcessor !== undefined ? { pdfProcessor: options.pdfProcessor } : {}),
         ...(options.docsClient !== undefined ? { docsClient: options.docsClient } : {}),
-        ...(options.templateEvaluator !== undefined
-          ? { templateEvaluator: options.templateEvaluator }
-          : {}),
+        templateEvaluator: sharedTemplateEvaluator,
         getCanonicalOptionsProvider: (ctx) =>
           lookupOptionsWiring.createCanonicalOptionsProvider(ctx),
       });
@@ -367,8 +385,10 @@ export function wireWorkspaceAddonRoutes(
       createLockedFieldsResolver: (ctx) => lookupOptionsWiring.createLockedFieldsResolver(ctx),
       getLookupOptionsInvalidator: (ctx) => lookupOptionsWiring.getPerRequestLookupOptions(ctx),
       evaluateFormChange,
+      templateEvaluator: sharedTemplateEvaluator,
     });
     uiOrchestrator = uiProcessWiring.requestScopedWrapper;
+    uiProcessManifestPort = uiProcessWiring.manifestPort;
   }
 
   registerWorkspaceAddonRoutes(options.server, {
@@ -376,6 +396,10 @@ export function wireWorkspaceAddonRoutes(
     uiOrchestrator: uiOrchestrator!,
     appBaseUrl: options.appBaseUrl,
   });
+
+  return {
+    uiProcessManifestPort,
+  };
 }
 
 

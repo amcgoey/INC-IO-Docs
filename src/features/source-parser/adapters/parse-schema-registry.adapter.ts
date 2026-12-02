@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import { Value } from '@sinclair/typebox/value';
 import jsonLogic from 'json-logic-js';
+import { deepFreeze, type DeepReadonly } from '../../../infrastructure/validation/json-schema';
 import {
   DocumentParseSchemaSchema,
   DocumentFormSchemaSchema,
@@ -300,11 +301,12 @@ function validateDocumentFormSchema(params: {
 }
 
 export class ParseSchemaRegistryAdapter implements ParseSchemaRegistryPort {
-  private readonly parseSchemas = new Map<string, DocumentParseSchema>();
-  private readonly targetSchemas = new Map<string, ParseTargetDocumentSchema>();
-  private readonly formSchemas = new Map<string, DocumentFormSchema>();
-  private readonly aliasDictionaries = new Map<string, AliasDictionary>();
+  private readonly parseSchemas = new Map<string, DeepReadonly<DocumentParseSchema>>();
+  private readonly targetSchemas = new Map<string, DeepReadonly<ParseTargetDocumentSchema>>();
+  private readonly formSchemas = new Map<string, DeepReadonly<DocumentFormSchema>>();
+  private readonly aliasDictionaries = new Map<string, DeepReadonly<AliasDictionary>>();
   private initialized = false;
+  private initPromise: Promise<void> | undefined;
 
   constructor(
     private readonly manifestProvider?: RawManifestProviderPort | undefined,
@@ -315,6 +317,16 @@ export class ParseSchemaRegistryAdapter implements ParseSchemaRegistryPort {
     if (this.initialized) {
       return;
     }
+    if (this.initPromise) {
+      return this.initPromise;
+    }
+    this.initPromise = this.performInitialize().finally(() => {
+      this.initPromise = undefined;
+    });
+    return this.initPromise;
+  }
+
+  private async performInitialize(): Promise<void> {
     if (!this.manifestProvider) {
       this.initialized = true;
       return;
@@ -325,6 +337,11 @@ export class ParseSchemaRegistryAdapter implements ParseSchemaRegistryPort {
       this.initialized = true;
       return;
     }
+
+    const nextParseSchemas = new Map<string, DocumentParseSchema>();
+    const nextTargetSchemas = new Map<string, ParseTargetDocumentSchema>();
+    const nextFormSchemas = new Map<string, DocumentFormSchema>();
+    const nextAliasDictionaries = new Map<string, AliasDictionary>();
 
     const manifest = rawManifest as { documentTypes?: unknown[] };
     const documentTypes = Array.isArray(manifest.documentTypes) ? manifest.documentTypes : [];
@@ -516,7 +533,7 @@ export class ParseSchemaRegistryAdapter implements ParseSchemaRegistryPort {
           .join(', ');
         throw new Error(`Invalid ParseTargetDocumentSchema in "${relPath}": ${errors}`);
       }
-      this.targetSchemas.set(documentTypeKey, candidateTargetSchema);
+      nextTargetSchemas.set(documentTypeKey, candidateTargetSchema);
 
       let validatedFormSchema: DocumentFormSchema | undefined;
       if (docDef.documentFormSchema !== undefined) {
@@ -531,7 +548,7 @@ export class ParseSchemaRegistryAdapter implements ParseSchemaRegistryPort {
           cleanedOptions,
           cleanedOptionSources,
         });
-        this.formSchemas.set(documentTypeKey, validatedFormSchema);
+        nextFormSchemas.set(documentTypeKey, validatedFormSchema);
       }
 
       if (!docDef.documentParseSchema) {
@@ -630,7 +647,7 @@ export class ParseSchemaRegistryAdapter implements ParseSchemaRegistryPort {
         }
       }
 
-      this.parseSchemas.set(documentTypeKey, parseSchema);
+      nextParseSchemas.set(documentTypeKey, parseSchema);
     }
 
     const rawAliases = (manifest as { aliases?: unknown }).aliases;
@@ -676,29 +693,46 @@ export class ParseSchemaRegistryAdapter implements ParseSchemaRegistryPort {
           normalizedMappings[normKey] = [...aliases];
         }
 
-        this.aliasDictionaries.set(sourceKey, {
+        nextAliasDictionaries.set(sourceKey, {
           source: aliasDict.source,
           mappings: normalizedMappings,
         });
       }
     }
 
+    this.parseSchemas.clear();
+    for (const [k, v] of nextParseSchemas.entries()) {
+      this.parseSchemas.set(k, deepFreeze(v));
+    }
+    this.targetSchemas.clear();
+    for (const [k, v] of nextTargetSchemas.entries()) {
+      this.targetSchemas.set(k, deepFreeze(v));
+    }
+    this.formSchemas.clear();
+    for (const [k, v] of nextFormSchemas.entries()) {
+      this.formSchemas.set(k, deepFreeze(v));
+    }
+    this.aliasDictionaries.clear();
+    for (const [k, v] of nextAliasDictionaries.entries()) {
+      this.aliasDictionaries.set(k, deepFreeze(v));
+    }
+
     this.initialized = true;
   }
 
-  getParseSchema(documentTypeKey: string): DocumentParseSchema | undefined {
+  getParseSchema(documentTypeKey: string): DeepReadonly<DocumentParseSchema> | undefined {
     return this.parseSchemas.get(documentTypeKey);
   }
 
-  getTargetSchema(documentTypeKey: string): ParseTargetDocumentSchema | undefined {
+  getTargetSchema(documentTypeKey: string): DeepReadonly<ParseTargetDocumentSchema> | undefined {
     return this.targetSchemas.get(documentTypeKey);
   }
 
-  getDocumentFormSchema(documentTypeKey: string): DocumentFormSchema | undefined {
+  getDocumentFormSchema(documentTypeKey: string): DeepReadonly<DocumentFormSchema> | undefined {
     return this.formSchemas.get(documentTypeKey);
   }
 
-  getAliasDictionary(sourceKey: string): AliasDictionary | undefined {
+  getAliasDictionary(sourceKey: string): DeepReadonly<AliasDictionary> | undefined {
     return this.aliasDictionaries.get(sourceKey);
   }
 }

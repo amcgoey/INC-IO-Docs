@@ -51,14 +51,17 @@ import { EnvTemplateRegistryAdapter } from '../features/document/adapters/env-te
 
 export interface DocumentFeatureWiringOptions {
   manifestProvider: RawManifestProviderPort;
+  configProvider?: AppConfigurationProviderPort | undefined;
   templateEvaluator?: TemplateEvaluatorPort | undefined;
   documentSchemaRegistry?: DocumentSchemaRegistryPort | undefined;
   compiledSchemaRegistry?: CompiledSchemaRegistryPort | undefined;
+  templateRegistry?: TemplateRegistryPort | undefined;
 }
 
 export interface DocumentFeatureWiring {
   documentSchemaRegistry: DocumentSchemaRegistryPort;
   compiledSchemaRegistry: CompiledSchemaRegistryPort;
+  templateRegistry: TemplateRegistryPort;
 }
 
 function resolveCompiledSchemaRegistry(
@@ -83,10 +86,16 @@ export function createDocumentFeatureWiring(
     documentSchemaRegistry,
     options.compiledSchemaRegistry
   );
+  const templateRegistry = createTemplateRegistry({
+    templateRegistry: options.templateRegistry,
+    configProvider: options.configProvider,
+    manifestProvider: options.manifestProvider,
+  });
 
   return {
     documentSchemaRegistry,
     compiledSchemaRegistry,
+    templateRegistry,
   };
 }
 
@@ -178,6 +187,12 @@ export interface CreateDocumentServiceFactoryOptions {
 export function createDocumentServiceFactory(
   options: CreateDocumentServiceFactoryOptions
 ): DocumentServiceFactory {
+  const templateRegistry = createTemplateRegistry({
+    templateRegistry: options.templateRegistry,
+    configProvider: options.configProvider,
+    manifestProvider: options.manifestProvider,
+  });
+
   return async (
     context: WorkspaceExecutionContext,
     requestContext?: WorkspaceExecutionContext
@@ -251,12 +266,6 @@ export function createDocumentServiceFactory(
       sourceFiles,
       sourceFileHydrator,
       isFileSourceEmailAttachments,
-    });
-
-    const templateRegistry = createTemplateRegistry({
-      templateRegistry: options.templateRegistry,
-      configProvider: options.configProvider,
-      manifestProvider: options.manifestProvider,
     });
 
     const contentActivityHandler = createDocumentContentHandler({

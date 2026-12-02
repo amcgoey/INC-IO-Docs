@@ -369,13 +369,13 @@ export const LogTargetDocumentSchemaSchema = Type.Object(
 export type LogTargetDocumentSchema = Static<typeof LogTargetDocumentSchemaSchema>;
 
 export interface LogMustacheTemplateToken {
-  original: string;
-  parts: string[];
+  readonly original: string;
+  readonly parts: readonly string[];
 }
 
 export interface LogParsedMustacheTemplate {
-  tokens: LogMustacheTemplateToken[];
-  literals: string[];
+  readonly tokens: readonly LogMustacheTemplateToken[];
+  readonly literals: readonly string[];
 }
 
 // --- Domain Errors ---
@@ -461,12 +461,20 @@ export interface LogTemplateEvaluatorPort {
   evaluate(template: string, context: Record<string, unknown>): string;
 }
 
+export type DeepReadonly<T> = T extends (...args: never[]) => unknown
+  ? T
+  : T extends readonly (infer U)[]
+    ? readonly DeepReadonly<U>[]
+    : T extends object
+      ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+      : T;
+
 export interface LogSchemaRegistryPort {
   initialize(): Promise<void>;
-  getDiscoveryConfig(spaceTypeId?: string): DocumentLogDiscoveryConfig | undefined;
+  getDiscoveryConfig(spaceTypeId?: string): DeepReadonly<DocumentLogDiscoveryConfig> | undefined;
   getSpaceFetchMethod?(spaceTypeId: string): DocumentSpaceFetchMethod | undefined;
-  getDocumentLogSchema(documentTypeKey: string): DocumentLogSchema | undefined;
-  getTargetSchema(documentTypeKey: string): LogTargetDocumentSchema | undefined;
+  getDocumentLogSchema(documentTypeKey: string): DeepReadonly<DocumentLogSchema> | undefined;
+  getTargetSchema(documentTypeKey: string): DeepReadonly<LogTargetDocumentSchema> | undefined;
 }
 
 export interface LogDiscoveryQuery {
