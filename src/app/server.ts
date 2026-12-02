@@ -215,6 +215,7 @@ export function createApp(options?: AppOptions): AppInstance {
       documentLogWiring.getPerRequestService(requestContext),
     ensureDocumentLogInitialized,
     getDocumentSpaceService: (requestContext) => createDocumentSpaceService(requestContext),
+    getCacheSession: cacheWiring.getSession,
   });
 
   const documentService = wireDocumentServicesAndRoutes({

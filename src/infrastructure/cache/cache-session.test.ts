@@ -127,6 +127,79 @@ describe('CacheSession', () => {
     expect(store.get('user:alice:document-space:projects')).toBeUndefined();
   });
 
+  it('races each caller AbortSignal locally without cancelling shared single-flight load for other callers', async () => {
+    const store = new CacheStore();
+    const session = new CacheSession({ store, principalKey: 'user:alice' });
+
+    let resolveLoader!: (value: string[]) => void;
+    const loader = vi.fn(
+      () =>
+        new Promise<string[]>((resolve) => {
+          resolveLoader = resolve;
+        })
+    );
+
+    const controller1 = new AbortController();
+    const controller2 = new AbortController();
+
+    const p1 = session.getOrLoad('lookup:folders:space-1', loader, {
+      ttlMs: 120_000,
+      signal: controller1.signal,
+    });
+    const p2 = session.getOrLoad('lookup:folders:space-1', loader, {
+      ttlMs: 120_000,
+      signal: controller2.signal,
+    });
+
+    expect(loader).toHaveBeenCalledTimes(1);
+
+    controller1.abort(new Error('caller 1 aborted'));
+    await expect(p1).rejects.toThrow('caller 1 aborted');
+
+    resolveLoader(['Folder A']);
+    await expect(p2).resolves.toEqual(['Folder A']);
+    expect(store.get('user:alice:lookup:folders:space-1')).toEqual(['Folder A']);
+  });
+
+  it('rejects immediately when caller signal is already aborted without invoking loader', async () => {
+    const store = new CacheStore();
+    const session = new CacheSession({ store, principalKey: 'user:alice' });
+    const loader = vi.fn().mockResolvedValue(['Folder A']);
+
+    const controller = new AbortController();
+    controller.abort(new Error('already aborted'));
+
+    await expect(
+      session.getOrLoad('lookup:folders:space-1', loader, {
+        ttlMs: 120_000,
+        signal: controller.signal,
+      })
+    ).rejects.toThrow('already aborted');
+    expect(loader).not.toHaveBeenCalled();
+  });
+
+  it('supports dynamic ttlMs callback based on loaded value', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+      const store = new CacheStore();
+      const session = new CacheSession({ store, principalKey: 'user:alice' });
+
+      const loader = vi
+        .fn<() => Promise<{ status: 'empty' | 'ready' }>>()
+        .mockResolvedValue({ status: 'empty' });
+      await session.getOrLoad('lookup:folders:space-1', loader, {
+        ttlMs: (val) => (val.status === 'empty' ? 30_000 : 120_000),
+      });
+
+      expect(store.get('user:alice:lookup:folders:space-1')).toEqual({ status: 'empty' });
+      vi.advanceTimersByTime(30_000);
+      expect(store.get('user:alice:lookup:folders:space-1')).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('defaults bypassRead to false and skips CacheStore.get once per key when bypassRead is true, writing through on success', async () => {
     const store = new CacheStore();
     const normalSession = new CacheSession({ store, principalKey: 'user:alice' });

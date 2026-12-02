@@ -5,12 +5,15 @@ import {
   type DeepReadonly,
   type DocumentLogOptionSourcePort,
   type DriveFolderListClient,
+  type DriveOptionSourcePort,
   type LookupDocumentSchema,
   type LookupManifestPort,
   type LookupOptionsPort,
   type LookupSpaceContext,
   type RawLookupManifestProviderPort,
 } from '../features/lookup-options';
+import { CachingDriveOptionSourceAdapter } from '../features/lookup-options/adapters/caching-drive-option-source.adapter';
+import type { CacheSession } from '../infrastructure/cache/cache-session';
 import { deepFreeze } from '../infrastructure/validation/json-schema';
 import {
   DocumentLogConfigurationError,
@@ -53,6 +56,7 @@ export interface LookupOptionsWiringOptions {
   getDocumentSpaceService?:
     | ((context: WorkspaceExecutionContext) => Promise<DocumentSpaceService> | DocumentSpaceService)
     | undefined;
+  getCacheSession?: ((context: WorkspaceExecutionContext) => CacheSession) | undefined;
   timeoutMs?: number | undefined;
   lookupTimeoutMs?: number | undefined;
 }
@@ -568,8 +572,14 @@ export function createLookupOptionsWiring(
       context ?? {}
     );
 
+    const rawDriveOptionSource: DriveOptionSourcePort = new DriveOptionSourceAdapter(driveClient);
+    const driveOptionSource =
+      context && options.getCacheSession
+        ? new CachingDriveOptionSourceAdapter(rawDriveOptionSource, options.getCacheSession(context))
+        : rawDriveOptionSource;
+
     return new LookupOptionsService(manifestPort, {
-      driveOptionSource: new DriveOptionSourceAdapter(driveClient),
+      driveOptionSource,
       ...(documentLogOptionSource !== undefined ? { documentLogOptionSource } : {}),
       ...(resolvedTimeoutMs !== undefined ? { lookupTimeoutMs: resolvedTimeoutMs } : {}),
     });

@@ -228,6 +228,9 @@ export function wireWorkspaceAddonRoutes(
           : options.documentSpaceService
             ? { getDocumentSpaceService: () => options.documentSpaceService! }
             : {}),
+        ...(options.getCacheSession !== undefined
+          ? { getCacheSession: options.getCacheSession }
+          : {}),
       });
 
     let createAdditionalActivityHandlers = options.createAdditionalActivityHandlers;
