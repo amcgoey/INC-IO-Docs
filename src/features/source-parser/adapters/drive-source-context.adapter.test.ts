@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { DriveSourceContextAdapter } from './drive-source-context.adapter';
+import { CachingDriveSourceContextClientAdapter } from './caching-drive-source-context-client.adapter';
+import { CacheStore } from '../../../infrastructure/cache/cache-store';
+import { CacheSession } from '../../../infrastructure/cache/cache-session';
 import type {
   DriveSourceContextClientPort,
   DriveSourceFileMetadata,
@@ -602,6 +605,72 @@ describe('DriveSourceContextAdapter', () => {
         (c) => c[0] === 'restricted-parent'
       );
       expect(parentCalls).toHaveLength(1);
+    });
+  });
+
+  describe('Two-tier Request Memo + Live API Cache integration', () => {
+    it('preserves intra-request 403/404 and pass-through deduplication while caching successful reads across requests', async () => {
+      fileStore.set('leaf-1', {
+        id: 'leaf-1',
+        name: 'Leaf1.pdf',
+        parents: ['restricted-parent'],
+        driveId: 'drive-proj-1',
+      });
+      fileStore.set('leaf-2', {
+        id: 'leaf-2',
+        name: 'Leaf2.pdf',
+        parents: ['restricted-parent'],
+        driveId: 'drive-proj-1',
+      });
+
+      mockClient.getFile = vi.fn().mockImplementation(async (fileId: string) => {
+        if (fileStore.has(fileId)) {
+          return fileStore.get(fileId)!;
+        }
+        if (fileId === 'restricted-parent') {
+          throw new GoogleDriveApiError('Forbidden', { statusCode: 403 });
+        }
+        throw new Error(`Unexpected fileId: ${fileId}`);
+      });
+
+      const store = new CacheStore();
+
+      // Pass-through mode (principalKey: undefined): Tier-2 Request Memo still deduplicates within request
+      const passThroughSession = new CacheSession({ store, principalKey: undefined });
+      const passThroughAdapter = new DriveSourceContextAdapter(
+        new CachingDriveSourceContextClientAdapter(mockClient, passThroughSession)
+      );
+      await passThroughAdapter.getItemHierarchy('leaf-1');
+      await passThroughAdapter.getItemHierarchy('leaf-2');
+      expect(mockClient.listSharedDrives).toHaveBeenCalledTimes(1);
+      expect(
+        (mockClient.getFile as ReturnType<typeof vi.fn>).mock.calls.filter(
+          (c) => c[0] === 'restricted-parent'
+        )
+      ).toHaveLength(1);
+
+      // Authenticated request 1: populates Live API Cache for leaf-1 and listSharedDrives
+      vi.mocked(mockClient.getFile).mockClear();
+      vi.mocked(mockClient.listSharedDrives!).mockClear();
+
+      const session1 = new CacheSession({ store, principalKey: 'user:alice' });
+      const adapter1 = new DriveSourceContextAdapter(
+        new CachingDriveSourceContextClientAdapter(mockClient, session1)
+      );
+      const h1 = await adapter1.getItemHierarchy('leaf-1');
+      expect(h1.driveName).toBe('Project 1001 Alpha');
+      expect(mockClient.getFile).toHaveBeenCalledTimes(2); // leaf-1 + restricted-parent (403)
+      expect(mockClient.listSharedDrives).toHaveBeenCalledTimes(1);
+
+      // Authenticated request 2 (new DriveSourceContextAdapter + CacheSession): hits Live API Cache for leaf-1 & shared drives, retries 403 parent
+      const session2 = new CacheSession({ store, principalKey: 'user:alice' });
+      const adapter2 = new DriveSourceContextAdapter(
+        new CachingDriveSourceContextClientAdapter(mockClient, session2)
+      );
+      const h2 = await adapter2.getItemHierarchy('leaf-1');
+      expect(h2.driveName).toBe('Project 1001 Alpha');
+      expect(mockClient.getFile).toHaveBeenCalledTimes(3); // only restricted-parent re-attempted
+      expect(mockClient.listSharedDrives).toHaveBeenCalledTimes(1);
     });
   });
 });

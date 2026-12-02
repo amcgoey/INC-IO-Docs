@@ -10,13 +10,15 @@ import type {
 } from '../../src/infrastructure/workspace-addon/api';
 import type { DocumentSpaceStoragePort } from '../../src/features/document-space/ports';
 import type { DriveServicePort, DocumentServicePort } from '../../src/features/document/ports';
+import type { DriveSourceContextClientPort } from '../../src/features/source-parser/ports';
 import { injectWorkspaceRequest } from './utils/workspace-request';
 
-describe('Workspace Addon Live API Cache E2E (DocumentSpace tracer bullet)', () => {
+describe('Workspace Addon Live API Cache E2E (DocumentSpace + SourceParser)', () => {
   let mockAuthVerifier: WorkspaceAuthVerifierPort;
   let mockUserIdTokenVerifier: WorkspaceUserIdTokenVerifierPort;
   let mockStorageAdapter: DocumentSpaceStoragePort;
   let mockDriveService: DriveServicePort;
+  let mockDriveContextClient: DriveSourceContextClientPort;
   let mockDocumentService: DocumentServicePort & {
     initialize: ReturnType<typeof vi.fn>;
   };
@@ -29,10 +31,7 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace tracer bullet)', () 
       userIdTokenVerifier: mockUserIdTokenVerifier,
       storageAdapter: mockStorageAdapter,
       driveService: mockDriveService,
-      driveContextClient: {
-        getFile: (fileId: string) => mockDriveService.getFile(fileId),
-        listSharedDrives: vi.fn().mockResolvedValue({ drives: [] }),
-      },
+      driveContextClient: mockDriveContextClient,
       documentService: mockDocumentService,
     });
   }
@@ -116,6 +115,18 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace tracer bullet)', () 
       downloadAsBuffer: vi.fn().mockResolvedValue(new Uint8Array()),
       saveBuffer: vi.fn().mockResolvedValue({ id: 'saved-1', name: 'Saved.pdf', parents: ['root'] }),
       uploadStream: vi.fn().mockResolvedValue({ id: 'stream-1', name: 'Streamed.pdf', parents: ['root'] }),
+    };
+
+    mockDriveContextClient = {
+      getFile: vi.fn().mockResolvedValue({
+        id: 'drive-file-001',
+        name: 'Q4_Strategy_Plan.pdf',
+        parents: ['drive-proj-1'],
+        driveId: 'drive-proj-1',
+      }),
+      listSharedDrives: vi.fn().mockResolvedValue({
+        drives: [{ id: 'drive-proj-1', name: 'Active Projects' }],
+      }),
     };
 
     mockDocumentService = {
@@ -272,5 +283,114 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace tracer bullet)', () 
       }),
     });
     expect(vi.mocked(mockStorageAdapter.fetchSpaces).mock.calls.length).toBe(callsAfterTurn1 * 2);
+  });
+
+  it('reuses SourceParser Drive metadata and Shared Drive lists across warm turns per verified user', async () => {
+    const app = buildApp();
+    await app.initialize();
+    vi.mocked(mockDriveContextClient.getFile).mockClear();
+    vi.mocked(mockDriveContextClient.listSharedDrives!).mockClear();
+
+    const firstTurn = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/drive-items-selected',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-turn-1',
+      }),
+    });
+    expect(firstTurn.statusCode).toBe(200);
+    const getFileCallsAfterTurn1 = vi.mocked(mockDriveContextClient.getFile).mock.calls.length;
+    const listDrivesCallsAfterTurn1 = vi.mocked(mockDriveContextClient.listSharedDrives!).mock.calls.length;
+    expect(getFileCallsAfterTurn1).toBeGreaterThan(0);
+    expect(listDrivesCallsAfterTurn1).toBeGreaterThan(0);
+
+    const secondTurn = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/drive-items-selected',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-turn-2',
+      }),
+    });
+    expect(secondTurn.statusCode).toBe(200);
+    expect(vi.mocked(mockDriveContextClient.getFile).mock.calls.length).toBe(getFileCallsAfterTurn1);
+    expect(vi.mocked(mockDriveContextClient.listSharedDrives!).mock.calls.length).toBe(
+      listDrivesCallsAfterTurn1
+    );
+
+    // Distinct verified user (Bob) cannot hit Alice's SourceParser cache entries
+    const bobTurn = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/drive-items-selected',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-bob',
+        userOAuthToken: 'ya29.bob-turn-1',
+      }),
+    });
+    expect(bobTurn.statusCode).toBe(200);
+    expect(vi.mocked(mockDriveContextClient.getFile).mock.calls.length).toBe(
+      getFileCallsAfterTurn1 * 2
+    );
+    expect(vi.mocked(mockDriveContextClient.listSharedDrives!).mock.calls.length).toBe(
+      listDrivesCallsAfterTurn1 * 2
+    );
+  });
+
+  it('bypasses SourceParser Live API Cache when userIdToken is absent or LIVE_API_CACHE_ENABLED=false', async () => {
+    const app = buildApp();
+    await app.initialize();
+    vi.mocked(mockDriveContextClient.getFile).mockClear();
+    vi.mocked(mockDriveContextClient.listSharedDrives!).mockClear();
+
+    await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/drive-items-selected',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDriveSelectedPayload({
+        userOAuthToken: 'ya29.no-id-token-1',
+      }),
+    });
+    const callsNoToken1 = vi.mocked(mockDriveContextClient.getFile).mock.calls.length;
+
+    await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/drive-items-selected',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDriveSelectedPayload({
+        userOAuthToken: 'ya29.no-id-token-2',
+      }),
+    });
+    expect(vi.mocked(mockDriveContextClient.getFile).mock.calls.length).toBe(callsNoToken1 * 2);
+
+    vi.stubEnv('LIVE_API_CACHE_ENABLED', 'false');
+    const disabledApp = buildApp();
+    await disabledApp.initialize();
+    vi.mocked(mockDriveContextClient.getFile).mockClear();
+
+    await injectWorkspaceRequest(disabledApp.server, {
+      method: 'POST',
+      url: '/workspace/drive-items-selected',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-1',
+      }),
+    });
+    const callsDisabled1 = vi.mocked(mockDriveContextClient.getFile).mock.calls.length;
+
+    await injectWorkspaceRequest(disabledApp.server, {
+      method: 'POST',
+      url: '/workspace/drive-items-selected',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-2',
+      }),
+    });
+    expect(vi.mocked(mockDriveContextClient.getFile).mock.calls.length).toBe(callsDisabled1 * 2);
   });
 });
