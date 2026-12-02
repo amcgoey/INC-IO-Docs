@@ -37,7 +37,11 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace tracer bullet)', () 
     });
   }
 
-  function buildDriveSelectedPayload(options: { userIdToken?: string; userOAuthToken: string }) {
+  function buildDriveSelectedPayload(options: {
+    userIdToken?: string;
+    userOAuthToken: string;
+    action?: string;
+  }) {
     return {
       authorizationEventObject: {
         userOAuthToken: options.userOAuthToken,
@@ -52,6 +56,15 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace tracer bullet)', () 
           },
         ],
       },
+      ...(options.action !== undefined
+        ? {
+            commonEventObject: {
+              parameters: {
+                action: options.action,
+              },
+            },
+          }
+        : {}),
     };
   }
 
@@ -274,6 +287,303 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace tracer bullet)', () 
     expect(vi.mocked(mockStorageAdapter.fetchSpaces).mock.calls.length).toBe(callsAfterTurn1 * 2);
   });
 
+  it('bypasses cache once and writes through on Refresh without evicting teammates', async () => {
+    const app = buildApp();
+    await app.initialize();
+    vi.mocked(mockStorageAdapter.fetchSpaces).mockClear();
+
+    vi.mocked(mockStorageAdapter.fetchSpaces).mockImplementation(async (_config, typeId: string) => [
+      {
+        id: `space-${typeId}-v1`,
+        typeId,
+        name: `${typeId} v1`,
+        abstractStorageId: `folder-${typeId}-v1`,
+      },
+    ]);
+
+    // Warm Alice and Bob caches
+    const aliceWarm = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/drive-items-selected',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-1',
+      }),
+    });
+    expect(aliceWarm.statusCode).toBe(200);
+    expect(aliceWarm.payload).toContain('projects v1');
+
+    const bobWarm = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/drive-items-selected',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-bob',
+        userOAuthToken: 'ya29.bob-1',
+      }),
+    });
+    expect(bobWarm.statusCode).toBe(200);
+    expect(bobWarm.payload).toContain('projects v1');
+    const callsAfterWarmup = vi.mocked(mockStorageAdapter.fetchSpaces).mock.calls.length;
+
+    // Upstream now returns v2
+    vi.mocked(mockStorageAdapter.fetchSpaces).mockImplementation(async (_config, typeId: string) => [
+      {
+        id: `space-${typeId}-v2`,
+        typeId,
+        name: `${typeId} v2`,
+        abstractStorageId: `folder-${typeId}-v2`,
+      },
+    ]);
+
+    // Alice triggers Refresh -> bypasses cache and writes v2 through
+    const aliceRefresh = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-2',
+        action: 'refresh',
+      }),
+    });
+    expect(aliceRefresh.statusCode).toBe(200);
+    expect(aliceRefresh.payload).toContain('projects v2');
+    const callsAfterRefresh = vi.mocked(mockStorageAdapter.fetchSpaces).mock.calls.length;
+    expect(callsAfterRefresh).toBeGreaterThan(callsAfterWarmup);
+
+    // Subsequent normal turn for Alice hits the written-through v2 cache (zero extra fetchSpaces calls)
+    const aliceAfterRefresh = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/drive-items-selected',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-3',
+      }),
+    });
+    expect(aliceAfterRefresh.statusCode).toBe(200);
+    expect(aliceAfterRefresh.payload).toContain('projects v2');
+    expect(vi.mocked(mockStorageAdapter.fetchSpaces).mock.calls.length).toBe(callsAfterRefresh);
+
+    // Bob's warm v1 cache was never evicted by Alice's Refresh
+    const bobAfterAliceRefresh = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/drive-items-selected',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-bob',
+        userOAuthToken: 'ya29.bob-2',
+      }),
+    });
+    expect(bobAfterAliceRefresh.statusCode).toBe(200);
+    expect(bobAfterAliceRefresh.payload).toContain('projects v1');
+    expect(vi.mocked(mockStorageAdapter.fetchSpaces).mock.calls.length).toBe(callsAfterRefresh);
+  });
+
+  it('bypasses cache once and writes through on Start Over', async () => {
+    const app = buildApp();
+    await app.initialize();
+    vi.mocked(mockStorageAdapter.fetchSpaces).mockClear();
+
+    vi.mocked(mockStorageAdapter.fetchSpaces).mockImplementation(async (_config, typeId: string) => [
+      {
+        id: `space-${typeId}-v1`,
+        typeId,
+        name: `${typeId} v1`,
+        abstractStorageId: `folder-${typeId}-v1`,
+      },
+    ]);
+
+    await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/drive-items-selected',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-1',
+      }),
+    });
+    const callsAfterWarmup = vi.mocked(mockStorageAdapter.fetchSpaces).mock.calls.length;
+
+    vi.mocked(mockStorageAdapter.fetchSpaces).mockImplementation(async (_config, typeId: string) => [
+      {
+        id: `space-${typeId}-v2`,
+        typeId,
+        name: `${typeId} v2`,
+        abstractStorageId: `folder-${typeId}-v2`,
+      },
+    ]);
+
+    const startOverTurn = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-2',
+        action: 'startOver',
+      }),
+    });
+    expect(startOverTurn.statusCode).toBe(200);
+    expect(startOverTurn.payload).toContain('projects v2');
+    const callsAfterStartOver = vi.mocked(mockStorageAdapter.fetchSpaces).mock.calls.length;
+    expect(callsAfterStartOver).toBeGreaterThan(callsAfterWarmup);
+
+    const followUpTurn = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/drive-items-selected',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-3',
+      }),
+    });
+    expect(followUpTurn.statusCode).toBe(200);
+    expect(followUpTurn.payload).toContain('projects v2');
+    expect(vi.mocked(mockStorageAdapter.fetchSpaces).mock.calls.length).toBe(callsAfterStartOver);
+  });
+
+  it('preserves warm cache when Refresh encounters a transient upstream error', async () => {
+    const app = buildApp();
+    await app.initialize();
+    vi.mocked(mockStorageAdapter.fetchSpaces).mockClear();
+
+    vi.mocked(mockStorageAdapter.fetchSpaces).mockImplementation(async (_config, typeId: string) => [
+      {
+        id: `space-${typeId}-warm`,
+        typeId,
+        name: `${typeId} warm`,
+        abstractStorageId: `folder-${typeId}-warm`,
+      },
+    ]);
+
+    const warmTurn = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/drive-items-selected',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-1',
+      }),
+    });
+    expect(warmTurn.statusCode).toBe(200);
+    expect(warmTurn.payload).toContain('projects warm');
+    const callsAfterWarmup = vi.mocked(mockStorageAdapter.fetchSpaces).mock.calls.length;
+
+    vi.mocked(mockStorageAdapter.fetchSpaces).mockRejectedValue(
+      new Error('503 Service Unavailable')
+    );
+
+    const failedRefresh = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-2',
+        action: 'refresh',
+      }),
+    });
+    expect(failedRefresh.statusCode).toBe(200);
+    expect(failedRefresh.payload).not.toContain('projects warm');
+    const callsAfterFailedRefresh = vi.mocked(mockStorageAdapter.fetchSpaces).mock.calls.length;
+    expect(callsAfterFailedRefresh).toBeGreaterThan(callsAfterWarmup);
+
+    // Subsequent normal turn still serves Alice's preserved warm cache without hitting fetchSpaces
+    const recoveryTurn = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/drive-items-selected',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-3',
+      }),
+    });
+    expect(recoveryTurn.statusCode).toBe(200);
+    expect(recoveryTurn.payload).toContain('projects warm');
+    expect(vi.mocked(mockStorageAdapter.fetchSpaces).mock.calls.length).toBe(
+      callsAfterFailedRefresh
+    );
+  });
+
+  it('deletes stale entry when Refresh returns an oversized payload exceeding 2 MiB', async () => {
+    const app = buildApp();
+    await app.initialize();
+    vi.mocked(mockStorageAdapter.fetchSpaces).mockClear();
+
+    vi.mocked(mockStorageAdapter.fetchSpaces).mockImplementation(async (_config, typeId: string) => [
+      {
+        id: `space-${typeId}-stale`,
+        typeId,
+        name: `${typeId} stale`,
+        abstractStorageId: `folder-${typeId}-stale`,
+      },
+    ]);
+
+    const warmTurn = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/drive-items-selected',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-1',
+      }),
+    });
+    expect(warmTurn.statusCode).toBe(200);
+    expect(warmTurn.payload).toContain('projects stale');
+
+    // Refresh returns an oversized (> 2 MiB) space list
+    const hugeName = 'X'.repeat(2 * 1024 * 1024 + 64);
+    vi.mocked(mockStorageAdapter.fetchSpaces).mockImplementation(async (_config, typeId: string) => [
+      {
+        id: `space-${typeId}-huge`,
+        typeId,
+        name: hugeName,
+        abstractStorageId: `folder-${typeId}-huge`,
+      },
+    ]);
+
+    const oversizedRefresh = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-2',
+        action: 'refresh',
+      }),
+    });
+    expect(oversizedRefresh.statusCode).toBe(200);
+    const callsAfterOversizedRefresh = vi.mocked(mockStorageAdapter.fetchSpaces).mock.calls.length;
+
+    // Because stale entry was deleted and oversized value was not cached, next turn fetches fresh v3
+    vi.mocked(mockStorageAdapter.fetchSpaces).mockImplementation(async (_config, typeId: string) => [
+      {
+        id: `space-${typeId}-v3`,
+        typeId,
+        name: `${typeId} v3`,
+        abstractStorageId: `folder-${typeId}-v3`,
+      },
+    ]);
+
+    const nextTurn = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/drive-items-selected',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildDriveSelectedPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-3',
+      }),
+    });
+    expect(nextTurn.statusCode).toBe(200);
+    expect(nextTurn.payload).toContain('projects v3');
+    expect(vi.mocked(mockStorageAdapter.fetchSpaces).mock.calls.length).toBeGreaterThan(
+      callsAfterOversizedRefresh
+    );
+  });
+
   function buildSpaceSelectedActionPayload(options: {
     userIdToken?: string;
     userOAuthToken: string;
@@ -316,7 +626,11 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace tracer bullet)', () 
     await app.initialize();
     const listFoldersSpy = vi.mocked(GoogleDriveClient.prototype.listFolders);
     listFoldersSpy.mockResolvedValue({
-      folders: [{ id: 'f-1', name: '1 Admin' }, { id: 'f-2', name: 'Communication' }, { id: 'f-3', name: 'Acme Corp' }],
+      folders: [
+        { id: 'f-1', name: '1 Admin' },
+        { id: 'f-2', name: 'Communication' },
+        { id: 'f-3', name: 'Acme Corp' },
+      ],
     });
     listFoldersSpy.mockClear();
 

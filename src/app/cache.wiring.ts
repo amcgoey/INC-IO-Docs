@@ -25,10 +25,13 @@ export function createAppCacheWiring(options?: AppCacheWiringOptions): AppCacheW
     if (existing) {
       return existing;
     }
+    const bypassRead =
+      requestContext.actionName === 'refresh' || requestContext.actionName === 'startOver';
     const session = new CacheSession({
       store,
       principalKey: requestContext.principalKey,
       enabled: options?.enabled,
+      bypassRead,
     });
     sessions.set(requestContext, session);
     return session;

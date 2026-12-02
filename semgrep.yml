@@ -123,6 +123,25 @@ rules:
           metavariable: $MODULE
           regex: '(^|/)infra(/|$)'
 
+  # 7.6. Live API Cache Driven-Port Decorator Seam (ADR 0028)
+  - id: live-api-cache-seam
+    message: "Live API Cache infrastructure must only be imported by caching-*.adapter.ts feature adapters, src/app/ composition roots, src/infrastructure/cache/, and tests (ADR 0028, CODING_STANDARDS Rule 10)."
+    severity: ERROR
+    languages: [typescript, javascript]
+    paths:
+      exclude:
+        - "/src/features/**/adapters/caching-*.adapter.ts"
+        - "/src/app/**"
+        - "/src/infrastructure/cache/**"
+        - "**/*.test.ts"
+        - "**/*.test.js"
+        - "**/test/**"
+    patterns:
+      - pattern-either: *import_patterns
+      - metavariable-regex:
+          metavariable: $MODULE
+          regex: '((^|.*/)infrastructure/cache(/|$)|(^|/)\.\.(/\.\.)*/cache(/|$))'
+
   # =========================================================================
   # MODERATE RULES (WARNING) - Loosened during prototyping
   # =========================================================================
