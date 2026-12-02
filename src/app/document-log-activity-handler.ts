@@ -1,5 +1,5 @@
 import { Type, type Static } from '@sinclair/typebox';
-import { Value } from '@sinclair/typebox/value';
+import { compileValidator } from '../infrastructure/validation/json-schema';
 import type { Activity } from '../features/document/domain';
 import {
   findPrimaryFiledFile,
@@ -37,6 +37,9 @@ export const ReadLogPayloadSchema = Type.Object(
   { additionalProperties: false }
 );
 export type ReadLogPayload = Static<typeof ReadLogPayloadSchema>;
+
+const writeLogPayloadValidator = compileValidator(WriteLogPayloadSchema);
+const readLogPayloadValidator = compileValidator(ReadLogPayloadSchema);
 
 const RESERVED_READ_OUTPUT_VARIABLES = new Set(['documentLogRead', 'documentLogWrite']);
 const DEFAULT_READ_OUTPUT_VARIABLE = 'logEntries';
@@ -107,17 +110,15 @@ export class DocumentLogActivityHandler implements ActivityHandler {
     context?: ActivityExecutionContext
   ): Promise<ActivityOutput> {
     const rawPayload = activity.payload ?? {};
-    if (!Value.Check(WriteLogPayloadSchema, rawPayload)) {
-      const details = [...Value.Errors(WriteLogPayloadSchema, rawPayload)]
-        .map((e) => `${e.path}: ${e.message}`)
-        .join(', ');
+    if (!writeLogPayloadValidator.check(rawPayload)) {
+      const details = writeLogPayloadValidator.errors(rawPayload).join(', ');
       return {
         success: false,
         error: `Invalid WRITE_LOG payload: ${details}`,
       };
     }
 
-    const payload = rawPayload as WriteLogPayload;
+    const payload: WriteLogPayload = rawPayload;
     if (
       payload.fileSourceStepId !== undefined &&
       payload.fileSourceStepId.trim().length === 0
@@ -188,17 +189,15 @@ export class DocumentLogActivityHandler implements ActivityHandler {
     context?: ActivityExecutionContext
   ): Promise<ActivityOutput> {
     const rawPayload = activity.payload ?? {};
-    if (!Value.Check(ReadLogPayloadSchema, rawPayload)) {
-      const details = [...Value.Errors(ReadLogPayloadSchema, rawPayload)]
-        .map((e) => `${e.path}: ${e.message}`)
-        .join(', ');
+    if (!readLogPayloadValidator.check(rawPayload)) {
+      const details = readLogPayloadValidator.errors(rawPayload).join(', ');
       return {
         success: false,
         error: `Invalid READ_LOG payload: ${details}`,
       };
     }
 
-    const payload = rawPayload as ReadLogPayload;
+    const payload: ReadLogPayload = rawPayload;
     if ((payload.filterBy !== undefined) !== (payload.values !== undefined)) {
       return {
         success: false,

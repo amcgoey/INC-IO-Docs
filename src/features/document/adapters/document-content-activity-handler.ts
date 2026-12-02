@@ -1,5 +1,5 @@
-import { Type, type Static } from '@sinclair/typebox';
-import { Value } from '@sinclair/typebox/value';
+import { Type } from '@sinclair/typebox';
+import { compileValidator } from '../../../infrastructure/validation/json-schema';
 import {
   evaluateWritableDocumentFormFields,
   hasNonEmptyWritableFormData,
@@ -33,7 +33,7 @@ const InsertDataPayloadSchema = Type.Object(
   },
   { additionalProperties: true }
 );
-type InsertDataPayload = Static<typeof InsertDataPayloadSchema>;
+const insertDataPayloadValidator = compileValidator(InsertDataPayloadSchema);
 
 const InsertPagesOnUnmodifiableTargetSchema = Type.Union([
   Type.Object({ strategy: Type.Literal('error') }, { additionalProperties: false }),
@@ -78,7 +78,7 @@ const InsertPagesPayloadSchema = Type.Object(
   },
   { additionalProperties: true }
 );
-type InsertPagesPayload = Static<typeof InsertPagesPayloadSchema>;
+const insertPagesPayloadValidator = compileValidator(InsertPagesPayloadSchema);
 
 export interface DocumentContentActivityHandlerDeps {
   contentEditor: DocumentContentEditorPort;
@@ -267,16 +267,14 @@ export class DocumentContentActivityHandler implements ActivityHandler {
     }
 
     const rawPayload = activity.payload ?? {};
-    if (!Value.Check(InsertDataPayloadSchema, rawPayload)) {
-      const details = [...Value.Errors(InsertDataPayloadSchema, rawPayload)]
-        .map((e) => `${e.path}: ${e.message}`)
-        .join(', ');
+    if (!insertDataPayloadValidator.check(rawPayload)) {
+      const details = insertDataPayloadValidator.errors(rawPayload).join(', ');
       return {
         success: false,
         error: `Invalid INSERT_DATA payload: ${details}`,
       };
     }
-    const payload = rawPayload as InsertDataPayload;
+    const payload = rawPayload;
 
     let targetFiles: FileLocator[];
     let evaluatedFormData: Record<string, string>;
@@ -349,16 +347,14 @@ export class DocumentContentActivityHandler implements ActivityHandler {
     }
 
     const rawPayload = activity.payload ?? {};
-    if (!Value.Check(InsertPagesPayloadSchema, rawPayload)) {
-      const details = [...Value.Errors(InsertPagesPayloadSchema, rawPayload)]
-        .map((e) => `${e.path}: ${e.message}`)
-        .join(', ');
+    if (!insertPagesPayloadValidator.check(rawPayload)) {
+      const details = insertPagesPayloadValidator.errors(rawPayload).join(', ');
       return {
         success: false,
         error: `Invalid INSERT_PAGES payload: ${details}`,
       };
     }
-    const payload = rawPayload as InsertPagesPayload;
+    const payload = rawPayload;
 
     if (payload.templateKey !== undefined && payload.sourceStepId !== undefined) {
       return {
