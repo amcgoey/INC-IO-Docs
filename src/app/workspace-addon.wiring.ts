@@ -1,11 +1,19 @@
 import {
   registerWorkspaceAddonRoutes,
   type WorkspaceAuthVerifierPort,
+  type WorkspaceUserIdTokenVerifierPort,
   type WorkspaceUiOrchestratorPort,
 } from '../infrastructure/workspace-addon/api';
-import { GoogleJwtVerifier } from '../infrastructure/workspace-addon/jwt-verifier';
+import {
+  GoogleJwtVerifier,
+  GoogleUserIdTokenVerifier,
+} from '../infrastructure/workspace-addon/jwt-verifier';
 import { evaluateFormChange } from '../infrastructure/workspace-addon/json-logic-evaluator';
 import type { WorkspaceExecutionContext } from '../infrastructure/workspace-addon/context';
+import type { CacheSession } from '../infrastructure/cache/cache-session';
+import type { CacheStore } from '../infrastructure/cache/cache-store';
+import type { CacheTelemetryLoggerPort } from '../infrastructure/cache/cache-telemetry';
+import { createAppCacheWiring } from './cache.wiring';
 import type { HttpServer } from '../infrastructure/http';
 import {
   createDocumentServiceFactory,
@@ -61,6 +69,7 @@ import {
   createDocumentLogWiring,
   type DocumentLogWiring,
 } from './document-log.wiring';
+import { wrapDocumentServiceWithInvalidation } from './document-invalidation';
 
 export interface WorkspaceAddonWiringOptions {
   server: HttpServer;
@@ -71,6 +80,7 @@ export interface WorkspaceAddonWiringOptions {
   manifestAdapter?: ManifestUiAdapter | undefined;
   createSchemaDrivenUiService?: SchemaDrivenUiServiceFactory | undefined;
   authVerifier?: WorkspaceAuthVerifierPort | undefined;
+  userIdTokenVerifier?: WorkspaceUserIdTokenVerifierPort | undefined;
   configProvider?: (WorkspaceConfigProviderPort & Partial<AppConfigurationProviderPort>) | undefined;
   driveConfigProvider?: AppConfigurationProviderPort | undefined;
   manifestProvider?: RawManifestProviderPort | undefined;
@@ -101,6 +111,9 @@ export interface WorkspaceAddonWiringOptions {
   ensureDocumentLogInitialized?: (() => Promise<void>) | undefined;
   lookupOptionsWiring?: LookupOptionsWiring | undefined;
   lookupTimeoutMs?: number | undefined;
+  cacheStore?: CacheStore | undefined;
+  cacheTelemetryLogger?: CacheTelemetryLoggerPort | undefined;
+  getCacheSession?: ((context: WorkspaceExecutionContext) => CacheSession) | undefined;
   createAdditionalActivityHandlers?:
     | ((
         context: WorkspaceExecutionContext,
@@ -129,7 +142,34 @@ export interface WorkspaceAddonWiringResult {
 export function wireWorkspaceAddonRoutes(
   options: WorkspaceAddonWiringOptions
 ): WorkspaceAddonWiringResult {
+  const oauthClientId = process.env.WORKSPACE_ADDON_OAUTH_CLIENT_ID?.trim() || undefined;
+  if (
+    process.env.NODE_ENV === 'production' &&
+    process.env.SKIP_JWT_VERIFICATION !== 'true' &&
+    !oauthClientId &&
+    !options.userIdTokenVerifier
+  ) {
+    throw new Error(
+      'WORKSPACE_ADDON_OAUTH_CLIENT_ID must be configured in production when SKIP_JWT_VERIFICATION is not true.'
+    );
+  }
+
   const authVerifier: WorkspaceAuthVerifierPort = options.authVerifier ?? new GoogleJwtVerifier();
+  const userIdTokenVerifier: WorkspaceUserIdTokenVerifierPort =
+    options.userIdTokenVerifier ??
+    new GoogleUserIdTokenVerifier({ expectedAudience: oauthClientId });
+
+  const fallbackCacheWiring =
+    !options.getCacheSession || !options.cacheStore || !options.cacheTelemetryLogger
+      ? createAppCacheWiring({
+          store: options.cacheStore,
+          telemetryLogger: options.cacheTelemetryLogger,
+        })
+      : undefined;
+  const cacheStore = options.cacheStore ?? fallbackCacheWiring!.store;
+  const cacheTelemetryLogger =
+    options.cacheTelemetryLogger ?? fallbackCacheWiring!.telemetryLogger;
+  const getCacheSession = options.getCacheSession ?? fallbackCacheWiring!.getSession;
 
   let uiOrchestrator = options.uiOrchestrator;
   let uiProcessManifestPort: ManifestAdapter | undefined;
@@ -159,6 +199,7 @@ export function wireWorkspaceAddonRoutes(
           configProvider: appConfigProvider,
           driveClient: options.driveClient,
           storageAdapter: options.storageAdapter,
+          getCacheSession,
         });
       }
     }
@@ -205,6 +246,7 @@ export function wireWorkspaceAddonRoutes(
           : options.documentSpaceService
             ? { getDocumentSpaceService: () => options.documentSpaceService! }
             : {}),
+        getCacheSession,
       });
 
     let createAdditionalActivityHandlers = options.createAdditionalActivityHandlers;
@@ -239,39 +281,59 @@ export function wireWorkspaceAddonRoutes(
     }
 
     let createDocumentService = options.createDocumentService;
-    if (!createDocumentService) {
-      if (options.documentService) {
-        createDocumentService = () => options.documentService!;
-      } else if (options.documentSchemaRegistry && options.compiledSchemaRegistry) {
-        createDocumentService = createDocumentServiceFactory({
-          manifestProvider,
-          documentSchemaRegistry: options.documentSchemaRegistry,
-          templateEvaluator: sharedTemplateEvaluator,
-          compiledSchemaRegistry: options.compiledSchemaRegistry,
-          ...(options.templateRegistry !== undefined
-            ? { templateRegistry: options.templateRegistry }
-            : {}),
-          configProvider: appConfigProvider,
-          driveClient: options.driveClient,
-          gmailClient,
-          pdfProcessor: options.pdfProcessor,
-          getDynamicValidator: (requestContext) =>
-            lookupOptionsWiring.createDynamicValidator(requestContext),
-          getOptionTablePort: (requestContext) =>
-            lookupOptionsWiring.createOptionTableResolver(requestContext),
-          ...(createDocumentSpaceService
-            ? { getDocumentSpaceService: (ctx) => createDocumentSpaceService!(ctx) }
-            : options.documentSpaceService
-              ? { getDocumentSpaceService: () => options.documentSpaceService! }
-              : {}),
-          ...(options.lookupTimeoutMs !== undefined
-            ? { lookupTimeoutMs: options.lookupTimeoutMs }
-            : {}),
-          ...(createAdditionalActivityHandlers !== undefined
-            ? { createAdditionalActivityHandlers }
-            : {}),
+    if (createDocumentService) {
+      const rawCreateDocumentService = createDocumentService;
+      createDocumentService = async (
+        context: WorkspaceExecutionContext,
+        requestContext?: WorkspaceExecutionContext
+      ) => {
+        const service = await rawCreateDocumentService(context, requestContext);
+        return wrapDocumentServiceWithInvalidation(service, {
+          cacheStore,
+          session: getCacheSession(requestContext ?? context),
         });
-      }
+      };
+    } else if (options.documentService) {
+      const injectedService = options.documentService;
+      createDocumentService = (
+        context: WorkspaceExecutionContext,
+        requestContext?: WorkspaceExecutionContext
+      ) =>
+        wrapDocumentServiceWithInvalidation(injectedService, {
+          cacheStore,
+          session: getCacheSession(requestContext ?? context),
+        });
+    } else if (options.documentSchemaRegistry && options.compiledSchemaRegistry) {
+      createDocumentService = createDocumentServiceFactory({
+        manifestProvider,
+        documentSchemaRegistry: options.documentSchemaRegistry,
+        templateEvaluator: sharedTemplateEvaluator,
+        compiledSchemaRegistry: options.compiledSchemaRegistry,
+        ...(options.templateRegistry !== undefined
+          ? { templateRegistry: options.templateRegistry }
+          : {}),
+        configProvider: appConfigProvider,
+        driveClient: options.driveClient,
+        gmailClient,
+        pdfProcessor: options.pdfProcessor,
+        getDynamicValidator: (requestContext) =>
+          lookupOptionsWiring.createDynamicValidator(requestContext),
+        getOptionTablePort: (requestContext) =>
+          lookupOptionsWiring.createOptionTableResolver(requestContext),
+        ...(createDocumentSpaceService
+          ? { getDocumentSpaceService: (ctx) => createDocumentSpaceService!(ctx) }
+          : options.documentSpaceService
+            ? { getDocumentSpaceService: () => options.documentSpaceService! }
+            : {}),
+        ...(options.lookupTimeoutMs !== undefined
+          ? { lookupTimeoutMs: options.lookupTimeoutMs }
+          : {}),
+        cacheStore,
+        getCacheSession,
+        ...(createAdditionalActivityHandlers !== undefined
+          ? { createAdditionalActivityHandlers }
+          : {}),
+      });
     }
 
     const documentSpaceService: DocumentSpaceService | undefined =
@@ -343,6 +405,7 @@ export function wireWorkspaceAddonRoutes(
         workspaceConfigProvider: options.configProvider,
         ...(options.pdfProcessor !== undefined ? { pdfProcessor: options.pdfProcessor } : {}),
         ...(options.docsClient !== undefined ? { docsClient: options.docsClient } : {}),
+        getCacheSession,
         templateEvaluator: sharedTemplateEvaluator,
         getCanonicalOptionsProvider: (ctx) =>
           lookupOptionsWiring.createCanonicalOptionsProvider(ctx),
@@ -391,9 +454,43 @@ export function wireWorkspaceAddonRoutes(
     uiProcessManifestPort = uiProcessWiring.manifestPort;
   }
 
+  const innerOrchestrator = uiOrchestrator!;
+  const telemetryWrappedOrchestrator: WorkspaceUiOrchestratorPort = {
+    processUiEvent: async (context: WorkspaceExecutionContext) => {
+      const startedAt = performance.now();
+      const session = getCacheSession(context);
+      try {
+        return await innerOrchestrator.processUiEvent(context);
+      } finally {
+        const turnDurationMs = Math.max(
+          0,
+          Math.round((performance.now() - startedAt) * 100) / 100
+        );
+        const summary = session.getSummary();
+        const storeStats = cacheStore.getStats();
+        cacheTelemetryLogger.logTurnSummary({
+          traceHeader: context.traceId,
+          endpoint: context.endpoint ?? 'unknown',
+          actionName: context.actionName,
+          turnDurationMs,
+          cacheMode: summary.cacheMode,
+          namespaces: summary.namespaces,
+          invalidatedTagPrefixes: summary.invalidatedTagPrefixes,
+          invalidatedTagsCount: summary.invalidatedTagsCount,
+          store: {
+            entries: storeStats.entries,
+            bytes: storeStats.bytes,
+            evictionsDelta: storeStats.evictionsDelta,
+          },
+        });
+      }
+    },
+  };
+
   registerWorkspaceAddonRoutes(options.server, {
     authVerifier,
-    uiOrchestrator: uiOrchestrator!,
+    userIdTokenVerifier,
+    uiOrchestrator: telemetryWrappedOrchestrator,
     appBaseUrl: options.appBaseUrl,
   });
 

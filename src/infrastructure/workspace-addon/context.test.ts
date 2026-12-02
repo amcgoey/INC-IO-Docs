@@ -359,6 +359,36 @@ describe('Workspace Add-on Context', () => {
         expect(context.selectedLogId).toBeUndefined();
         expect(context.formData?.SelectDocumentLog).toBe('spoofed-form-id');
       });
+
+      it('omits rawEvent and never exposes raw userIdToken or derives principalKey from OAuth/email', () => {
+        const context = extractWorkspaceExecutionContext(
+          {
+            userEmail: 'alice@example.com',
+            authorizationEventObject: {
+              userOAuthToken: 'ya29.secret-oauth',
+              userIdToken: 'raw.secret.jwt',
+            },
+          },
+          'trace-1',
+          undefined,
+          undefined,
+          { principalKey: 'user:sub-123', endpoint: '/workspace/action' }
+        );
+
+        expect('rawEvent' in context).toBe(false);
+        expect(JSON.stringify(context)).not.toContain('raw.secret.jwt');
+        expect(context.principalKey).toBe('user:sub-123');
+        expect(context.endpoint).toBe('/workspace/action');
+
+        const unverifiedContext = extractWorkspaceExecutionContext({
+          userEmail: 'alice@example.com',
+          authorizationEventObject: {
+            userOAuthToken: 'ya29.secret-oauth',
+          },
+        });
+        expect(unverifiedContext.principalKey).toBeUndefined();
+        expect(unverifiedContext.endpoint).toBeUndefined();
+      });
     });
   });
 });

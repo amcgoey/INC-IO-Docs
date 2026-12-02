@@ -8,6 +8,10 @@ import {
   getDocumentTypeWidgetName,
 } from '../features/schema-driven-ui/blocks/document-type-selection';
 import { wireWorkspaceAddonRoutes } from './workspace-addon.wiring';
+import {
+  CacheTelemetryLogger,
+  type CacheTelemetryLogEntry,
+} from '../infrastructure/cache/cache-telemetry';
 import { createSchemaDrivenUiWiring } from './schema-driven-ui.wiring';
 import { createUiProcessManagerWiring } from './ui-process-manager.wiring';
 import { createDocumentLogWiring } from './document-log.wiring';
@@ -1076,5 +1080,370 @@ describe('workspace-addon.wiring (S3)', () => {
     expect(mockDocumentService.processDocument).toHaveBeenCalled();
     expect(JSON.stringify(response.json())).toContain('Submittal Arch Filed');
     expect(parseMustacheTemplate).toHaveBeenCalledWith('Saved {{section}}');
+  });
+
+  describe('userIdTokenVerifier wiring and startup fail-fast', () => {
+    it('fails fast in production when WORKSPACE_ADDON_OAUTH_CLIENT_ID is unset and no custom userIdTokenVerifier is provided', () => {
+      vi.stubEnv('NODE_ENV', 'production');
+      vi.stubEnv('SKIP_JWT_VERIFICATION', '');
+      vi.stubEnv('WORKSPACE_ADDON_OAUTH_CLIENT_ID', '');
+
+      const server = createHttpServer();
+      expect(() =>
+        wireWorkspaceAddonRoutes({
+          server,
+          authVerifier: createAuthVerifier(),
+          uiOrchestrator: { processUiEvent: vi.fn() },
+        })
+      ).toThrow(/WORKSPACE_ADDON_OAUTH_CLIENT_ID/);
+    });
+
+    it('allows production startup when custom userIdTokenVerifier is injected or SKIP_JWT_VERIFICATION=true', () => {
+      vi.stubEnv('NODE_ENV', 'production');
+      vi.stubEnv('WORKSPACE_ADDON_OAUTH_CLIENT_ID', '');
+
+      expect(() =>
+        wireWorkspaceAddonRoutes({
+          server: createHttpServer(),
+          authVerifier: createAuthVerifier(),
+          userIdTokenVerifier: {
+            verifyUserIdToken: vi.fn().mockResolvedValue({ isValid: true, sub: 'u1' }),
+          },
+          uiOrchestrator: { processUiEvent: vi.fn() },
+        })
+      ).not.toThrow();
+
+      vi.stubEnv('SKIP_JWT_VERIFICATION', 'true');
+      expect(() =>
+        wireWorkspaceAddonRoutes({
+          server: createHttpServer(),
+          authVerifier: createAuthVerifier(),
+          uiOrchestrator: { processUiEvent: vi.fn() },
+        })
+      ).not.toThrow();
+    });
+
+    it('rejects userIdToken in non-production when WORKSPACE_ADDON_OAUTH_CLIENT_ID is unconfigured', async () => {
+      vi.stubEnv('NODE_ENV', 'test');
+      vi.stubEnv('SKIP_JWT_VERIFICATION', '');
+      vi.stubEnv('WORKSPACE_ADDON_OAUTH_CLIENT_ID', '');
+
+      const server = createHttpServer();
+      const uiOrchestrator = { processUiEvent: vi.fn() };
+      wireWorkspaceAddonRoutes({
+        server,
+        authVerifier: createAuthVerifier(),
+        uiOrchestrator,
+      });
+
+      const response = await server.inject({
+        method: 'POST',
+        url: '/workspace/homepage',
+        headers: { authorization: 'Bearer valid-jwt' },
+        payload: {
+          authorizationEventObject: {
+            userIdToken: 'some.raw.jwt',
+          },
+        },
+      });
+
+      expect(response.statusCode).toBe(401);
+      expect(uiOrchestrator.processUiEvent).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('cache turn telemetry wrapper', () => {
+    it('emits exactly one INFO cache_turn_summary per request via try/finally even when uiOrchestrator throws', async () => {
+      vi.stubEnv('GOOGLE_CLOUD_PROJECT', 'test-gcp-project');
+      const captured: CacheTelemetryLogEntry[] = [];
+      const cacheTelemetryLogger = new CacheTelemetryLogger({
+        sink: (entry) => captured.push(entry),
+      });
+
+      const server = createHttpServer();
+      wireWorkspaceAddonRoutes({
+        server,
+        authVerifier: createAuthVerifier(),
+        userIdTokenVerifier: {
+          verifyUserIdToken: vi.fn().mockResolvedValue({ isValid: true, sub: 'alice-sub' }),
+        },
+        cacheTelemetryLogger,
+        uiOrchestrator: {
+          processUiEvent: vi.fn().mockRejectedValue(new Error('Boom in orchestrator')),
+        },
+      });
+
+      const response = await server.inject({
+        method: 'POST',
+        url: '/workspace/action',
+        headers: {
+          authorization: 'Bearer valid-jwt',
+          'x-cloud-trace-context': 'trace-abc-123/456;o=1',
+        },
+        payload: {
+          authorizationEventObject: {
+            userIdToken: 'valid.user.id.token',
+          },
+          commonEventObject: {
+            parameters: { action: 'submit' },
+          },
+        },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(captured).toHaveLength(1);
+      expect(captured[0]).toMatchObject({
+        severity: 'INFO',
+        event: 'cache_turn_summary',
+        'logging.googleapis.com/trace': 'projects/test-gcp-project/traces/trace-abc-123',
+        endpoint: '/workspace/action',
+        actionName: 'submit',
+        cacheMode: 'enabled',
+      });
+    });
+
+    it('caches LookupOptions Drive reads when options.getCacheSession is omitted and fallbackCacheWiring is used', async () => {
+      const captured: CacheTelemetryLogEntry[] = [];
+      const cacheTelemetryLogger = new CacheTelemetryLogger({
+        sink: (entry) => captured.push(entry),
+      });
+
+      const listFolders = vi.fn().mockImplementation(async (opts?: { parentFolderId?: string }) => {
+        if (opts?.parentFolderId === 'space-1' || opts?.parentFolderId === 'drive-1') {
+          return { folders: [{ id: 'admin-1', name: '1 Admin' }] };
+        }
+        if (opts?.parentFolderId === 'admin-1') {
+          return { folders: [{ id: 'c-1', name: 'Pavarini' }] };
+        }
+        return { folders: [] };
+      });
+
+      const manifestProvider = {
+        getRawManifest: vi.fn().mockResolvedValue({
+          documentTypes: ['./types/comm-doc.json'],
+        }),
+        readParsedSchema: vi.fn().mockResolvedValue({
+          key: 'comm-doc',
+          name: 'Comm Doc',
+          documentSchema: {
+            fields: [
+              {
+                key: 'contact',
+                name: 'Contact',
+                type: 'string',
+                options: {
+                  source: 'contactFolders',
+                  key: 'key',
+                  name: 'name',
+                },
+              },
+            ],
+            optionSources: {
+              contactFolders: {
+                provider: 'google_drive',
+                method: 'list_folders',
+                relativePath: '1 Admin',
+                properties: ['key', 'name'],
+              },
+            },
+          },
+          documentUiSchema: {
+            layout: ['contact'],
+            fields: {
+              contact: { widget: 'selectionInput', label: 'Contact' },
+            },
+          },
+        }),
+      };
+
+      const spaceService = {
+        ...createSpaceService(),
+        getCollection: async () => ({
+          spaces: [
+            {
+              id: 'space-1',
+              name: 'Harborview',
+              typeId: 'projects',
+              abstractStorageId: 'drive-1',
+            },
+          ],
+        }),
+      } as unknown as DocumentSpaceService;
+
+      const server = createHttpServer();
+      wireWorkspaceAddonRoutes({
+        server,
+        authVerifier: createAuthVerifier(),
+        userIdTokenVerifier: {
+          verifyUserIdToken: vi.fn().mockResolvedValue({ isValid: true, sub: 'alice-sub' }),
+        },
+        manifestProvider,
+        documentSpaceService: spaceService,
+        gmailClient: createGmailClient(),
+        driveClient: { listFolders } as unknown as GoogleDriveClient,
+        cacheTelemetryLogger,
+      });
+
+      const requestPayload = {
+        hostApp: 'DRIVE',
+        authorizationEventObject: {
+          userIdToken: 'valid.user.id.token',
+        },
+        commonEventObject: {
+          hostApp: 'DRIVE',
+          parameters: { action: 'onDocumentTypeChange' },
+          formInputs: {
+            SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
+            [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Harborview'] } },
+            [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['comm-doc'] } },
+          },
+        },
+      };
+
+      const res1 = await server.inject({
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-jwt' },
+        payload: requestPayload,
+      });
+      const res2 = await server.inject({
+        method: 'POST',
+        url: '/workspace/action',
+        headers: { authorization: 'Bearer valid-jwt' },
+        payload: requestPayload,
+      });
+
+      expect(res1.statusCode).toBe(200);
+      expect(res2.statusCode).toBe(200);
+      expect(res1.payload).toContain('Pavarini');
+      expect(res2.payload).toContain('Pavarini');
+      expect(listFolders).toHaveBeenCalledTimes(2);
+      expect(captured).toHaveLength(2);
+      expect(captured[0]).toMatchObject({
+        event: 'cache_turn_summary',
+        cacheMode: 'enabled',
+        namespaces: {
+          'lookup-options:drive-folders': expect.objectContaining({ misses: 1, hits: 0 }),
+        },
+      });
+      expect(captured[1]).toMatchObject({
+        event: 'cache_turn_summary',
+        cacheMode: 'enabled',
+        namespaces: {
+          'lookup-options:drive-folders': expect.objectContaining({ misses: 0, hits: 1 }),
+        },
+      });
+    });
+
+    it('caches SourceParser Drive reads when options.getCacheSession is omitted and fallbackCacheWiring is used', async () => {
+      const captured: CacheTelemetryLogEntry[] = [];
+      const cacheTelemetryLogger = new CacheTelemetryLogger({
+        sink: (entry) => captured.push(entry),
+      });
+
+      const manifestProvider = {
+        getRawManifest: vi.fn().mockResolvedValue({
+          documentTypes: ['./types/comm-doc.json'],
+        }),
+        readParsedSchema: vi.fn().mockResolvedValue({
+          key: 'comm-doc',
+          name: 'Comm Doc',
+          documentSchema: {
+            fields: [
+              { key: 'date', name: 'Date', type: 'string' },
+            ],
+          },
+          documentUiSchema: {
+            layout: ['date'],
+            fields: {
+              date: { widget: 'textInput', label: 'Date' },
+            },
+          },
+          documentParseSchema: {
+            extractors: [
+              {
+                source: 'drive',
+                fields: {
+                  date: { from: 'drive.modifiedTime' },
+                },
+              },
+            ],
+          },
+        }),
+      };
+
+      const driveContextClient = {
+        getFile: vi.fn().mockResolvedValue({
+          id: 'drive-file-1',
+          name: 'Notes.pdf',
+          parents: [],
+          modifiedTime: '2026-03-16T02:30:00Z',
+        }),
+        listSharedDrives: vi.fn().mockResolvedValue({ drives: [] }),
+      };
+
+      const server = createHttpServer();
+      wireWorkspaceAddonRoutes({
+        server,
+        authVerifier: createAuthVerifier(),
+        userIdTokenVerifier: {
+          verifyUserIdToken: vi.fn().mockResolvedValue({ isValid: true, sub: 'alice-sub' }),
+        },
+        manifestProvider,
+        configProvider: {
+          getWorkspaceConfig: vi.fn().mockResolvedValue({
+            defaultDocumentSpaceType: 'projects',
+            defaultDocumentType: 'comm-doc',
+            timeZone: 'America/New_York',
+          }),
+        },
+        documentSpaceService: createSpaceService(),
+        gmailClient: createGmailClient(),
+        driveContextClient,
+        cacheTelemetryLogger,
+      });
+
+      const requestPayload = {
+        hostApp: 'DRIVE',
+        authorizationEventObject: {
+          userIdToken: 'valid.user.id.token',
+        },
+        drive: {
+          selectedItems: [{ id: 'drive-file-1', title: 'Notes.pdf' }],
+        },
+      };
+
+      const res1 = await server.inject({
+        method: 'POST',
+        url: '/workspace/drive-items-selected',
+        headers: { authorization: 'Bearer valid-jwt' },
+        payload: requestPayload,
+      });
+      const res2 = await server.inject({
+        method: 'POST',
+        url: '/workspace/drive-items-selected',
+        headers: { authorization: 'Bearer valid-jwt' },
+        payload: requestPayload,
+      });
+
+      expect(res1.statusCode).toBe(200);
+      expect(res2.statusCode).toBe(200);
+      expect(driveContextClient.getFile).toHaveBeenCalledTimes(1);
+      expect(captured).toHaveLength(2);
+      expect(captured[0]).toMatchObject({
+        event: 'cache_turn_summary',
+        cacheMode: 'enabled',
+        namespaces: {
+          'source-parser:drive-file': expect.objectContaining({ misses: 1, hits: 0 }),
+        },
+      });
+      expect(captured[1]).toMatchObject({
+        event: 'cache_turn_summary',
+        cacheMode: 'enabled',
+        namespaces: {
+          'source-parser:drive-file': expect.objectContaining({ misses: 0, hits: 1 }),
+        },
+      });
+    });
   });
 });

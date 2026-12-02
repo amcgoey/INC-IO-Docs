@@ -48,6 +48,13 @@ import { GmailSourceFileHydratorAdapter } from '../features/document/adapters/gm
 import { DocumentContentEditorAdapter } from '../features/document/adapters/document-content-editor.adapter';
 import { DocumentContentActivityHandler } from '../features/document/adapters/document-content-activity-handler';
 import { EnvTemplateRegistryAdapter } from '../features/document/adapters/env-template-registry.adapter';
+import type { CacheStore } from '../infrastructure/cache/cache-store';
+import type { CacheSession } from '../infrastructure/cache/cache-session';
+import type { CacheTelemetryLoggerPort } from '../infrastructure/cache/cache-telemetry';
+import {
+  trackActivityDispatches,
+  wrapDocumentServiceWithInvalidation,
+} from './document-invalidation';
 
 export interface DocumentFeatureWiringOptions {
   manifestProvider: RawManifestProviderPort;
@@ -175,6 +182,8 @@ export interface CreateDocumentServiceFactoryOptions {
     | ((requestContext: WorkspaceExecutionContext) => Promise<DocumentSpaceService> | DocumentSpaceService)
     | undefined;
   lookupTimeoutMs?: number | undefined;
+  cacheStore?: CacheStore | undefined;
+  getCacheSession?: ((requestContext: WorkspaceExecutionContext) => CacheSession) | undefined;
   additionalActivityHandlers?: readonly ActivityHandler[] | undefined;
   createAdditionalActivityHandlers?:
     | ((
@@ -288,7 +297,11 @@ export function createDocumentServiceFactory(
       ...perRequestHandlers,
     ];
 
-    const activityEngine = new ActivityEngine(handlers);
+    const rawActivityEngine = new ActivityEngine(handlers);
+    const trackedEngine = options.cacheStore
+      ? trackActivityDispatches(rawActivityEngine)
+      : undefined;
+    const activityEngine = trackedEngine ? trackedEngine.dispatcher : rawActivityEngine;
 
     let fallbackLookupOptions: LookupOptionsPort | undefined;
     const getFallbackLookupOptions = (): LookupOptionsPort => {
@@ -349,7 +362,17 @@ export function createDocumentServiceFactory(
     );
 
     await service.initialize();
-    return service;
+    if (!options.cacheStore) {
+      return service;
+    }
+    const session = options.getCacheSession
+      ? options.getCacheSession(effectiveRequestContext)
+      : undefined;
+    return wrapDocumentServiceWithInvalidation(service, {
+      cacheStore: options.cacheStore,
+      session,
+      getDispatchCount: trackedEngine?.getDispatchCount,
+    });
   };
 }
 
@@ -381,6 +404,8 @@ export interface WireDocumentServicesOptions {
     | undefined;
   getLookupOptions?: ((requestContext: WorkspaceExecutionContext) => LookupOptionsPort) | undefined;
   lookupTimeoutMs?: number | undefined;
+  cacheStore?: CacheStore | undefined;
+  cacheTelemetryLogger?: CacheTelemetryLoggerPort | undefined;
   additionalActivityHandlers?: readonly ActivityHandler[] | undefined;
   createAdditionalActivityHandlers?:
     | ((
@@ -535,9 +560,14 @@ export function wireDocumentServicesAndRoutes(
       ...(options.additionalActivityHandlers ?? []),
     ];
 
-    const activityEngine = options.activityEngine ?? new ActivityEngine(handlers);
+    const rawActivityEngine = options.activityEngine ?? new ActivityEngine(handlers);
+    const trackedEngine =
+      options.cacheStore && !options.activityEngine
+        ? trackActivityDispatches(rawActivityEngine)
+        : undefined;
+    const activityEngine = trackedEngine ? trackedEngine.dispatcher : rawActivityEngine;
 
-    documentService = new DocumentService(
+    const createdService = new DocumentService(
       activityEngine,
       options.documentSchemaRegistry,
       options.templateEvaluator,
@@ -550,11 +580,29 @@ export function wireDocumentServicesAndRoutes(
       singletonLookups.optionTablePort,
       templateRegistry
     );
+
+    documentService = options.cacheStore
+      ? wrapDocumentServiceWithInvalidation(createdService, {
+          cacheStore: options.cacheStore,
+          telemetryLogger: options.cacheTelemetryLogger,
+          logSource: 'POST /documents',
+          getDispatchCount: trackedEngine?.getDispatchCount,
+        })
+      : createdService;
+  }
+
+  let routeDocumentService = documentService;
+  if (options.documentService && options.cacheStore) {
+    routeDocumentService = wrapDocumentServiceWithInvalidation(documentService, {
+      cacheStore: options.cacheStore,
+      telemetryLogger: options.cacheTelemetryLogger,
+      logSource: 'POST /documents',
+    });
   }
 
   if (options.documentService || options.dynamicValidator) {
     registerDocumentFeatureRoutes(options.server, {
-      service: documentService,
+      service: routeDocumentService,
     });
   } else {
     registerDocumentFeatureRoutes(options.server, {
@@ -565,7 +613,12 @@ export function wireDocumentServicesAndRoutes(
           !options.activityEngine && options.createAdditionalActivityHandlers
             ? reqLookups.getLookupOptions()
             : undefined;
-        const activityEngine = await buildActivityEngine(reqLookupOptionsForHandlers, reqContext);
+        const rawActivityEngine = await buildActivityEngine(reqLookupOptionsForHandlers, reqContext);
+        const trackedEngine =
+          options.cacheStore && !options.activityEngine
+            ? trackActivityDispatches(rawActivityEngine)
+            : undefined;
+        const activityEngine = trackedEngine ? trackedEngine.dispatcher : rawActivityEngine;
         const reqDriveService: DriveServicePort =
           options.driveService ?? new DriveServiceAdapter(options.driveClient);
         const reqService = new DocumentService(
@@ -582,7 +635,14 @@ export function wireDocumentServicesAndRoutes(
           templateRegistry
         );
         await reqService.initialize();
-        return reqService;
+        return options.cacheStore
+          ? wrapDocumentServiceWithInvalidation(reqService, {
+              cacheStore: options.cacheStore,
+              telemetryLogger: options.cacheTelemetryLogger,
+              logSource: 'POST /documents',
+              getDispatchCount: trackedEngine?.getDispatchCount,
+            })
+          : reqService;
       },
     });
   }

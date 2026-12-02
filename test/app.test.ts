@@ -2028,6 +2028,7 @@ describe('App integration tests', () => {
 
     it('skips validation on initialize() when NODE_ENV=production env var is set', async () => {
       vi.stubEnv('NODE_ENV', 'production');
+      vi.stubEnv('WORKSPACE_ADDON_OAUTH_CLIENT_ID', 'test-oauth-client-id');
 
       const appInstance = createApp({
         documentSchemaRegistry: mockManifestRegistry,
@@ -2041,6 +2042,7 @@ describe('App integration tests', () => {
     it('runs validation when skipSpaceValidation: false even if SKIP_SPACE_VALIDATION=true or NODE_ENV=production', async () => {
       vi.stubEnv('SKIP_SPACE_VALIDATION', 'true');
       vi.stubEnv('NODE_ENV', 'production');
+      vi.stubEnv('WORKSPACE_ADDON_OAUTH_CLIENT_ID', 'test-oauth-client-id');
 
       const appInstance = createApp({
         skipSpaceValidation: false,
@@ -2052,6 +2054,20 @@ describe('App integration tests', () => {
       await expect(appInstance.initialize()).rejects.toThrow(
         /Failed to validate DocumentSpaceTypes/
       );
+    });
+
+    it('fails fast on createApp() when NODE_ENV=production, SKIP_JWT_VERIFICATION is not true, and WORKSPACE_ADDON_OAUTH_CLIENT_ID is unset', () => {
+      vi.stubEnv('NODE_ENV', 'production');
+      vi.stubEnv('SKIP_JWT_VERIFICATION', '');
+      vi.stubEnv('WORKSPACE_ADDON_OAUTH_CLIENT_ID', '');
+
+      expect(() =>
+        createApp({
+          documentSchemaRegistry: mockManifestRegistry,
+          activityEngine: mockActivityEngine,
+          documentSpaceService: failingSpaceService,
+        })
+      ).toThrow(/WORKSPACE_ADDON_OAUTH_CLIENT_ID/);
     });
   });
 

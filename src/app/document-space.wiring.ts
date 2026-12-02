@@ -11,7 +11,9 @@ import {
 } from '../features/document-space/domain';
 import { ensureEvaluationOrder } from '../infrastructure/validation/json-logic-graph';
 import { GoogleDriveStorageAdapter } from '../features/document-space/adapters/google-drive-storage-adapter';
+import { CachingDocumentSpaceStorageAdapter } from '../features/document-space/adapters/caching-document-space-storage.adapter';
 import { GoogleDriveClient } from '../infrastructure/drive/drive-client';
+import type { CacheSession } from '../infrastructure/cache/cache-session';
 
 export interface DocumentSpaceFeatureWiringOptions {
   rawManifestProvider: RawManifestProviderPort;
@@ -65,6 +67,7 @@ export interface CreateDocumentSpaceServiceFactoryOptions {
   configProvider?: AppConfigurationProviderPort | undefined;
   driveClient?: GoogleDriveClient | undefined;
   storageAdapter?: DocumentSpaceStoragePort | undefined;
+  getCacheSession?: ((context: WorkspaceExecutionContext) => CacheSession) | undefined;
 }
 
 export function createDocumentSpaceServiceFactory(
@@ -82,6 +85,13 @@ export function createDocumentSpaceServiceFactory(
         : options.driveClient ??
           new GoogleDriveClient({ configProvider: options.configProvider });
       storageAdapter = new GoogleDriveStorageAdapter(driveClient);
+    }
+
+    if (options.getCacheSession) {
+      storageAdapter = new CachingDocumentSpaceStorageAdapter(
+        storageAdapter,
+        options.getCacheSession(context)
+      );
     }
 
     const service = new DocumentSpaceService(

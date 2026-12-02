@@ -3,6 +3,7 @@ import { OAuth2Client } from 'google-auth-library';
 import {
   SourceParserService,
   DriveSourceContextAdapter,
+  CachingDriveSourceContextClientAdapter,
   DriveFormExtractorAdapter,
   ParseSchemaRegistryAdapter,
   type SourceParserPort,
@@ -28,6 +29,7 @@ import type { WorkspaceExecutionContext } from '../infrastructure/workspace-addo
 import type { WorkspaceConfigProviderPort } from '../infrastructure/workspace-addon/config';
 import type { AppConfigurationProviderPort } from '../features/document/ports';
 import type { DeepReadonly } from '../infrastructure/validation/json-schema';
+import type { CacheSession } from '../infrastructure/cache/cache-session';
 
 export interface SpaceTypesProvider {
   getAllTypes?(): readonly DeepReadonly<SourceParserSpaceTypeConfig>[];
@@ -57,6 +59,7 @@ export interface SourceParserWiringOptions {
   formExtractor?: FormExtractorPort | undefined;
   googleDocsFormReader?: GoogleDocsFormReaderPort | undefined;
   docsClient?: GoogleDocsClient | undefined;
+  getCacheSession?: ((context: WorkspaceExecutionContext) => CacheSession) | undefined;
 }
 
 function resolveFormTemplateParser(candidate: unknown): FormTemplateParserPort | undefined {
@@ -223,7 +226,13 @@ export function createSourceParserWiring(
     const rawCredential = context.userOAuthToken ?? context.gmail?.accessToken;
     const requestAuth = rawCredential ? createOAuth2Client(rawCredential) : undefined;
     const clients = resolveDriveClients(options, requestAuth);
-    const contextAdapter = new DriveSourceContextAdapter(clients.contextClient);
+    const contextClient = options.getCacheSession
+      ? new CachingDriveSourceContextClientAdapter(
+          clients.contextClient,
+          options.getCacheSession(context)
+        )
+      : clients.contextClient;
+    const contextAdapter = new DriveSourceContextAdapter(contextClient);
     const canonicalOptionsProvider =
       overrides?.canonicalOptionsProvider ??
       (options.getCanonicalOptionsProvider ? options.getCanonicalOptionsProvider(context) : options.canonicalOptionsProvider);

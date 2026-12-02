@@ -50,9 +50,12 @@ import type {
 } from '../features/document/ports';
 import type {
   WorkspaceAuthVerifierPort,
+  WorkspaceUserIdTokenVerifierPort,
 } from '../infrastructure/workspace-addon/api';
 import type { WorkspaceConfigProviderPort } from '../infrastructure/workspace-addon/config';
 import type { DriveSourceContextClientPort } from '../features/source-parser/ports';
+import type { CacheTelemetryLoggerPort } from '../infrastructure/cache/cache-telemetry';
+import { createAppCacheWiring } from './cache.wiring';
 
 export type CompositeManifestProvider =
   AppConfigurationProviderPort &
@@ -70,6 +73,7 @@ export interface AppOptions {
   activityEngine?: ActivityDispatcherPort | undefined;
   templateEvaluator?: TemplateEvaluatorPort | undefined;
   authVerifier?: WorkspaceAuthVerifierPort | undefined;
+  userIdTokenVerifier?: WorkspaceUserIdTokenVerifierPort | undefined;
   driveService?: DriveServicePort | undefined;
   driveContextClient?: DriveSourceContextClientPort | undefined;
   gmailClient?: GoogleGmailClient | undefined;
@@ -86,6 +90,7 @@ export interface AppOptions {
   pdfProcessor?: PdfProcessor | undefined;
   docsClient?: GoogleDocsClient | undefined;
   lookupTimeoutMs?: number | undefined;
+  cacheTelemetryLogger?: CacheTelemetryLoggerPort | undefined;
 }
 
 export interface AppInstance {
@@ -178,6 +183,11 @@ export function createApp(options?: AppOptions): AppInstance {
     documentLogWiring.logSchemaRegistry.initialize()
   );
 
+  const cacheWiring = createAppCacheWiring({
+    telemetryLogger: options?.cacheTelemetryLogger,
+    loggingEnabled: options?.logger,
+  });
+
   const storageAdapter = options?.storageAdapter ?? options?.documentSpaceStoragePort;
   const documentSpaceWiring = createDocumentSpaceFeatureWiring({
     rawManifestProvider: manifestProvider ?? defaultSpaceRawManifestProvider,
@@ -196,6 +206,7 @@ export function createApp(options?: AppOptions): AppInstance {
           configProvider: resolvedConfigProvider,
           driveClient,
           storageAdapter,
+          getCacheSession: cacheWiring.getSession,
         })
   );
 
@@ -209,6 +220,7 @@ export function createApp(options?: AppOptions): AppInstance {
       documentLogWiring.getPerRequestService(requestContext),
     ensureDocumentLogInitialized,
     getDocumentSpaceService: (requestContext) => createDocumentSpaceService(requestContext),
+    getCacheSession: cacheWiring.getSession,
   });
 
   const documentService = wireDocumentServicesAndRoutes({
@@ -245,6 +257,8 @@ export function createApp(options?: AppOptions): AppInstance {
       ];
     },
     ...(options?.lookupTimeoutMs !== undefined ? { lookupTimeoutMs: options.lookupTimeoutMs } : {}),
+    cacheStore: cacheWiring.store,
+    cacheTelemetryLogger: cacheWiring.telemetryLogger,
   });
 
   const appBaseUrl = options?.appBaseUrl ?? process.env.APP_BASE_URL;
@@ -266,6 +280,7 @@ export function createApp(options?: AppOptions): AppInstance {
     workspaceConfigProvider: manifestProvider,
     templateEvaluator,
     pdfProcessor,
+    getCacheSession: cacheWiring.getSession,
     ...(options?.docsClient !== undefined ? { docsClient: options.docsClient } : {}),
   });
 
@@ -282,6 +297,7 @@ export function createApp(options?: AppOptions): AppInstance {
     documentSpaceService: options?.documentSpaceService,
     createDocumentSpaceService,
     authVerifier: options?.authVerifier,
+    userIdTokenVerifier: options?.userIdTokenVerifier,
     configProvider: manifestProvider,
     manifestProvider,
     manifestAdapter: schemaDrivenUiManifestAdapter,
@@ -306,6 +322,9 @@ export function createApp(options?: AppOptions): AppInstance {
     lookupOptionsWiring,
     sourceParser: sourceParserWiring.sourceParser,
     createSourceParser: sourceParserWiring.createSourceParser,
+    cacheStore: cacheWiring.store,
+    cacheTelemetryLogger: cacheWiring.telemetryLogger,
+    getCacheSession: cacheWiring.getSession,
     ...(options?.lookupTimeoutMs !== undefined ? { lookupTimeoutMs: options.lookupTimeoutMs } : {}),
   });
 
