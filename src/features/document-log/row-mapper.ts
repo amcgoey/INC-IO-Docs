@@ -2,6 +2,7 @@ import {
   DocumentLogConfigurationError,
   type DocumentLogDocument,
   type DocumentLogEntry,
+  type DeepReadonly,
   type DocumentLogSchema,
   type DocumentLogUiHistoryEntry,
   type LogCellInput,
@@ -58,7 +59,7 @@ export function formatFileLinkFormula(
  */
 export function enrichDocumentData(
   data: Readonly<Record<string, unknown>>,
-  targetSchema: LogTargetDocumentSchema,
+  targetSchema: DeepReadonly<LogTargetDocumentSchema>,
   dynamicOptions?: Readonly<Record<string, readonly LogTargetDocumentOptionTuple[]>>
 ): Record<string, unknown> {
   const enriched: Record<string, unknown> = {};
@@ -121,8 +122,8 @@ export function enrichDocumentData(
 
 export interface MapDocumentToLogRowParams {
   document: DocumentLogDocument;
-  logSchema: DocumentLogSchema;
-  targetSchema: LogTargetDocumentSchema;
+  logSchema: DeepReadonly<DocumentLogSchema>;
+  targetSchema: DeepReadonly<LogTargetDocumentSchema>;
   templateEvaluator: LogTemplateEvaluatorPort;
   fileUri?: string | undefined;
   enrichedData?: Readonly<Record<string, unknown>> | undefined;
@@ -215,10 +216,10 @@ function isTokenPresent(data: Readonly<Record<string, unknown>>, parts: readonly
 }
 
 function matchOptionTupleCaseInsensitive(
-  tuples: readonly LogTargetDocumentOptionTuple[],
+  tuples: readonly DeepReadonly<LogTargetDocumentOptionTuple>[],
   prop: string,
   normalizedTarget: string
-): LogTargetDocumentOptionTuple | undefined {
+): DeepReadonly<LogTargetDocumentOptionTuple> | undefined {
   return tuples.find((tuple) => {
     const val = tuple[prop];
     return (
@@ -229,8 +230,8 @@ function matchOptionTupleCaseInsensitive(
 }
 
 function resolveGroupingTemplates(
-  logSchema: DocumentLogSchema,
-  targetSchema: LogTargetDocumentSchema
+  logSchema: DeepReadonly<DocumentLogSchema>,
+  targetSchema: DeepReadonly<LogTargetDocumentSchema>
 ): {
   groupByTemplate: string;
   sortByTemplate: string;
@@ -280,8 +281,8 @@ function evaluateRowKeysFromData(params: {
 }
 
 export interface BuildRowKeyExtractorParams {
-  logSchema: DocumentLogSchema;
-  targetSchema: LogTargetDocumentSchema;
+  logSchema: DeepReadonly<DocumentLogSchema>;
+  targetSchema: DeepReadonly<LogTargetDocumentSchema>;
   templateEvaluator: LogTemplateEvaluatorPort;
   dynamicOptions?: Readonly<Record<string, readonly LogTargetDocumentOptionTuple[]>> | undefined;
 }
@@ -293,10 +294,10 @@ interface ReconstructedRowFields {
 }
 
 function collectColumnReverseMappings(
-  logSchema: DocumentLogSchema,
-  targetSchema: LogTargetDocumentSchema
+  logSchema: DeepReadonly<DocumentLogSchema>,
+  targetSchema: DeepReadonly<LogTargetDocumentSchema>
 ): { mappings: ColumnReverseMapping[]; fileLinkHeaders: string[] } {
-  const fieldsByKey = new Map<string, LogTargetDocumentField>();
+  const fieldsByKey = new Map<string, DeepReadonly<LogTargetDocumentField>>();
   for (const field of targetSchema.fields) {
     fieldsByKey.set(field.key, field);
   }
@@ -329,7 +330,7 @@ function collectColumnReverseMappings(
 function reconstructFieldsFromRow(
   row: LogRowValues,
   mappings: readonly ColumnReverseMapping[],
-  targetSchema: LogTargetDocumentSchema,
+  targetSchema: DeepReadonly<LogTargetDocumentSchema>,
   options: {
     synthesizeInvalidLookupFallback: boolean;
     dynamicOptions?: Readonly<Record<string, readonly LogTargetDocumentOptionTuple[]>> | undefined;
@@ -454,8 +455,8 @@ export function buildRowKeyExtractor(
 
 export interface BuildLogRowHydratorParams {
   documentTypeKey: string;
-  logSchema: DocumentLogSchema;
-  targetSchema: LogTargetDocumentSchema;
+  logSchema: DeepReadonly<DocumentLogSchema>;
+  targetSchema: DeepReadonly<LogTargetDocumentSchema>;
   templateEvaluator: LogTemplateEvaluatorPort;
   dynamicOptions?: Readonly<Record<string, readonly LogTargetDocumentOptionTuple[]>> | undefined;
   dynamicTableErrors?: Readonly<Record<string, string>> | undefined;
@@ -493,7 +494,7 @@ function resolveRowFileUri(
   return undefined;
 }
 
-function compileFieldPatterns(targetSchema: LogTargetDocumentSchema): Map<string, RegExp> {
+function compileFieldPatterns(targetSchema: DeepReadonly<LogTargetDocumentSchema>): Map<string, RegExp> {
   const patterns = new Map<string, RegExp>();
   for (const field of targetSchema.fields) {
     if (field.pattern === undefined) {
@@ -513,7 +514,7 @@ function compileFieldPatterns(targetSchema: LogTargetDocumentSchema): Map<string
 
 function validateHydratedRowFields(params: {
   rowNumber: number;
-  targetSchema: LogTargetDocumentSchema;
+  targetSchema: DeepReadonly<LogTargetDocumentSchema>;
   reconstructed: ReconstructedRowFields;
   compiledPatterns: ReadonlyMap<string, RegExp>;
   dynamicOptions?: Readonly<Record<string, readonly LogTargetDocumentOptionTuple[]>> | undefined;
@@ -693,8 +694,8 @@ export function mapLogRowToDocument(params: MapLogRowToDocumentParams): MappedHy
 
 export interface ComputeTargetRowKeysParams {
   document: DocumentLogDocument;
-  logSchema: DocumentLogSchema;
-  targetSchema: LogTargetDocumentSchema;
+  logSchema: DeepReadonly<DocumentLogSchema>;
+  targetSchema: DeepReadonly<LogTargetDocumentSchema>;
   templateEvaluator: LogTemplateEvaluatorPort;
   enrichedData?: Readonly<Record<string, unknown>> | undefined;
 }
@@ -769,7 +770,7 @@ function stitchMustacheTemplate(
 export interface ExtractFormIdGroupParams {
   documentTypeKey: string;
   formData?: Readonly<Record<string, unknown>> | undefined;
-  targetSchema: LogTargetDocumentSchema;
+  targetSchema: DeepReadonly<LogTargetDocumentSchema>;
   templateParser: LogTemplateParserPort;
   templateEvaluator: LogTemplateEvaluatorPort;
 }
@@ -864,7 +865,7 @@ export function extractFormIdGroup(params: ExtractFormIdGroupParams): ExtractFor
 
 export interface FormatHistoryDisplayEntryParams {
   entry: DocumentLogEntry;
-  logSchema: DocumentLogSchema;
+  logSchema: DeepReadonly<DocumentLogSchema>;
   templateParser: LogTemplateParserPort;
 }
 

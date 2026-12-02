@@ -10,6 +10,7 @@ import {
   type DocumentLogOptionBinding,
   type DocumentLogOptionTableSourceResult,
   type DocumentLogPort,
+  type DeepReadonly,
   type DocumentLogSchema,
   type DocumentLogSpace,
   type DocumentLogUiCandidateOption,
@@ -1044,10 +1045,7 @@ export class DocumentLogService implements DocumentLogPort, DocumentLogBulkAdmin
     }
   }
 
-  private requireSchemasForDocumentType(documentTypeKey: string): {
-    logSchema: DocumentLogSchema;
-    targetSchema: LogTargetDocumentSchema;
-  } {
+  private requireSchemasForDocumentType(documentTypeKey: string) {
     const logSchema = this.schemaRegistry.getDocumentLogSchema(documentTypeKey);
     if (!logSchema) {
       throw new DocumentLogConfigurationError(
@@ -1363,7 +1361,7 @@ export class DocumentLogService implements DocumentLogPort, DocumentLogBulkAdmin
   private async readOptionTablesForSpreadsheet(params: {
     documentTypeKey: string;
     spreadsheetId: string;
-    logSchema: DocumentLogSchema;
+    logSchema: DeepReadonly<DocumentLogSchema>;
     requestedKeys: readonly string[];
     signal?: AbortSignal | undefined;
   }): Promise<ReadOptionTablesResult> {
@@ -1415,7 +1413,7 @@ export class DocumentLogService implements DocumentLogPort, DocumentLogBulkAdmin
   private async applyStaleSelectedLogFallback(params: {
     fallback: StaleSelectedLogFallback;
     documentTypeKey: string;
-    logSchema: DocumentLogSchema;
+    logSchema: DeepReadonly<DocumentLogSchema>;
     requestedKeys: readonly string[];
     signal?: AbortSignal | undefined;
   }): Promise<ReadOptionTablesResult> {
@@ -1443,7 +1441,7 @@ export class DocumentLogService implements DocumentLogPort, DocumentLogBulkAdmin
   private async loadOptionTableEntries(params: {
     documentTypeKey: string;
     spreadsheetId: string;
-    logSchema: DocumentLogSchema;
+    logSchema: DeepReadonly<DocumentLogSchema>;
     requestedKeys: readonly string[];
     requireReadNamedRanges: boolean;
     signal?: AbortSignal | undefined;
@@ -1551,7 +1549,7 @@ export class DocumentLogService implements DocumentLogPort, DocumentLogBulkAdmin
   private async readBoundOptionTables(
     documentTypeKey: string,
     spreadsheetId: string,
-    logSchema: DocumentLogSchema
+    logSchema: DeepReadonly<DocumentLogSchema>
   ): Promise<{
     tuplesBySource: Record<string, readonly LogTargetDocumentOptionTuple[]>;
     tableResults: Record<string, DocumentLogOptionTableSourceResult>;
@@ -1569,7 +1567,7 @@ export class DocumentLogService implements DocumentLogPort, DocumentLogBulkAdmin
   private async readBoundOptionTablesForHydration(
     documentTypeKey: string,
     spreadsheetId: string,
-    logSchema: DocumentLogSchema
+    logSchema: DeepReadonly<DocumentLogSchema>
   ): Promise<{
     dynamicOptions: Record<string, readonly LogTargetDocumentOptionTuple[]>;
     dynamicTableErrors: Record<string, string>;
@@ -1599,8 +1597,8 @@ export class DocumentLogService implements DocumentLogPort, DocumentLogBulkAdmin
   private buildOptionWriteTargets(params: {
     documentData: Readonly<Record<string, unknown>>;
     enrichedData: Readonly<Record<string, unknown>>;
-    logSchema: DocumentLogSchema;
-    targetSchema: LogTargetDocumentSchema;
+    logSchema: DeepReadonly<DocumentLogSchema>;
+    targetSchema: DeepReadonly<LogTargetDocumentSchema>;
     tableResults: Readonly<Record<string, DocumentLogOptionTableSourceResult>>;
   }): LogOptionWriteTarget[] {
     const { documentData, enrichedData, logSchema, targetSchema, tableResults } = params;

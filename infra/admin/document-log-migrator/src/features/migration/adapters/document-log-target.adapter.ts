@@ -228,7 +228,17 @@ export class DocumentLogTargetAdapter implements DocumentLogTargetPort {
           : {}),
       })),
       ...(targetSchema.optionSources !== undefined
-        ? { optionSources: structuredClone(targetSchema.optionSources) }
+        ? {
+            optionSources: Object.fromEntries(
+              Object.entries(targetSchema.optionSources).map(([k, src]) => [
+                k,
+                {
+                  provider: src.provider,
+                  ...(src.properties !== undefined ? { properties: [...src.properties] } : {}),
+                },
+              ])
+            ),
+          }
         : {}),
       identity: { ...(targetSchema.identity ?? {}) },
       grouping: {

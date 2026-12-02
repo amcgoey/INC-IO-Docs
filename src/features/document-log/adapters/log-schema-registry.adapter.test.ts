@@ -1163,4 +1163,97 @@ describe('LogSchemaRegistryAdapter', () => {
       );
     });
   });
+
+  describe('Concurrency safety, rejection recovery, and frozen references (#460)', () => {
+    it('deduplicates concurrent initialize() calls via initPromise', async () => {
+      let resolveManifest!: (value: unknown) => void;
+      const getRawManifest = vi.fn().mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveManifest = resolve;
+          })
+      );
+      const readParsedSchema = vi.fn().mockResolvedValue(createValidArchDocDef());
+
+      const adapter = new LogSchemaRegistryAdapter({ getRawManifest, readParsedSchema }, parser);
+
+      const p1 = adapter.initialize();
+      const p2 = adapter.initialize();
+      expect(getRawManifest).toHaveBeenCalledTimes(1);
+
+      resolveManifest({
+        documentTypes: ['./document-types/submittal-arch.json'],
+        configuration: { documentLog: createValidDiscoveryConfig() },
+      });
+
+      await Promise.all([p1, p2]);
+      expect(getRawManifest).toHaveBeenCalledTimes(1);
+      expect(readParsedSchema).toHaveBeenCalledTimes(1);
+      expect(adapter.getDocumentLogSchema('submittal-arch')).toBeDefined();
+    });
+
+    it('clears initPromise on rejection so a subsequent initialize() call can recover', async () => {
+      const getRawManifest = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('Transient manifest failure'))
+        .mockResolvedValueOnce({
+          documentTypes: ['./document-types/submittal-arch.json'],
+          configuration: { documentLog: createValidDiscoveryConfig() },
+        });
+      const readParsedSchema = vi.fn().mockResolvedValue(createValidArchDocDef());
+
+      const adapter = new LogSchemaRegistryAdapter({ getRawManifest, readParsedSchema }, parser);
+
+      await expect(adapter.initialize()).rejects.toThrow('Transient manifest failure');
+      expect(adapter.getDiscoveryConfig()).toBeUndefined();
+      expect(adapter.getDocumentLogSchema('submittal-arch')).toBeUndefined();
+
+      await expect(adapter.initialize()).resolves.toBeUndefined();
+      expect(getRawManifest).toHaveBeenCalledTimes(2);
+      expect(adapter.getDiscoveryConfig()).toBeDefined();
+      expect(adapter.getDocumentLogSchema('submittal-arch')).toBeDefined();
+    });
+
+    it('returns recursively frozen outputs with stable reference identity', async () => {
+      const adapter = new LogSchemaRegistryAdapter(
+        {
+          getRawManifest: vi.fn().mockResolvedValue({
+            documentTypes: ['./document-types/submittal-arch.json'],
+            configuration: { documentLog: createValidDiscoveryConfig() },
+            DocumentSpaceTypes: [
+              {
+                id: 'proposals',
+                documentLog: {
+                  preferredFolderPath: '01 Admin/Logs',
+                },
+              },
+            ],
+          }),
+          readParsedSchema: vi.fn().mockResolvedValue(createValidArchDocDef()),
+        },
+        parser
+      );
+
+      await adapter.initialize();
+
+      const baseDiscovery = adapter.getDiscoveryConfig();
+      const spaceDiscovery = adapter.getDiscoveryConfig('proposals');
+      const logSchema = adapter.getDocumentLogSchema('submittal-arch');
+      const targetSchema = adapter.getTargetSchema('submittal-arch');
+
+      expect(baseDiscovery).toBe(adapter.getDiscoveryConfig());
+      expect(spaceDiscovery).toBe(adapter.getDiscoveryConfig('proposals'));
+      expect(logSchema).toBe(adapter.getDocumentLogSchema('submittal-arch'));
+      expect(targetSchema).toBe(adapter.getTargetSchema('submittal-arch'));
+
+      expect(Object.isFrozen(baseDiscovery)).toBe(true);
+      expect(Object.isFrozen(spaceDiscovery)).toBe(true);
+      expect(Object.isFrozen(logSchema)).toBe(true);
+      expect(Object.isFrozen(logSchema?.columns)).toBe(true);
+      expect(Object.isFrozen(logSchema?.grouping)).toBe(true);
+      expect(Object.isFrozen(targetSchema)).toBe(true);
+      expect(Object.isFrozen(targetSchema?.fields)).toBe(true);
+      expect(Object.isFrozen(targetSchema?.fields[0])).toBe(true);
+    });
+  });
 });
