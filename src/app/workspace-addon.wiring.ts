@@ -11,6 +11,9 @@ import {
 import { evaluateFormChange } from '../infrastructure/workspace-addon/json-logic-evaluator';
 import type { WorkspaceExecutionContext } from '../infrastructure/workspace-addon/context';
 import type { CacheSession } from '../infrastructure/cache/cache-session';
+import type { CacheStore } from '../infrastructure/cache/cache-store';
+import type { CacheTelemetryLoggerPort } from '../infrastructure/cache/cache-telemetry';
+import { createAppCacheWiring } from './cache.wiring';
 import type { HttpServer } from '../infrastructure/http';
 import {
   createDocumentServiceFactory,
@@ -107,6 +110,8 @@ export interface WorkspaceAddonWiringOptions {
   ensureDocumentLogInitialized?: (() => Promise<void>) | undefined;
   lookupOptionsWiring?: LookupOptionsWiring | undefined;
   lookupTimeoutMs?: number | undefined;
+  cacheStore?: CacheStore | undefined;
+  cacheTelemetryLogger?: CacheTelemetryLoggerPort | undefined;
   getCacheSession?: ((context: WorkspaceExecutionContext) => CacheSession) | undefined;
   createAdditionalActivityHandlers?:
     | ((
@@ -153,6 +158,18 @@ export function wireWorkspaceAddonRoutes(
     options.userIdTokenVerifier ??
     new GoogleUserIdTokenVerifier({ expectedAudience: oauthClientId });
 
+  const fallbackCacheWiring =
+    !options.getCacheSession || !options.cacheStore || !options.cacheTelemetryLogger
+      ? createAppCacheWiring({
+          store: options.cacheStore,
+          telemetryLogger: options.cacheTelemetryLogger,
+        })
+      : undefined;
+  const cacheStore = options.cacheStore ?? fallbackCacheWiring!.store;
+  const cacheTelemetryLogger =
+    options.cacheTelemetryLogger ?? fallbackCacheWiring!.telemetryLogger;
+  const getCacheSession = options.getCacheSession ?? fallbackCacheWiring!.getSession;
+
   let uiOrchestrator = options.uiOrchestrator;
   let uiProcessManifestPort: ManifestAdapter | undefined;
   if (!uiOrchestrator) {
@@ -181,7 +198,7 @@ export function wireWorkspaceAddonRoutes(
           configProvider: appConfigProvider,
           driveClient: options.driveClient,
           storageAdapter: options.storageAdapter,
-          getCacheSession: options.getCacheSession,
+          getCacheSession,
         });
       }
     }
@@ -418,10 +435,43 @@ export function wireWorkspaceAddonRoutes(
     uiProcessManifestPort = uiProcessWiring.manifestPort;
   }
 
+  const innerOrchestrator = uiOrchestrator!;
+  const telemetryWrappedOrchestrator: WorkspaceUiOrchestratorPort = {
+    processUiEvent: async (context: WorkspaceExecutionContext) => {
+      const startedAt = performance.now();
+      const session = getCacheSession(context);
+      try {
+        return await innerOrchestrator.processUiEvent(context);
+      } finally {
+        const turnDurationMs = Math.max(
+          0,
+          Math.round((performance.now() - startedAt) * 100) / 100
+        );
+        const summary = session.getSummary();
+        const storeStats = cacheStore.getStats();
+        cacheTelemetryLogger.logTurnSummary({
+          traceHeader: context.traceId,
+          endpoint: context.endpoint ?? 'unknown',
+          actionName: context.actionName,
+          turnDurationMs,
+          cacheMode: summary.cacheMode,
+          namespaces: summary.namespaces,
+          invalidatedTagPrefixes: summary.invalidatedTagPrefixes,
+          invalidatedTagsCount: summary.invalidatedTagsCount,
+          store: {
+            entries: storeStats.entries,
+            bytes: storeStats.bytes,
+            evictionsDelta: storeStats.evictionsDelta,
+          },
+        });
+      }
+    },
+  };
+
   registerWorkspaceAddonRoutes(options.server, {
     authVerifier,
     userIdTokenVerifier,
-    uiOrchestrator: uiOrchestrator!,
+    uiOrchestrator: telemetryWrappedOrchestrator,
     appBaseUrl: options.appBaseUrl,
   });
 

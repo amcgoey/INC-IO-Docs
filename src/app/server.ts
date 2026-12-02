@@ -54,6 +54,7 @@ import type {
 } from '../infrastructure/workspace-addon/api';
 import type { WorkspaceConfigProviderPort } from '../infrastructure/workspace-addon/config';
 import type { DriveSourceContextClientPort } from '../features/source-parser/ports';
+import type { CacheTelemetryLoggerPort } from '../infrastructure/cache/cache-telemetry';
 import { createAppCacheWiring } from './cache.wiring';
 
 export type CompositeManifestProvider =
@@ -89,6 +90,7 @@ export interface AppOptions {
   pdfProcessor?: PdfProcessor | undefined;
   docsClient?: GoogleDocsClient | undefined;
   lookupTimeoutMs?: number | undefined;
+  cacheTelemetryLogger?: CacheTelemetryLoggerPort | undefined;
 }
 
 export interface AppInstance {
@@ -181,7 +183,10 @@ export function createApp(options?: AppOptions): AppInstance {
     documentLogWiring.logSchemaRegistry.initialize()
   );
 
-  const cacheWiring = createAppCacheWiring();
+  const cacheWiring = createAppCacheWiring({
+    telemetryLogger: options?.cacheTelemetryLogger,
+    loggingEnabled: options?.logger,
+  });
 
   const storageAdapter = options?.storageAdapter ?? options?.documentSpaceStoragePort;
   const documentSpaceWiring = createDocumentSpaceFeatureWiring({
@@ -315,6 +320,8 @@ export function createApp(options?: AppOptions): AppInstance {
     lookupOptionsWiring,
     sourceParser: sourceParserWiring.sourceParser,
     createSourceParser: sourceParserWiring.createSourceParser,
+    cacheStore: cacheWiring.store,
+    cacheTelemetryLogger: cacheWiring.telemetryLogger,
     getCacheSession: cacheWiring.getSession,
     ...(options?.lookupTimeoutMs !== undefined ? { lookupTimeoutMs: options.lookupTimeoutMs } : {}),
   });

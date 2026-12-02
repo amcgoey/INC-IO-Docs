@@ -135,4 +135,34 @@ describe('CacheStore', () => {
     expect(store.get('user:u2:doc-space:projects')).toBeUndefined();
     expect(store.get('user:u1:doc-space:proposals')).toEqual([{ id: 'pr1' }]);
   });
+
+  it('reports entries, bytes, and resetting evictionsDelta via getStats()', () => {
+    const store = new CacheStore({ maxBytes: 75 });
+
+    expect(store.getStats()).toMatchObject({
+      entries: 0,
+      bytes: 0,
+      evictionsDelta: 0,
+    });
+
+    store.set('a', { text: 'aaaaaaaaaaaaaaaaaaaa' }, { ttlMs: 60_000, tags: ['space:s1'] });
+    store.set('b', { text: 'bbbbbbbbbbbbbbbbbbbb' }, { ttlMs: 60_000, tags: ['space:s2'] });
+    // Triggers LRU eviction of 'a'
+    store.set('c', { text: 'cccccccccccccccccccc' }, { ttlMs: 60_000, tags: ['space:s1'] });
+
+    const afterLru = store.getStats();
+    expect(afterLru.entries).toBe(2);
+    expect(afterLru.bytes).toBeGreaterThan(0);
+    expect(afterLru.evictionsDelta).toBe(1);
+
+    // Subsequent read with no new evictions resets evictionsDelta to 0
+    expect(store.getStats().evictionsDelta).toBe(0);
+
+    // Tag invalidation evictions are also reflected in evictionsDelta
+    store.invalidateByTags(['space:s1']);
+    const afterTagEvict = store.getStats();
+    expect(afterTagEvict.entries).toBe(1);
+    expect(afterTagEvict.evictionsDelta).toBe(1);
+    expect(store.getStats().evictionsDelta).toBe(0);
+  });
 });
