@@ -20,6 +20,7 @@ import {
   type SheetsClient,
 } from '../infrastructure/sheets';
 import { GoogleDriveClient } from '../infrastructure/drive/drive-client';
+import { HandlebarsAdapter } from '../infrastructure/template-engine/handlebars-adapter';
 
 describe('document-log.wiring', () => {
   afterEach(() => {
@@ -1857,5 +1858,50 @@ describe('document-log.wiring', () => {
 
     expect(res.writtenRows).toBe(1);
     expect(writeGroupedListBatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('reuses injected templateEvaluator for both parsing and evaluation without instantiating a fallback HandlebarsAdapter', async () => {
+    const delegate = new HandlebarsAdapter();
+    const parseSpy = vi.fn((template: string) => delegate.parseMustacheTemplate(template));
+    const evaluateSpy = vi.fn((template: string, context: Record<string, unknown>) =>
+      delegate.evaluate(template, context)
+    );
+    const mockSheetsClient: SheetsClient = {
+      readTable: vi.fn(),
+      insertIntoGroupedList: vi.fn().mockResolvedValue({ rowNumber: 8, action: 'inserted' }),
+      readNamedRange: vi.fn(),
+      writeNamedRange: vi.fn(),
+    };
+
+    const wiring = createDocumentLogWiring({
+      manifestProvider: createManifestProvider(),
+      sheetsClient: mockSheetsClient,
+      templateEvaluator: {
+        parseMustacheTemplate: parseSpy,
+        evaluate: evaluateSpy,
+      },
+    });
+    await wiring.logSchemaRegistry.initialize();
+
+    const result = await wiring.documentLogService.writeLog({
+      document: {
+        type: 'submittal-arch',
+        data: {
+          status: 'Open',
+          section: '071200',
+          number: '001',
+          revision: '0',
+          title: 'Waterproofing',
+          date: '260204',
+          contact: 'PMG',
+          action: 'REC',
+        },
+      },
+      selectedLogId: 'shared-eval-log',
+    });
+
+    expect(result.rowNumber).toBe(8);
+    expect(parseSpy).toHaveBeenCalled();
+    expect(evaluateSpy).toHaveBeenCalled();
   });
 });

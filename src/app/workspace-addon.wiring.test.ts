@@ -912,4 +912,104 @@ describe('workspace-addon.wiring (S3)', () => {
     expect(logSection?.widgets[0].decoratedText?.text).toContain('Harborview Document Log');
     expect(logSection?.widgets[1].buttonList?.buttons[0].text).toBe('Copy Log');
   });
+
+  it('forwards templateEvaluator into createSchemaDrivenUiWiring for document_success rendering', async () => {
+    const server = createHttpServer();
+    const parseMustacheTemplate = vi.fn(() => ({
+      tokens: [{ original: 'section', parts: ['section'] }],
+      literals: ['Submittal ', ''],
+    }));
+    const templateEvaluator = {
+      validate: vi.fn(() => true),
+      evaluate: vi.fn(() => ''),
+      parseMustacheTemplate,
+    };
+
+    const manifestProvider = {
+      getRawManifest: vi.fn().mockResolvedValue({
+        documentTypes: ['./types/submittal-arch.json'],
+      }),
+      readParsedSchema: vi.fn().mockResolvedValue({
+        key: 'submittal-arch',
+        name: 'Submittal Arch',
+        documentSchema: { fields: [{ key: 'section', type: 'string' }] },
+        documentUiSchema: {
+          layout: ['section'],
+          fields: { section: { label: 'Section' } },
+          successView: {
+            summary: { text: 'Saved {{section}}' },
+          },
+        },
+      }),
+    };
+
+    const mockDocumentService = {
+      processDocument: vi.fn().mockResolvedValue({
+        success: true,
+        results: [],
+      }),
+      validateDocument: vi.fn().mockResolvedValue({ valid: true, errors: [] }),
+    };
+
+    const spaceService = {
+      ...createSpaceService(),
+      getAllTypes: () => [
+        {
+          id: 'projects',
+          displayName: 'Projects',
+          spaceSchema: {
+            allowedDocumentTypes: ['submittal-arch'],
+            defaultDocumentType: 'submittal-arch',
+          },
+          storageConfig: { provider: 'google_drive', fetchMethod: 'shared_drives' },
+        },
+      ],
+      getCollection: async () => ({
+        spaces: [
+          {
+            id: 'space-1',
+            name: 'Harborview',
+            typeId: 'projects',
+            abstractStorageId: 'drive-1',
+          },
+        ],
+      }),
+    } as unknown as DocumentSpaceService;
+
+    wireWorkspaceAddonRoutes({
+      server,
+      authVerifier: createAuthVerifier(),
+      manifestProvider,
+      documentSpaceService: spaceService,
+      documentService: mockDocumentService as never,
+      gmailClient: createGmailClient(),
+      templateEvaluator,
+    });
+
+    const response = await server.inject({
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-jwt' },
+      payload: {
+        authorizationEventObject: { userOAuthToken: 'ya29.token' },
+        drive: { selectedItems: [{ id: 'file-1', title: 'Test.pdf' }] },
+        commonEventObject: {
+          hostApp: 'DRIVE',
+          parameters: { action: 'processDocument' },
+          formInputs: {
+            SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
+            [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Harborview'] } },
+            [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-arch'] } },
+            SelectFiles: { stringInputs: { value: ['file-1'] } },
+            section: { stringInputs: { value: ['071200'] } },
+          },
+        },
+      },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(mockDocumentService.processDocument).toHaveBeenCalled();
+    expect(JSON.stringify(response.json())).toContain('Submittal Arch Filed');
+    expect(parseMustacheTemplate).toHaveBeenCalledWith('Saved {{section}}');
+  });
 });

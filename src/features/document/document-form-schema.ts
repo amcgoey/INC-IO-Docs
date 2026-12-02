@@ -380,7 +380,7 @@ function parseTemplateWithFallback(
   if (evaluator.parseMustacheTemplate) {
     return evaluator.parseMustacheTemplate(template);
   }
-  const tokens: ParsedMustacheTemplate['tokens'] = [];
+  const tokens: { original: string; parts: string[] }[] = [];
   const literals: string[] = [];
   const mustacheRegex = /\{\{([^{}]+)\}\}/g;
   let lastIndex = 0;

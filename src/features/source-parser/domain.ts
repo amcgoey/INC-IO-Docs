@@ -28,6 +28,7 @@ import type {
   FormExtractorPort,
   FormTemplateParserPort,
 } from './ports';
+
 import {
   extractFormExtractorFields,
   parseDocumentFieldTemplate,
@@ -127,7 +128,7 @@ export function inferDocumentTypeFromFilename(
 }
 
 export function findSpaceTypeForDocumentType(
-  spaceTypes: SourceParserSpaceTypeConfig[],
+  spaceTypes: readonly DeepReadonly<SourceParserSpaceTypeConfig>[],
   documentTypeKey: string
 ): string | undefined {
   return spaceTypes.find((st) => st.spaceSchema?.allowedDocumentTypes?.includes(documentTypeKey))?.id;
@@ -1604,7 +1605,7 @@ export class SourceParserService implements SourceParserPort {
 
   private inferFromEmail(
     context: SourceContext,
-    spaceTypes: SourceParserSpaceTypeConfig[]
+    spaceTypes: readonly DeepReadonly<SourceParserSpaceTypeConfig>[]
   ): InferredRoutingResult {
     const email = context.email!;
     const attachmentFilenames: string[] = [];
@@ -1733,7 +1734,7 @@ export class SourceParserService implements SourceParserPort {
 
   private inferFromDriveHierarchy(
     hierarchy: DriveItemHierarchy,
-    spaceTypes: SourceParserSpaceTypeConfig[]
+    spaceTypes: readonly DeepReadonly<SourceParserSpaceTypeConfig>[]
   ): InferredRoutingResult {
     let winningSpaceTypeId: string | undefined;
     let winningSpaceIdOrName: string | undefined;

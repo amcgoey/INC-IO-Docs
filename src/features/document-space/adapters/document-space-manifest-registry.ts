@@ -1,4 +1,5 @@
 import { Value } from '@sinclair/typebox/value';
+import { deepFreeze, type DeepReadonly } from '../../../infrastructure/validation/json-schema';
 import { DocumentSpaceTypeSchema, type DocumentSpaceType } from '../domain';
 import type {
   DocumentSpaceManifestRegistryPort,
@@ -10,12 +11,27 @@ import { parseAndValidateSpaceUiSchema } from './space-ui-schema-parser';
 export class DocumentSpaceManifestRegistryAdapter
   implements DocumentSpaceManifestRegistryPort
 {
+  private cachedSpaceTypes: readonly DeepReadonly<DocumentSpaceType>[] | undefined;
+  private initPromise: Promise<void> | undefined;
+
   constructor(
     private readonly manifestProvider: RawManifestProviderPort,
     private readonly evaluationOrderEnsurer?: EvaluationOrderEnsurer
   ) {}
 
-  async getDocumentSpaceTypes(): Promise<DocumentSpaceType[]> {
+  async initialize(): Promise<void> {
+    if (this.cachedSpaceTypes !== undefined) {
+      return;
+    }
+    if (!this.initPromise) {
+      this.initPromise = this.doInitialize().finally(() => {
+        this.initPromise = undefined;
+      });
+    }
+    return this.initPromise;
+  }
+
+  private async doInitialize(): Promise<void> {
     const rawManifest = (await this.manifestProvider.getRawManifest()) as {
       DocumentSpaceTypes?: unknown[];
     };
@@ -46,6 +62,13 @@ export class DocumentSpaceManifestRegistryAdapter
       documentSpaceTypes.push(cleaned as DocumentSpaceType);
     }
 
-    return documentSpaceTypes;
+    this.cachedSpaceTypes = deepFreeze(documentSpaceTypes);
+  }
+
+  async getDocumentSpaceTypes(): Promise<readonly DeepReadonly<DocumentSpaceType>[]> {
+    if (this.cachedSpaceTypes === undefined) {
+      await this.initialize();
+    }
+    return this.cachedSpaceTypes!;
   }
 }

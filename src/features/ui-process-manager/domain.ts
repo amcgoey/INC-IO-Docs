@@ -35,6 +35,14 @@ export const UiProcessSpaceTypeSchema = Type.Object({
 });
 export type UiProcessSpaceType = Static<typeof UiProcessSpaceTypeSchema>;
 
+type DeepReadonly<T> = T extends (...args: never[]) => unknown
+  ? T
+  : T extends readonly (infer U)[]
+    ? readonly DeepReadonly<U>[]
+    : T extends object
+      ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+      : T;
+
 export const ProcessUiStateConfigSchema = Type.Object({
   defaultDocumentType: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
   defaultDocumentSpaceType: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
@@ -49,7 +57,12 @@ export const UiStateResolutionContextSchema = Type.Object({
   spaces: Type.Optional(Type.Union([Type.Array(UiProcessSpaceItemSchema), Type.Undefined()])),
   spaceTypes: Type.Optional(Type.Union([Type.Array(UiProcessSpaceTypeSchema), Type.Undefined()])),
 });
-export type UiStateResolutionContext = Static<typeof UiStateResolutionContextSchema>;
+export type UiStateResolutionContext = Omit<
+  Static<typeof UiStateResolutionContextSchema>,
+  'spaceTypes'
+> & {
+  spaceTypes?: readonly DeepReadonly<UiProcessSpaceType>[] | undefined;
+};
 
 export const UiProcessGmailEventContextSchema = Type.Object({
   messageId: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
@@ -116,7 +129,9 @@ export const ProcessUiStateInputSchema = Type.Object({
   threadMessages: Type.Optional(Type.Union([Type.Array(UiProcessGmailMessageDescriptorSchema), Type.Undefined()])),
   isResetOrInitial: Type.Optional(Type.Union([Type.Boolean(), Type.Undefined()])),
 });
-export type ProcessUiStateInput = Static<typeof ProcessUiStateInputSchema>;
+export type ProcessUiStateInput = Omit<Static<typeof ProcessUiStateInputSchema>, 'spaceTypes'> & {
+  spaceTypes: readonly DeepReadonly<UiProcessSpaceType>[];
+};
 
 export const ProcessUiStateOutputSchema = Type.Object({
   viewId: Type.String(),
