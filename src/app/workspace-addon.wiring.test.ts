@@ -1334,5 +1334,116 @@ describe('workspace-addon.wiring (S3)', () => {
         },
       });
     });
+
+    it('caches SourceParser Drive reads when options.getCacheSession is omitted and fallbackCacheWiring is used', async () => {
+      const captured: CacheTelemetryLogEntry[] = [];
+      const cacheTelemetryLogger = new CacheTelemetryLogger({
+        sink: (entry) => captured.push(entry),
+      });
+
+      const manifestProvider = {
+        getRawManifest: vi.fn().mockResolvedValue({
+          documentTypes: ['./types/comm-doc.json'],
+        }),
+        readParsedSchema: vi.fn().mockResolvedValue({
+          key: 'comm-doc',
+          name: 'Comm Doc',
+          documentSchema: {
+            fields: [
+              { key: 'date', name: 'Date', type: 'string' },
+            ],
+          },
+          documentUiSchema: {
+            layout: ['date'],
+            fields: {
+              date: { widget: 'textInput', label: 'Date' },
+            },
+          },
+          documentParseSchema: {
+            extractors: [
+              {
+                source: 'drive',
+                fields: {
+                  date: { from: 'drive.modifiedTime' },
+                },
+              },
+            ],
+          },
+        }),
+      };
+
+      const driveContextClient = {
+        getFile: vi.fn().mockResolvedValue({
+          id: 'drive-file-1',
+          name: 'Notes.pdf',
+          parents: [],
+          modifiedTime: '2026-03-16T02:30:00Z',
+        }),
+        listSharedDrives: vi.fn().mockResolvedValue({ drives: [] }),
+      };
+
+      const server = createHttpServer();
+      wireWorkspaceAddonRoutes({
+        server,
+        authVerifier: createAuthVerifier(),
+        userIdTokenVerifier: {
+          verifyUserIdToken: vi.fn().mockResolvedValue({ isValid: true, sub: 'alice-sub' }),
+        },
+        manifestProvider,
+        configProvider: {
+          getWorkspaceConfig: vi.fn().mockResolvedValue({
+            defaultDocumentSpaceType: 'projects',
+            defaultDocumentType: 'comm-doc',
+            timeZone: 'America/New_York',
+          }),
+        },
+        documentSpaceService: createSpaceService(),
+        gmailClient: createGmailClient(),
+        driveContextClient,
+        cacheTelemetryLogger,
+      });
+
+      const requestPayload = {
+        hostApp: 'DRIVE',
+        authorizationEventObject: {
+          userIdToken: 'valid.user.id.token',
+        },
+        drive: {
+          selectedItems: [{ id: 'drive-file-1', title: 'Notes.pdf' }],
+        },
+      };
+
+      const res1 = await server.inject({
+        method: 'POST',
+        url: '/workspace/drive-items-selected',
+        headers: { authorization: 'Bearer valid-jwt' },
+        payload: requestPayload,
+      });
+      const res2 = await server.inject({
+        method: 'POST',
+        url: '/workspace/drive-items-selected',
+        headers: { authorization: 'Bearer valid-jwt' },
+        payload: requestPayload,
+      });
+
+      expect(res1.statusCode).toBe(200);
+      expect(res2.statusCode).toBe(200);
+      expect(driveContextClient.getFile).toHaveBeenCalledTimes(1);
+      expect(captured).toHaveLength(2);
+      expect(captured[0]).toMatchObject({
+        event: 'cache_turn_summary',
+        cacheMode: 'enabled',
+        namespaces: {
+          'source-parser:drive-file': expect.objectContaining({ misses: 1, hits: 0 }),
+        },
+      });
+      expect(captured[1]).toMatchObject({
+        event: 'cache_turn_summary',
+        cacheMode: 'enabled',
+        namespaces: {
+          'source-parser:drive-file': expect.objectContaining({ misses: 0, hits: 1 }),
+        },
+      });
+    });
   });
 });
