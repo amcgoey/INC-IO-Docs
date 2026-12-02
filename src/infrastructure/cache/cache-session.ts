@@ -21,10 +21,10 @@ export interface CacheGetOrLoadOptions<T> {
   ttlMs: number | ((value: NoInfer<T>) => number);
   tags?: readonly string[] | undefined;
   shouldCache?: ((value: NoInfer<T>) => boolean) | undefined;
+  preserveOnBypassSkip?: boolean | undefined;
   isNegative?: ((value: NoInfer<T>) => boolean) | undefined;
   namespace?: string | undefined;
   signal?: AbortSignal | undefined;
-  preserveOnBypassSkip?: boolean | undefined;
 }
 
 export interface CacheBatchTarget<T, TTarget = unknown> {

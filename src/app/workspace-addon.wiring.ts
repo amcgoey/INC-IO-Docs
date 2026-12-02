@@ -442,6 +442,7 @@ export function wireWorkspaceAddonRoutes(
       ...(createDocumentLogPort !== undefined ? { createDocumentLogPort } : {}),
       ...(options.driveClient !== undefined ? { driveClient: options.driveClient } : {}),
       gmailClient,
+      getCacheSession,
       ...(options.gmailPort !== undefined ? { gmailPort: options.gmailPort } : {}),
       ...(options.pdfProcessor !== undefined ? { pdfProcessor: options.pdfProcessor } : {}),
       ...(sourceParser !== undefined ? { sourceParser } : {}),

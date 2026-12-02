@@ -1,11 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
   createUiProcessManagerWiring,
-  createGmailPortForToken,
   resolveActionRoute,
   createUiProcessRequestWrapper,
   mapUiViewToWorkspaceUiView,
 } from './ui-process-manager.wiring';
+import { createGmailPortForToken } from '../features/ui-process-manager/adapters/google-gmail.adapter';
 import { translateUiViewToWorkspaceCard } from '../infrastructure/workspace-addon/translator';
 import type { WorkspaceExecutionContext } from '../infrastructure/workspace-addon/context';
 import type { DocumentSpaceService } from '../features/document-space/domain';
@@ -1654,10 +1654,13 @@ describe('ui-process-manager.wiring (CQRS Loop)', () => {
 
       await wiring.requestScopedWrapper.processUiEvent(refreshReq);
 
-      expect(mockGetThread).toHaveBeenCalledWith('th-skip-wiring', {
-        auth: 'tok-refresh-wiring',
-        skipCache: true,
-      });
+      expect(mockGetThread).toHaveBeenCalledWith(
+        'th-skip-wiring',
+        expect.objectContaining({
+          auth: 'tok-refresh-wiring',
+          skipCache: true,
+        })
+      );
     });
 
     it('passes through enriched message metadata (threadId, subject, to, cc, plainTextBody, htmlBody) in createGmailPortForToken (Ticket #292)', async () => {

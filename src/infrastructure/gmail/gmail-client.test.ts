@@ -2541,70 +2541,55 @@ describe('GoogleGmailClient', () => {
     });
   });
 
-  describe('Label Resolution and Hydration (Ticket #302)', () => {
-    it('resolves user label IDs via users.labels.list in getMessage and caches result per auth token', async () => {
-      let currentTime = 1000;
-      const mockLabelsList = vi.fn().mockResolvedValue({
-        data: {
-          labels: [
-            { id: 'Label_1', name: 'Projects/123 Main St/Submittals' },
-            { id: 'Label_2', name: 'FF&E Submittals' },
-          ],
-        },
-      });
-
-      const mockGetMessage = vi.fn().mockImplementation(async ({ id }: { id: string }) => ({
-        data: {
-          id,
-          labelIds: ['Label_1', 'INBOX'],
-        },
-      }));
+  describe('Label Resolution and Hydration (Ticket #302 & #479)', () => {
+    it('listLabels fetches users.labels.list statelessly on every call and throws on API error', async () => {
+      const mockLabelsList = vi
+        .fn()
+        .mockResolvedValueOnce({
+          data: {
+            labels: [
+              { id: 'Label_1', name: 'Projects/123 Main St/Submittals' },
+              { id: 'Label_2', name: 'FF&E Submittals' },
+            ],
+          },
+        })
+        .mockRejectedValueOnce(new Error('Labels API unavailable'));
 
       const mockGmail = {
         users: {
-          messages: { get: mockGetMessage },
           labels: { list: mockLabelsList },
         },
       } as unknown as gmail_v1.Gmail;
 
       const client = new GoogleGmailClient({
         gmail: mockGmail,
-        cacheOptions: {
-          ttlMs: 5000,
-          clock: () => currentTime,
-        },
+        retryOptions: { maxRetries: 0 },
       });
 
-      const result1 = await client.getMessage('msg-1');
+      const first = await client.listLabels();
+      expect(first).toEqual({
+        Label_1: 'Projects/123 Main St/Submittals',
+        Label_2: 'FF&E Submittals',
+      });
       expect(mockLabelsList).toHaveBeenCalledTimes(1);
       expect(mockLabelsList).toHaveBeenCalledWith({ userId: 'me' });
-      expect(result1.labels).toEqual(['Projects/123 Main St/Submittals', 'INBOX']);
 
-      // Second call within TTL with a new message that also has user labels should reuse cached labelMap
-      const result2 = await client.getMessage('msg-2');
-      expect(mockLabelsList).toHaveBeenCalledTimes(1);
-      expect(result2.labels).toEqual(['Projects/123 Main St/Submittals', 'INBOX']);
-
-      // After TTL expires, next call re-fetches labels.list
-      currentTime += 6000;
-      const result3 = await client.getMessage('msg-3');
+      // Stateless: second call hits API again and propagates error
+      await expect(client.listLabels()).rejects.toThrow('Google Gmail API error in listLabels');
       expect(mockLabelsList).toHaveBeenCalledTimes(2);
-      expect(result3.labels).toEqual(['Projects/123 Main St/Submittals', 'INBOX']);
     });
 
-    it('deduplicates concurrent in-flight labels.list lookups for the same auth token', async () => {
-      let resolveLabelsPromise: (val: unknown) => void;
-      const labelsPromise = new Promise((resolve) => {
-        resolveLabelsPromise = resolve;
+    it('invokes optional lazy resolveLabelMap callback in getMessage when non-system labels are present', async () => {
+      const mockLabelsList = vi.fn();
+      const resolveLabelMap = vi.fn().mockResolvedValue({
+        Label_1: 'Projects/123 Main St/Submittals',
       });
-
-      const mockLabelsList = vi.fn().mockImplementation(() => labelsPromise);
-      const mockGetMessage = vi.fn().mockImplementation(async ({ id }: { id: string }) => ({
+      const mockGetMessage = vi.fn().mockResolvedValue({
         data: {
-          id,
-          labelIds: ['Label_1'],
+          id: 'msg-custom-resolver',
+          labelIds: ['Label_1', 'INBOX'],
         },
-      }));
+      });
 
       const mockGmail = {
         users: {
@@ -2614,49 +2599,75 @@ describe('GoogleGmailClient', () => {
       } as unknown as gmail_v1.Gmail;
 
       const client = new GoogleGmailClient({ gmail: mockGmail });
+      const res = await client.getMessage('msg-custom-resolver', { resolveLabelMap });
 
-      const p1 = client.getMessage('msg-concurrent-1');
-      const p2 = client.getMessage('msg-concurrent-2');
+      expect(resolveLabelMap).toHaveBeenCalledTimes(1);
+      expect(mockLabelsList).not.toHaveBeenCalled();
+      expect(res.labels).toEqual(['Projects/123 Main St/Submittals', 'INBOX']);
+    });
 
-      // Yield microtasks so messages.get resolves and triggers resolveLabelMap
-      await Promise.resolve();
-      await Promise.resolve();
-
-      // labels.list should have been called only once despite two concurrent calls
-      expect(mockLabelsList).toHaveBeenCalledTimes(1);
-
-      resolveLabelsPromise!({
+    it('invokes optional lazy resolveLabelMap callback in getThread when non-system labels are present', async () => {
+      const mockLabelsList = vi.fn();
+      const resolveLabelMap = vi.fn().mockResolvedValue({
+        Label_1: 'Projects/123 Main St',
+        Label_2: 'Submittals',
+      });
+      const mockGetThread = vi.fn().mockResolvedValue({
         data: {
-          labels: [{ id: 'Label_1', name: 'Projects/123 Main St' }],
+          id: 'th-custom-resolver',
+          messages: [
+            { id: 'msg-th-1', labelIds: ['Label_1', 'INBOX'] },
+            { id: 'msg-th-2', labelIds: ['Label_2', 'SENT'] },
+          ],
         },
       });
 
-      const [res1, res2] = await Promise.all([p1, p2]);
-      expect(res1.labels).toEqual(['Projects/123 Main St']);
-      expect(res2.labels).toEqual(['Projects/123 Main St']);
-      expect(mockLabelsList).toHaveBeenCalledTimes(1);
+      const mockGmail = {
+        users: {
+          threads: { get: mockGetThread },
+          labels: { list: mockLabelsList },
+        },
+      } as unknown as gmail_v1.Gmail;
+
+      const client = new GoogleGmailClient({ gmail: mockGmail });
+      const thread = await client.getThread('th-custom-resolver', { resolveLabelMap });
+
+      expect(resolveLabelMap).toHaveBeenCalledTimes(1);
+      expect(mockLabelsList).not.toHaveBeenCalled();
+      expect(thread.messages[0].labels).toEqual(['Projects/123 Main St', 'INBOX']);
+      expect(thread.messages[1].labels).toEqual(['Submittals', 'SENT']);
     });
 
-    it('skips calling labels.list when message only contains system labels', async () => {
+    it('skips calling labels.list and resolveLabelMap when message or thread only contains system labels', async () => {
       const mockLabelsList = vi.fn();
+      const resolveLabelMap = vi.fn();
       const mockGetMessage = vi.fn().mockResolvedValue({
         data: {
           id: 'msg-system-only',
           labelIds: ['INBOX', 'UNREAD', 'STARRED', 'IMPORTANT', 'CATEGORY_PROMOTIONS', 'SENT', 'DRAFT', 'TRASH', 'SPAM', 'CHAT'],
         },
       });
+      const mockGetThread = vi.fn().mockResolvedValue({
+        data: {
+          id: 'th-system-only',
+          messages: [{ id: 'msg-th-sys', labelIds: ['INBOX', 'UNREAD'] }],
+        },
+      });
 
       const mockGmail = {
         users: {
           messages: { get: mockGetMessage },
+          threads: { get: mockGetThread },
           labels: { list: mockLabelsList },
         },
       } as unknown as gmail_v1.Gmail;
 
       const client = new GoogleGmailClient({ gmail: mockGmail });
-      const res = await client.getMessage('msg-system-only');
+      const res = await client.getMessage('msg-system-only', { resolveLabelMap });
+      const threadRes = await client.getThread('th-system-only', { resolveLabelMap });
 
       expect(mockLabelsList).not.toHaveBeenCalled();
+      expect(resolveLabelMap).not.toHaveBeenCalled();
       expect(res.labels).toEqual([
         'INBOX',
         'UNREAD',
@@ -2669,44 +2680,17 @@ describe('GoogleGmailClient', () => {
         'SPAM',
         'CHAT',
       ]);
+      expect(threadRes.messages[0].labels).toEqual(['INBOX', 'UNREAD']);
     });
 
-    it('falls back non-fatally to raw labelIds when labels.list fails or is unavailable', async () => {
+    it('falls back non-fatally to raw labelIds when labels.list or resolveLabelMap throws', async () => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const mockLabelsList = vi.fn().mockRejectedValue(new Error('Labels API unavailable'));
-      const mockGetMessage = vi.fn().mockResolvedValue({
-        data: {
-          id: 'msg-fail',
-          labelIds: ['Label_1', 'INBOX'],
-        },
-      });
-
-      const mockGmail = {
-        users: {
-          messages: { get: mockGetMessage },
-          labels: { list: mockLabelsList },
-        },
-      } as unknown as gmail_v1.Gmail;
-
-      const client = new GoogleGmailClient({ gmail: mockGmail });
-      const res = await client.getMessage('msg-fail');
-
-      expect(res.id).toBe('msg-fail');
-      // Falls back to raw label IDs
-      expect(res.labels).toEqual(['Label_1', 'INBOX']);
-      warnSpy.mockRestore();
-    });
-
-    it('clears labelMapCache when clearCache() is called', async () => {
-      const mockLabelsList = vi.fn().mockResolvedValue({
-        data: {
-          labels: [{ id: 'Label_1', name: 'Projects/123 Main St' }],
-        },
-      });
+      const resolveLabelMap = vi.fn().mockRejectedValue(new Error('Label resolver failed'));
       const mockGetMessage = vi.fn().mockImplementation(async ({ id }: { id: string }) => ({
         data: {
           id,
-          labelIds: ['Label_1'],
+          labelIds: ['Label_1', 'INBOX'],
         },
       }));
 
@@ -2718,13 +2702,15 @@ describe('GoogleGmailClient', () => {
       } as unknown as gmail_v1.Gmail;
 
       const client = new GoogleGmailClient({ gmail: mockGmail });
-      await client.getMessage('msg-1');
-      expect(mockLabelsList).toHaveBeenCalledTimes(1);
+      const res1 = await client.getMessage('msg-fail-list');
+      expect(res1.id).toBe('msg-fail-list');
+      expect(res1.labels).toEqual(['Label_1', 'INBOX']);
 
-      client.clearCache();
-
-      await client.getMessage('msg-2');
-      expect(mockLabelsList).toHaveBeenCalledTimes(2);
+      const res2 = await client.getMessage('msg-fail-callback', { resolveLabelMap });
+      expect(res2.id).toBe('msg-fail-callback');
+      expect(res2.labels).toEqual(['Label_1', 'INBOX']);
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+      warnSpy.mockRestore();
     });
 
     it('resolves user label IDs in getThread across all messages with a single labels.list call', async () => {

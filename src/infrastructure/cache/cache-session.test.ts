@@ -449,6 +449,48 @@ describe('CacheSession', () => {
     expect(oversizedLoader).toHaveBeenCalledTimes(2);
   });
 
+  it('preserves existing warm entry during bypassRead when shouldCache is false and preserveOnBypassSkip is true', async () => {
+    const store = new CacheStore();
+    store.set('user:alice:source-parser:form:pdf-1', { status: 'ok', fields: { a: '1' } }, {
+      ttlMs: 120_000,
+    });
+
+    const refreshSession = new CacheSession({
+      store,
+      principalKey: 'user:alice',
+      bypassRead: true,
+    });
+
+    const loader = vi
+      .fn<() => Promise<{ status: string; fields?: Record<string, string> }>>()
+      .mockResolvedValueOnce({ status: 'source_error' })
+      .mockResolvedValueOnce({ status: 'ok', fields: { a: '2' } });
+
+    const r1 = await refreshSession.getOrLoad('source-parser:form:pdf-1', loader, {
+      ttlMs: 120_000,
+      shouldCache: (v) => v.status !== 'source_error',
+      preserveOnBypassSkip: true,
+    });
+    expect(r1).toEqual({ status: 'source_error' });
+    expect(store.get('user:alice:source-parser:form:pdf-1')).toEqual({
+      status: 'ok',
+      fields: { a: '1' },
+    });
+
+    // Because refreshedKeys was not recorded, a second call in the same session still bypasses read
+    const r2 = await refreshSession.getOrLoad('source-parser:form:pdf-1', loader, {
+      ttlMs: 120_000,
+      shouldCache: (v) => v.status !== 'source_error',
+      preserveOnBypassSkip: true,
+    });
+    expect(r2).toEqual({ status: 'ok', fields: { a: '2' } });
+    expect(loader).toHaveBeenCalledTimes(2);
+    expect(store.get('user:alice:source-parser:form:pdf-1')).toEqual({
+      status: 'ok',
+      fields: { a: '2' },
+    });
+  });
+
   it('preserves prior cached entry and does not record refreshedKeys when loader throws', async () => {
     const store = new CacheStore();
     store.set('user:alice:document-space:projects', [{ id: 'warm-space' }], {
