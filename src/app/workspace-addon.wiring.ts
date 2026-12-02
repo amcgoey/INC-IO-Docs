@@ -22,7 +22,12 @@ import {
   type DocumentSpaceServiceFactory,
   type SchemaDrivenUiServiceFactory,
 } from './ui-process-manager.wiring';
-import { createSchemaDrivenUiWiring } from './schema-driven-ui.wiring';
+import {
+  createManifestUiAdapter,
+  createSchemaDrivenUiWiring,
+} from './schema-driven-ui.wiring';
+import type { ManifestUiAdapter } from '../features/schema-driven-ui/adapters';
+import type { TemplateParserPort } from '../features/schema-driven-ui/ports';
 import {
   createLookupOptionsWiring,
   type LookupOptionsWiring,
@@ -64,6 +69,7 @@ export interface WorkspaceAddonWiringOptions {
   createDocumentService?: DocumentServiceFactory | undefined;
   documentSpaceService?: DocumentSpaceService | undefined;
   createDocumentSpaceService?: DocumentSpaceServiceFactory | undefined;
+  manifestAdapter?: ManifestUiAdapter | undefined;
   createSchemaDrivenUiService?: SchemaDrivenUiServiceFactory | undefined;
   authVerifier?: WorkspaceAuthVerifierPort | undefined;
   configProvider?: (WorkspaceConfigProviderPort & Partial<AppConfigurationProviderPort>) | undefined;
@@ -292,6 +298,14 @@ export function wireWorkspaceAddonRoutes(
             })
         : undefined;
 
+    const manifestAdapter = options.manifestAdapter ?? createManifestUiAdapter(manifestProvider);
+    const sharedTemplateParser: TemplateParserPort =
+      options.templateEvaluator &&
+      typeof (options.templateEvaluator as Partial<TemplateParserPort>).parseMustacheTemplate ===
+        'function'
+        ? (options.templateEvaluator as unknown as TemplateParserPort)
+        : new HandlebarsAdapter();
+
     let createSchemaDrivenUiService = options.createSchemaDrivenUiService;
     if (!createSchemaDrivenUiService) {
       createSchemaDrivenUiService = (context: WorkspaceExecutionContext) => {
@@ -301,6 +315,8 @@ export function wireWorkspaceAddonRoutes(
           : undefined;
         return createSchemaDrivenUiWiring({
           manifestProvider,
+          manifestAdapter,
+          templateParser: sharedTemplateParser,
           optionsFetcher,
           ...(uiContextQuery !== undefined ? { uiContextQuery } : {}),
         }).schemaDrivenUiService;

@@ -8,6 +8,7 @@ import {
   getDocumentTypeWidgetName,
 } from '../features/schema-driven-ui/blocks/document-type-selection';
 import { wireWorkspaceAddonRoutes } from './workspace-addon.wiring';
+import { createSchemaDrivenUiWiring } from './schema-driven-ui.wiring';
 import { createUiProcessManagerWiring } from './ui-process-manager.wiring';
 import { createDocumentLogWiring } from './document-log.wiring';
 import { createSourceParserWiring } from './source-parser.wiring';
@@ -911,5 +912,42 @@ describe('workspace-addon.wiring (S3)', () => {
     expect(logSection?.widgets).toHaveLength(2);
     expect(logSection?.widgets[0].decoratedText?.text).toContain('Harborview Document Log');
     expect(logSection?.widgets[1].buttonList?.buttons[0].text).toBe('Copy Log');
+  });
+
+  it('exposes and reuses singleton manifestAdapter across fresh per-request SchemaDrivenUiService instances (#463)', async () => {
+    const manifestProvider = {
+      getRawManifest: vi.fn().mockResolvedValue({
+        documentTypes: ['./types/submittal-arch.json'],
+      }),
+      readParsedSchema: vi.fn().mockResolvedValue({
+        key: 'submittal-arch',
+        name: 'Submittal Arch',
+        documentSchema: { fields: [{ key: 'section', type: 'string' }] },
+        documentUiSchema: { layout: ['section'], fields: { section: { label: 'Section' } } },
+      }),
+    };
+
+    const wiring1 = createSchemaDrivenUiWiring({ manifestProvider });
+    const wiring2 = createSchemaDrivenUiWiring({
+      manifestProvider,
+      manifestAdapter: wiring1.manifestAdapter,
+    });
+
+    expect(wiring1.manifestAdapter).toBeDefined();
+    expect(wiring2.manifestAdapter).toBe(wiring1.manifestAdapter);
+    expect(wiring1.schemaDrivenUiService).not.toBe(wiring2.schemaDrivenUiService);
+
+    await wiring1.manifestAdapter.initialize();
+    await wiring1.schemaDrivenUiService.generateView({
+      viewId: 'drive-document-process-card',
+      documentTypeKey: 'submittal-arch',
+    });
+    await wiring2.schemaDrivenUiService.generateView({
+      viewId: 'drive-document-process-card',
+      documentTypeKey: 'submittal-arch',
+    });
+
+    expect(manifestProvider.getRawManifest).toHaveBeenCalledTimes(1);
+    expect(manifestProvider.readParsedSchema).toHaveBeenCalledTimes(1);
   });
 });

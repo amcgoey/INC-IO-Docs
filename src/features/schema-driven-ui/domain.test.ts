@@ -790,6 +790,31 @@ describe('SchemaDrivenUiService (Guarded Read Domain)', () => {
     expect(adapter.composeView).not.toHaveBeenCalled();
   });
 
+  it('skips per-request UiSchema re-validation when fetched UiSchema is frozen', async () => {
+    const frozenUiSchema = Object.freeze({
+      fields: {
+        badField: {
+          onChange: 12345 as unknown as boolean,
+        },
+      },
+    });
+
+    const manifestPort = createMockManifestPort({
+      getUiSchema: vi.fn().mockResolvedValue(frozenUiSchema),
+    });
+
+    const adapter = createMockAdapter('frozen-schema-view');
+    const service = new SchemaDrivenUiService(manifestPort, [adapter]);
+
+    const view = await service.generateView({
+      viewId: 'frozen-schema-view',
+      documentTypeKey: 'frozen-doc',
+    });
+
+    expect(view.id).toBe('frozen-schema-view');
+    expect(adapter.composeView).toHaveBeenCalledTimes(1);
+  });
+
   it('guards and rejects when adapter emits invalid UiView structure', async () => {
     const manifestPort = createMockManifestPort();
     const adapter = createMockAdapter('corrupted-view', undefined, async () => {

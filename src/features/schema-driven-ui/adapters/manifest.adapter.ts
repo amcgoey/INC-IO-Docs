@@ -1,5 +1,6 @@
 import type { TSchema, Static } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
+import { deepFreeze, type DeepReadonly } from '../../../infrastructure/validation/json-schema';
 import type { UiManifestPort, DocumentTypeDisplayNameResolverPort } from '../ports';
 import { AbstractDataSchema } from '../ports';
 import { UiSchema } from '../domain';
@@ -11,7 +12,7 @@ export interface RawManifestProviderPort {
 
 export type EvaluationOrderEnsurer = (
   uiSchema: UiSchema,
-  documentSchema?: AbstractDataSchema
+  documentSchema?: DeepReadonly<AbstractDataSchema>
 ) => UiSchema;
 
 export type RawDocumentTypeSchema = {
@@ -23,10 +24,11 @@ export type RawDocumentTypeSchema = {
 };
 
 export class ManifestUiAdapter implements UiManifestPort, DocumentTypeDisplayNameResolverPort {
-  private rawDocsByKeyPromise: Promise<Map<string, RawDocumentTypeSchema>> | undefined;
-  private readonly uiSchemaCache = new Map<string, UiSchema | undefined>();
-  private readonly docSchemaCache = new Map<string, AbstractDataSchema | undefined>();
-  private readonly displayNameCache = new Map<string, string | undefined>();
+  private initialized = false;
+  private initPromise: Promise<void> | undefined;
+  private uiSchemaCache = new Map<string, DeepReadonly<UiSchema>>();
+  private docSchemaCache = new Map<string, DeepReadonly<AbstractDataSchema>>();
+  private displayNameCache = new Map<string, string>();
 
   constructor(
     private readonly manifestProvider: RawManifestProviderPort,
@@ -44,96 +46,83 @@ export class ManifestUiAdapter implements UiManifestPort, DocumentTypeDisplayNam
     return cleaned as Static<T>;
   }
 
-  private async loadRawDocsByKey(): Promise<Map<string, RawDocumentTypeSchema>> {
+  private async hydrate(): Promise<void> {
     const rawManifest = (await this.manifestProvider.getRawManifest()) as
       | { documentTypes?: string[] }
       | undefined;
     const documentTypes = rawManifest?.documentTypes ?? [];
-    const docsByKey = new Map<string, RawDocumentTypeSchema>();
+
+    const stagedUiSchemas = new Map<string, DeepReadonly<UiSchema>>();
+    const stagedDocSchemas = new Map<string, DeepReadonly<AbstractDataSchema>>();
+    const stagedDisplayNames = new Map<string, string>();
+    const seenKeys = new Set<string>();
 
     for (const relPath of documentTypes) {
       const rawDoc = (await this.manifestProvider.readParsedSchema(relPath)) as
         | RawDocumentTypeSchema
         | undefined;
-      if (rawDoc?.key !== undefined && !docsByKey.has(rawDoc.key)) {
-        docsByKey.set(rawDoc.key, rawDoc);
+      if (!rawDoc || rawDoc.key === undefined || seenKeys.has(rawDoc.key)) {
+        continue;
+      }
+      seenKeys.add(rawDoc.key);
+
+      const displayName = rawDoc.name ?? rawDoc.displayName ?? rawDoc.key;
+      stagedDisplayNames.set(rawDoc.key, displayName);
+
+      const docSchema = this.cleanAndCheck(rawDoc.documentSchema, AbstractDataSchema);
+      const frozenDocSchema = docSchema !== undefined ? deepFreeze(docSchema) : undefined;
+      if (frozenDocSchema !== undefined) {
+        stagedDocSchemas.set(rawDoc.key, frozenDocSchema);
+      }
+
+      let uiSchema = this.cleanAndCheck(rawDoc.documentUiSchema, UiSchema);
+      if (uiSchema !== undefined) {
+        if (this.evaluationOrderEnsurer) {
+          uiSchema = this.evaluationOrderEnsurer(uiSchema, frozenDocSchema);
+        }
+        stagedUiSchemas.set(rawDoc.key, deepFreeze(uiSchema));
       }
     }
-    return docsByKey;
+
+    this.uiSchemaCache = stagedUiSchemas;
+    this.docSchemaCache = stagedDocSchemas;
+    this.displayNameCache = stagedDisplayNames;
+    this.initialized = true;
   }
 
-  private getRawDocsByKey(): Promise<Map<string, RawDocumentTypeSchema>> {
-    if (!this.rawDocsByKeyPromise) {
-      this.rawDocsByKeyPromise = this.loadRawDocsByKey().catch((err) => {
-        this.rawDocsByKeyPromise = undefined;
+  async initialize(): Promise<void> {
+    if (this.initialized) {
+      return;
+    }
+    if (!this.initPromise) {
+      this.initPromise = this.hydrate().catch((err) => {
+        this.initPromise = undefined;
         throw err;
       });
     }
-    return this.rawDocsByKeyPromise;
+    await this.initPromise;
   }
 
-  private resolveDocumentSchema(
-    documentTypeKey: string,
-    rawDoc: RawDocumentTypeSchema | undefined
-  ): AbstractDataSchema | undefined {
-    if (this.docSchemaCache.has(documentTypeKey)) {
-      const cached = this.docSchemaCache.get(documentTypeKey);
-      return cached !== undefined ? structuredClone(cached) : undefined;
+  async getUiSchema(documentTypeKey: string): Promise<DeepReadonly<UiSchema> | undefined> {
+    if (!this.initialized) {
+      await this.initialize();
     }
-    const docSchema = this.cleanAndCheck(rawDoc?.documentSchema, AbstractDataSchema);
-    this.docSchemaCache.set(documentTypeKey, docSchema);
-    return docSchema !== undefined ? structuredClone(docSchema) : undefined;
+    return this.uiSchemaCache.get(documentTypeKey);
   }
 
-  async getUiSchema(documentTypeKey: string): Promise<UiSchema | undefined> {
-    if (this.uiSchemaCache.has(documentTypeKey)) {
-      const cached = this.uiSchemaCache.get(documentTypeKey);
-      return cached !== undefined ? structuredClone(cached) : undefined;
+  async getDocumentSchema(
+    documentTypeKey: string
+  ): Promise<DeepReadonly<AbstractDataSchema> | undefined> {
+    if (!this.initialized) {
+      await this.initialize();
     }
-
-    const rawDocsByKey = await this.getRawDocsByKey();
-    if (this.uiSchemaCache.has(documentTypeKey)) {
-      const cached = this.uiSchemaCache.get(documentTypeKey);
-      return cached !== undefined ? structuredClone(cached) : undefined;
-    }
-
-    const rawDoc = rawDocsByKey.get(documentTypeKey);
-    let uiSchema = this.cleanAndCheck(rawDoc?.documentUiSchema, UiSchema);
-    if (!uiSchema) {
-      this.uiSchemaCache.set(documentTypeKey, undefined);
-      return undefined;
-    }
-    if (this.evaluationOrderEnsurer) {
-      const docSchema = this.resolveDocumentSchema(documentTypeKey, rawDoc);
-      uiSchema = this.evaluationOrderEnsurer(uiSchema, docSchema);
-    }
-    this.uiSchemaCache.set(documentTypeKey, uiSchema);
-    return structuredClone(uiSchema);
-  }
-
-  async getDocumentSchema(documentTypeKey: string): Promise<AbstractDataSchema | undefined> {
-    if (this.docSchemaCache.has(documentTypeKey)) {
-      const cached = this.docSchemaCache.get(documentTypeKey);
-      return cached !== undefined ? structuredClone(cached) : undefined;
-    }
-
-    const rawDocsByKey = await this.getRawDocsByKey();
-    return this.resolveDocumentSchema(documentTypeKey, rawDocsByKey.get(documentTypeKey));
+    return this.docSchemaCache.get(documentTypeKey);
   }
 
   async getDisplayName(documentTypeKey: string): Promise<string | undefined> {
-    if (this.displayNameCache.has(documentTypeKey)) {
-      return this.displayNameCache.get(documentTypeKey);
+    if (!this.initialized) {
+      await this.initialize();
     }
-
-    const rawDocsByKey = await this.getRawDocsByKey();
-    if (this.displayNameCache.has(documentTypeKey)) {
-      return this.displayNameCache.get(documentTypeKey);
-    }
-
-    const rawDoc = rawDocsByKey.get(documentTypeKey);
-    const displayName = rawDoc ? (rawDoc.name ?? rawDoc.displayName ?? rawDoc.key) : undefined;
-    this.displayNameCache.set(documentTypeKey, displayName);
-    return displayName;
+    return this.displayNameCache.get(documentTypeKey);
   }
 }

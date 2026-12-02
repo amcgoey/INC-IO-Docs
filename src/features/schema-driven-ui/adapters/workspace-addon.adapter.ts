@@ -132,7 +132,7 @@ function buildViewFromSections(
     },
     sections,
     ...(context.uiSchema?.evaluationOrder
-      ? { evaluationOrder: context.uiSchema.evaluationOrder }
+      ? { evaluationOrder: [...context.uiSchema.evaluationOrder] }
       : {}),
   };
 }

@@ -24,6 +24,7 @@ export type { RawManifestProviderPort };
 
 export interface SchemaDrivenUiWiringOptions {
   manifestProvider: RawManifestProviderPort;
+  manifestAdapter?: ManifestUiAdapter | undefined;
   evaluationOrderEnsurer?: EvaluationOrderEnsurer | undefined;
   optionsFetcher?: OptionsFetcherPort | undefined;
   uiContextQuery?: UiContextQueryPort | undefined;
@@ -33,20 +34,29 @@ export interface SchemaDrivenUiWiringOptions {
 }
 
 export interface SchemaDrivenUiWiring {
+  manifestAdapter: ManifestUiAdapter;
   schemaDrivenUiService: SchemaDrivenUiService;
   optionsFetcher?: OptionsFetcherPort | undefined;
   uiContextQuery?: UiContextQueryPort | undefined;
 }
 
+export function createManifestUiAdapter(
+  manifestProvider: RawManifestProviderPort,
+  evaluationOrderEnsurer?: EvaluationOrderEnsurer
+): ManifestUiAdapter {
+  const ensurer: EvaluationOrderEnsurer =
+    evaluationOrderEnsurer ??
+    ((uiSchema, docSchema) =>
+      ensureEvaluationOrder<UiSchema>(uiSchema, docSchema) ?? uiSchema);
+  return new ManifestUiAdapter(manifestProvider, ensurer);
+}
+
 export function createSchemaDrivenUiWiring(
   options: SchemaDrivenUiWiringOptions
 ): SchemaDrivenUiWiring {
-  const ensurer: EvaluationOrderEnsurer =
-    options.evaluationOrderEnsurer ??
-    ((uiSchema, docSchema) =>
-      ensureEvaluationOrder<UiSchema>(uiSchema, docSchema) ?? uiSchema);
-
-  const manifestAdapter = new ManifestUiAdapter(options.manifestProvider, ensurer);
+  const manifestAdapter =
+    options.manifestAdapter ??
+    createManifestUiAdapter(options.manifestProvider, options.evaluationOrderEnsurer);
   const workspaceAddonAdapter = new WorkspaceAddonAdapter(manifestAdapter);
   const gmailWorkspaceAddonAdapter = new GmailWorkspaceAddonAdapter(manifestAdapter);
   const templateParser = options.templateParser ?? new HandlebarsAdapter();
@@ -75,6 +85,7 @@ export function createSchemaDrivenUiWiring(
   );
 
   return {
+    manifestAdapter,
     schemaDrivenUiService: service,
     ...(optionsFetcher !== undefined ? { optionsFetcher } : {}),
     ...(options.uiContextQuery !== undefined ? { uiContextQuery: options.uiContextQuery } : {}),

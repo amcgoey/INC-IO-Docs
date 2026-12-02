@@ -2,6 +2,7 @@ import { Type, type Static, type TSchema, type TTuple } from '@sinclair/typebox'
 import { TypeCompiler, type TypeCheck } from '@sinclair/typebox/compiler';
 import { Value } from '@sinclair/typebox/value';
 import type {
+  DeepReadonly,
   UiManifestPort,
   UiViewSchemaAdapterPort,
   UiViewAdapterContext,
@@ -363,7 +364,7 @@ const validateUiView = createLazyValidator(UiViewModel);
 
 export function isDynamicLookupField(
   options: unknown,
-  docSchema?: { optionSources?: Record<string, unknown> | undefined }
+  docSchema?: { readonly optionSources?: Readonly<Record<string, unknown>> | undefined }
 ): options is { source: string } {
   if (!options || typeof options !== 'object') return false;
   const record = options as Record<string, unknown>;
@@ -418,7 +419,7 @@ export class SchemaDrivenUiService {
       request.spaceId ??
       (typeof request.formData?.spaceId === 'string' ? request.formData.spaceId : undefined);
 
-    let resolvedUiSchema: UiSchema | undefined = undefined;
+    let resolvedUiSchema: DeepReadonly<UiSchema> | undefined = undefined;
     let resolvedDocSchema: UiViewAdapterContext['documentSchema'] = undefined;
     let dynamicOptionsPromise:
       | Promise<Record<string, DynamicOptionResolution | DynamicOptionItem[]>>
@@ -434,7 +435,7 @@ export class SchemaDrivenUiService {
           if (requiresUiSchema === 'required') {
             throw new Error(`UiSchema not found for documentTypeKey "${request.documentTypeKey}"`);
           }
-        } else {
+        } else if (!Object.isFrozen(resolvedUiSchema)) {
           validateOrThrow(
             UiSchema,
             resolvedUiSchema,
@@ -456,7 +457,16 @@ export class SchemaDrivenUiService {
                 const optionSource = resolvedDocSchema.optionSources?.[options.source];
                 queries.push({
                   sourceKey: options.source,
-                  ...(optionSource !== undefined ? { optionSource } : {}),
+                  ...(optionSource !== undefined
+                    ? {
+                        optionSource: {
+                          ...optionSource,
+                          properties: optionSource.properties
+                            ? [...optionSource.properties]
+                            : undefined,
+                        },
+                      }
+                    : {}),
                 });
               }
             }
