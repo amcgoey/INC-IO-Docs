@@ -1,4 +1,5 @@
 import { Type, type Static, type TSchema } from '@sinclair/typebox';
+import { TypeCompiler, type TypeCheck } from '@sinclair/typebox/compiler';
 import { Value } from '@sinclair/typebox/value';
 import {
   DocumentFormFieldBindingSchema,
@@ -77,6 +78,13 @@ export const DocumentModel = Type.Object({
 
 export type Document = Static<typeof DocumentModel>;
 export type DocumentModel = Document;
+
+let compiledDocumentModel: TypeCheck<typeof DocumentModel> | undefined;
+
+function getCompiledDocumentModel(): TypeCheck<typeof DocumentModel> {
+  compiledDocumentModel ??= TypeCompiler.Compile(DocumentModel);
+  return compiledDocumentModel;
+}
 
 const ACTIVITY_ID_PATTERN = '^[A-Za-z_][A-Za-z0-9_-]*$';
 const ACTIVITY_ID_REGEX = new RegExp(ACTIVITY_ID_PATTERN);
@@ -607,7 +615,7 @@ function resolvePayloadTemplates(
   return value;
 }
 
-function isDynamicOptionField(
+export function isDynamicOptionField(
   field: DocumentField,
   documentSchema: DocumentSchema
 ): field is DocumentField & {
@@ -926,14 +934,20 @@ export class DocumentService implements DocumentServicePort {
           continue;
         }
         if (isDynamicOptionField(sourceField, documentType.documentSchema)) {
-          if (
-            this.dynamicValidator &&
-            Value.Check(
-              buildFieldSchema(sourceField, documentType.documentSchema, documentType.key),
-              rawSourceVal
-            )
-          ) {
-            preCandidateFields.push(sourceField);
+          if (this.dynamicValidator) {
+            const fieldValidator = this.compiledSchemaRegistry.getFieldValidator?.(
+              documentType.key,
+              sourceField.key
+            );
+            const isValid = fieldValidator
+              ? fieldValidator.Check(rawSourceVal)
+              : Value.Check(
+                  buildFieldSchema(sourceField, documentType.documentSchema, documentType.key),
+                  rawSourceVal
+                );
+            if (isValid) {
+              preCandidateFields.push(sourceField);
+            }
           }
         } else {
           const optionTuples =
@@ -1205,15 +1219,16 @@ export class DocumentService implements DocumentServicePort {
     payload?: unknown,
     eventName?: string
   ): Promise<ProcessDocumentResult> {
-    if (!Value.Check(DocumentModel, payload)) {
-      const errors = formatValidationErrors(DocumentModel, payload);
+    const documentValidator = getCompiledDocumentModel();
+    if (!documentValidator.Check(payload)) {
+      const errors = [...documentValidator.Errors(payload)].map((e) => `${e.path}: ${e.message}`);
       return {
         success: false,
         errors: errors.length > 0 ? errors : ['Invalid document payload'],
       };
     }
 
-    const document = payload;
+    const document: Document = payload;
     const validationResult = await this.validateDocument(document);
     if (!validationResult.success) {
       return {

@@ -808,6 +808,53 @@ describe('SchemaDrivenUiService (Guarded Read Domain)', () => {
     ).rejects.toThrow(/Generated UiView failed validation/i);
   });
 
+  it('lazily compiles GenerateViewRequestSchema and UiViewModel once and reuses compiled validators across generateView calls', async () => {
+    vi.resetModules();
+    const { TypeCompiler } = await import('@sinclair/typebox/compiler');
+    const compileSpy = vi.spyOn(TypeCompiler, 'Compile');
+
+    const freshDomain = await import('./domain.js');
+    const freshPorts = await import('./ports.js');
+    expect(compileSpy).not.toHaveBeenCalled();
+
+    let returnCorruptedView = false;
+    const freshAdapter: UiViewSchemaAdapterPort = {
+      viewId: 'lazy-view',
+      composeView: vi.fn(async () =>
+        returnCorruptedView
+          ? ({ id: 'lazy-view', sections: 'invalid' } as unknown as UiView)
+          : {
+              id: 'lazy-view',
+              header: { title: 'Lazy View' },
+              sections: [{ widgets: [{ textParagraph: { text: 'OK' } }] }],
+            }
+      ),
+    };
+    const freshService = new freshDomain.SchemaDrivenUiService(
+      createMockManifestPort(),
+      [freshAdapter]
+    );
+
+    await freshService.generateView({ viewId: 'lazy-view' });
+    expect(compileSpy).toHaveBeenCalledTimes(2);
+    expect(compileSpy).toHaveBeenNthCalledWith(1, freshPorts.GenerateViewRequestSchema);
+    expect(compileSpy).toHaveBeenNthCalledWith(2, freshDomain.UiViewModel);
+
+    // Subsequent valid and invalid calls must reuse the compiled validators without recompiling
+    await freshService.generateView({ viewId: 'lazy-view' });
+    await expect(freshService.generateView({ viewId: '' })).rejects.toThrow(
+      /Invalid GenerateViewRequest: \/viewId:/i
+    );
+
+    returnCorruptedView = true;
+    await expect(freshService.generateView({ viewId: 'lazy-view' })).rejects.toThrow(
+      /Generated UiView failed validation: \/sections:/i
+    );
+
+    expect(compileSpy).toHaveBeenCalledTimes(2);
+    compileSpy.mockRestore();
+  });
+
   it('allows valid UiView without header and empty sections', async () => {
     const manifestPort = createMockManifestPort();
     const adapter = createMockAdapter('empty-view', undefined, async () => {

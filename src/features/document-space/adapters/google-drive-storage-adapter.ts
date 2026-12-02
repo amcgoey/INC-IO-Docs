@@ -1,8 +1,7 @@
 import { Type, type Static } from '@sinclair/typebox';
-import { Value } from '@sinclair/typebox/value';
+import { compileValidator } from '../../../infrastructure/validation/json-schema';
 import {
   StorageLocationSchema,
-  formatValidationErrors,
   type DocumentSpace,
   type StorageContextConfig,
   type StorageLocation,
@@ -31,6 +30,10 @@ export const FoldersStorageConfigSchema = Type.Object({
 });
 
 export type FoldersStorageConfig = Static<typeof FoldersStorageConfigSchema>;
+
+const sharedDrivesStorageConfigValidator = compileValidator(SharedDrivesStorageConfigSchema);
+const foldersStorageConfigValidator = compileValidator(FoldersStorageConfigSchema);
+const storageLocationValidator = compileValidator(StorageLocationSchema);
 
 export interface DriveStorageClientPort {
   listSharedDrives(
@@ -127,11 +130,10 @@ export class GoogleDriveStorageAdapter implements DocumentSpaceStoragePort {
     typeId: string
   ): Promise<DocumentSpace[]> {
     if (config['fetchMethod'] === 'shared_drives') {
-      if (!Value.Check(SharedDrivesStorageConfigSchema, config)) {
-        const errors = formatValidationErrors(SharedDrivesStorageConfigSchema, config);
-        throw new Error(`Invalid Google Drive storage configuration: ${errors.join(', ')}`);
-      }
-      const typedConfig = config as SharedDrivesStorageConfig;
+      const typedConfig = sharedDrivesStorageConfigValidator.validate(
+        config,
+        'Invalid Google Drive storage configuration'
+      );
       const limit = typedConfig.paginationLimit ?? 500;
       if (limit <= 0) {
         return [];
@@ -150,11 +152,10 @@ export class GoogleDriveStorageAdapter implements DocumentSpaceStoragePort {
     }
 
     if (config['fetchMethod'] === 'folders') {
-      if (!Value.Check(FoldersStorageConfigSchema, config)) {
-        const errors = formatValidationErrors(FoldersStorageConfigSchema, config);
-        throw new Error(`Invalid Google Drive storage configuration: ${errors.join(', ')}`);
-      }
-      const typedConfig = config as FoldersStorageConfig;
+      const typedConfig = foldersStorageConfigValidator.validate(
+        config,
+        'Invalid Google Drive storage configuration'
+      );
       const limit = typedConfig.paginationLimit ?? 500;
       if (limit <= 0) {
         return [];
@@ -204,12 +205,7 @@ export class GoogleDriveStorageAdapter implements DocumentSpaceStoragePort {
       abstractStorageId,
     };
 
-    if (!Value.Check(StorageLocationSchema, location)) {
-      const errors = formatValidationErrors(StorageLocationSchema, location);
-      throw new Error(`Invalid StorageLocation schema: ${errors.join(', ')}`);
-    }
-
-    return location;
+    return storageLocationValidator.validate(location, 'Invalid StorageLocation schema');
   }
 }
 

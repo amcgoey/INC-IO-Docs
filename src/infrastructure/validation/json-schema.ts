@@ -1,4 +1,5 @@
 import { Value } from '@sinclair/typebox/value';
+import { TypeCompiler, type TypeCheck } from '@sinclair/typebox/compiler';
 import type { Static, TSchema } from '@sinclair/typebox';
 
 export interface JsonParseContext {
@@ -41,6 +42,43 @@ export function validateAndCleanSchema<T extends TSchema>(
     throw new Error(`${errorMessage}: ${errors}`);
   }
   return cleaned as Static<T>;
+}
+
+/**
+ * Lazily compiles a TypeBox schema via `TypeCompiler.Compile` on first use.
+ */
+export function compileValidator<T extends TSchema>(
+  schema: T
+): {
+  check(value: unknown): value is Static<T>;
+  errors(value: unknown): string[];
+  validate(value: unknown, errorMessage: string): Static<T>;
+} {
+  let compiled: TypeCheck<T> | undefined;
+  const getCompiled = (): TypeCheck<T> => {
+    if (!compiled) {
+      compiled = TypeCompiler.Compile(schema);
+    }
+    return compiled;
+  };
+  const collectErrors = (validator: TypeCheck<T>, value: unknown): string[] =>
+    [...validator.Errors(value)].map((e) => `${e.path}: ${e.message}`);
+
+  return {
+    check(value: unknown): value is Static<T> {
+      return getCompiled().Check(value);
+    },
+    errors(value: unknown): string[] {
+      return collectErrors(getCompiled(), value);
+    },
+    validate(value: unknown, errorMessage: string): Static<T> {
+      const validator = getCompiled();
+      if (!validator.Check(value)) {
+        throw new Error(`${errorMessage}: ${collectErrors(validator, value).join(', ')}`);
+      }
+      return value;
+    },
+  };
 }
 
 /**
