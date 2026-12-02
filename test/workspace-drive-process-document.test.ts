@@ -6,7 +6,6 @@ import {
   GoogleWorkspaceActionResponseSchema,
   type GoogleWorkspaceActionResponse,
 } from '../src/infrastructure/workspace-addon/ui-blocks';
-import type { AppManifestProvider } from '../src/infrastructure/manifest/app-manifest-provider';
 import { mockAllowedDocumentTypes } from './utils/manifest-test-helper';
 import {
   getDocumentTypeWidgetName,
@@ -1725,15 +1724,14 @@ describe('Driving Adapter: POST /workspace/action (processDocument)', () => {
 
   describe('per-test manifest mock routes', () => {
     let app: AppInstance;
-    let manifestProvider: AppManifestProvider;
 
     beforeEach(async () => {
-      ({ app, manifestProvider } = await createDriveIntegrationContext());
+      ({ app } = await createDriveIntegrationContext());
     });
 
     it('files communication-proposal into existing <contact> folder under projects Shared Drive space', async () => {
       // Inject test-scoped Manifest override at AppManifestProvider seam before startup hydration
-      ({ app, manifestProvider } = await createDriveIntegrationContext({
+      ({ app } = await createDriveIntegrationContext({
         beforeInitialize: (mp) =>
           mockAllowedDocumentTypes(mp, 'projects', ['communication-project', 'communication-proposal']),
       }));
