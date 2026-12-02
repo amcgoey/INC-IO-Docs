@@ -10,6 +10,7 @@ import {
 } from '../infrastructure/workspace-addon/jwt-verifier';
 import { evaluateFormChange } from '../infrastructure/workspace-addon/json-logic-evaluator';
 import type { WorkspaceExecutionContext } from '../infrastructure/workspace-addon/context';
+import type { CacheSession } from '../infrastructure/cache/cache-session';
 import type { HttpServer } from '../infrastructure/http';
 import {
   createDocumentServiceFactory,
@@ -106,6 +107,7 @@ export interface WorkspaceAddonWiringOptions {
   ensureDocumentLogInitialized?: (() => Promise<void>) | undefined;
   lookupOptionsWiring?: LookupOptionsWiring | undefined;
   lookupTimeoutMs?: number | undefined;
+  getCacheSession?: ((context: WorkspaceExecutionContext) => CacheSession) | undefined;
   createAdditionalActivityHandlers?:
     | ((
         context: WorkspaceExecutionContext,
@@ -179,6 +181,7 @@ export function wireWorkspaceAddonRoutes(
           configProvider: appConfigProvider,
           driveClient: options.driveClient,
           storageAdapter: options.storageAdapter,
+          getCacheSession: options.getCacheSession,
         });
       }
     }
