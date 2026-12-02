@@ -89,7 +89,7 @@ export function parseDocumentFieldTemplate(
 
   return {
     tokens,
-    literals: parsed.literals,
+    literals: [...parsed.literals],
   };
 }
 

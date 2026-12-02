@@ -1,4 +1,47 @@
 import Handlebars from 'handlebars';
+import { deepFreeze, type DeepReadonly } from '../validation/json-schema';
+
+const DEFAULT_MAX_CACHE_SIZE = 1000;
+
+export interface HandlebarsAdapterOptions {
+  maxCacheSize?: number | undefined;
+}
+
+class LruCache<K, V> {
+  private readonly map = new Map<K, V>();
+  private readonly maxSize: number;
+
+  constructor(maxSize: number) {
+    if (!Number.isFinite(maxSize) || maxSize < 0) {
+      throw new RangeError(`maxCacheSize must be a non-negative finite number, got ${maxSize}`);
+    }
+    this.maxSize = Math.floor(maxSize);
+  }
+
+  public get(key: K): V | undefined {
+    const value = this.map.get(key);
+    if (value !== undefined) {
+      this.map.delete(key);
+      this.map.set(key, value);
+    }
+    return value;
+  }
+
+  public set(key: K, value: V): void {
+    if (this.maxSize === 0) {
+      return;
+    }
+    if (this.map.has(key)) {
+      this.map.delete(key);
+    } else if (this.map.size >= this.maxSize) {
+      const oldestKey = this.map.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.map.delete(oldestKey);
+      }
+    }
+    this.map.set(key, value);
+  }
+}
 
 interface HandlebarsPathNode {
   type?: string;
@@ -31,7 +74,25 @@ interface ParsedMustacheTemplate {
   literals: string[];
 }
 
+interface CachedAstInfo {
+  readonly validSyntax: boolean;
+  readonly containsLogic: boolean;
+  readonly variables: readonly string[];
+}
+
 export class HandlebarsAdapter {
+  private readonly astCache: LruCache<string, DeepReadonly<CachedAstInfo>>;
+  private readonly compiledTemplateCache: LruCache<string, Handlebars.TemplateDelegate>;
+  private readonly parsedMustacheCache: LruCache<string, DeepReadonly<ParsedMustacheTemplate>>;
+
+  constructor(options: HandlebarsAdapterOptions = {}) {
+    const maxCacheSize = options.maxCacheSize ?? DEFAULT_MAX_CACHE_SIZE;
+    this.astCache = new LruCache<string, DeepReadonly<CachedAstInfo>>(maxCacheSize);
+    this.compiledTemplateCache = new LruCache<string, Handlebars.TemplateDelegate>(maxCacheSize);
+    this.parsedMustacheCache = new LruCache<string, DeepReadonly<ParsedMustacheTemplate>>(
+      maxCacheSize
+    );
+  }
   /**
    * Traverses the Handlebars AST recursively and executes the visitor on each node.
    */
@@ -61,15 +122,28 @@ export class HandlebarsAdapter {
     }
   }
 
-  /**
-   * Extracts all variable names referenced in pure Handlebars mustache statements.
-   */
-  public extractVariables(template: string): string[] {
+  private analyzeTemplate(template: string): DeepReadonly<CachedAstInfo> {
+    const cached = this.astCache.get(template);
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    let info: DeepReadonly<CachedAstInfo>;
     try {
       const ast = Handlebars.parse(template);
       const variables: string[] = [];
+      let containsLogic = false;
 
       this.walkAst(ast, (astNode) => {
+        if (
+          !containsLogic &&
+          (astNode.type === 'BlockStatement' ||
+            astNode.type === 'SubExpression' ||
+            (astNode.type === 'MustacheStatement' && Array.isArray(astNode.params) && astNode.params.length > 0))
+        ) {
+          containsLogic = true;
+        }
+
         if (
           astNode.type === 'MustacheStatement' &&
           astNode.path?.type === 'PathExpression' &&
@@ -80,64 +154,69 @@ export class HandlebarsAdapter {
         }
       });
 
-      return [...new Set(variables)];
+      info = deepFreeze({
+        validSyntax: true,
+        containsLogic,
+        variables: [...new Set(variables)],
+      });
     } catch {
-      return [];
+      info = deepFreeze({
+        validSyntax: false,
+        containsLogic: false,
+        variables: [],
+      });
     }
+
+    this.astCache.set(template, info);
+    return info;
+  }
+
+  /**
+   * Extracts all variable names referenced in pure Handlebars mustache statements.
+   */
+  public extractVariables(template: string): readonly string[] {
+    return this.analyzeTemplate(template).variables;
   }
 
   /**
    * Validates that the template parses successfully, strictly contains no logic blocks
    * or helper calls (ADR 0003), and all referenced variables exist within the allowed variables list.
    */
-  public validate(template: string, allowedVariables: string[]): boolean {
-    try {
-      const ast = Handlebars.parse(template);
-      let containsLogic = false;
-
-      this.walkAst(ast, (astNode) => {
-        if (
-          astNode.type === 'BlockStatement' ||
-          astNode.type === 'SubExpression' ||
-          (astNode.type === 'MustacheStatement' && Array.isArray(astNode.params) && astNode.params.length > 0)
-        ) {
-          containsLogic = true;
-          return false; // stop traversal
-        }
-      });
-
-      if (containsLogic) {
-        return false;
-      }
-
-      const referencedVariables = this.extractVariables(template);
-      const allowedSet = new Set(allowedVariables);
-      const hasCatchAll = allowedSet.has('*');
-      const wildcardPrefixes = allowedVariables
-        .filter((pattern) => pattern.endsWith('.*') || (pattern.endsWith('*') && pattern !== '*'))
-        .map((pattern) => (pattern.endsWith('.*') ? pattern.slice(0, -2) : pattern.slice(0, -1)));
-
-      return referencedVariables.every((variable) => {
-        if (hasCatchAll || allowedSet.has(variable)) {
-          return true;
-        }
-        for (const prefix of wildcardPrefixes) {
-          if (variable === prefix || variable.startsWith(`${prefix}.`)) {
-            return true;
-          }
-        }
-        return false;
-      });
-    } catch {
+  public validate(template: string, allowedVariables: readonly string[]): boolean {
+    const info = this.analyzeTemplate(template);
+    if (!info.validSyntax || info.containsLogic) {
       return false;
     }
+
+    const referencedVariables = info.variables;
+    const allowedSet = new Set(allowedVariables);
+    const hasCatchAll = allowedSet.has('*');
+    const wildcardPrefixes = allowedVariables
+      .filter((pattern) => pattern.endsWith('.*') || (pattern.endsWith('*') && pattern !== '*'))
+      .map((pattern) => (pattern.endsWith('.*') ? pattern.slice(0, -2) : pattern.slice(0, -1)));
+
+    return referencedVariables.every((variable) => {
+      if (hasCatchAll || allowedSet.has(variable)) {
+        return true;
+      }
+      for (const prefix of wildcardPrefixes) {
+        if (variable === prefix || variable.startsWith(`${prefix}.`)) {
+          return true;
+        }
+      }
+      return false;
+    });
   }
 
   /**
    * Evaluates the template against the provided context using noEscape to preserve raw strings.
    */
   public evaluate(template: string, context: { [key: string]: unknown }): string {
-    const compiled = Handlebars.compile(template, { noEscape: true });
+    let compiled = this.compiledTemplateCache.get(template);
+    if (compiled === undefined) {
+      compiled = Handlebars.compile(template, { noEscape: true });
+      this.compiledTemplateCache.set(template, compiled);
+    }
     return compiled(context);
   }
 
@@ -146,7 +225,12 @@ export class HandlebarsAdapter {
    * literal segments, rejecting logic blocks, helpers, comments, partials, unescaped mustaches,
    * data variables, and relative/parent context paths.
    */
-  public parseMustacheTemplate(template: string): ParsedMustacheTemplate {
+  public parseMustacheTemplate(template: string): DeepReadonly<ParsedMustacheTemplate> {
+    const cached = this.parsedMustacheCache.get(template);
+    if (cached !== undefined) {
+      return cached;
+    }
+
     const ast = Handlebars.parse(template) as unknown as HandlebarsAstNode;
     const body = Array.isArray(ast.body) ? ast.body : [];
 
@@ -213,6 +297,8 @@ export class HandlebarsAdapter {
     }
 
     literals.push(currentLiteral);
-    return { tokens, literals };
+    const parsed = deepFreeze({ tokens, literals });
+    this.parsedMustacheCache.set(template, parsed);
+    return parsed;
   }
 }
