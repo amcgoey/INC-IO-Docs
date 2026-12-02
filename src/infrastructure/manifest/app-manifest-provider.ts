@@ -1,7 +1,12 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { Type, type Static } from '@sinclair/typebox';
-import { parseJson, validateAndCleanSchema } from '../validation/json-schema';
+import {
+  deepFreeze,
+  parseJson,
+  validateAndCleanSchema,
+  type DeepReadonly,
+} from '../validation/json-schema';
 
 export const WorkspaceConfigurationSchema = Type.Object({
   defaultDocumentType: Type.Optional(Type.String()),
@@ -135,11 +140,11 @@ export interface AppManifestProviderOptions {
 
 export class AppManifestProvider {
   private readonly manifestPath: string;
-  private cachedConfiguration: AppConfiguration | undefined = undefined;
+  private cachedConfiguration: DeepReadonly<AppConfiguration> | undefined = undefined;
   private cachedRawManifest: unknown = undefined;
-  private cachedValidatedManifest: Manifest | undefined = undefined;
+  private cachedValidatedManifest: DeepReadonly<Manifest> | undefined = undefined;
   private isManifestLoaded = false;
-  private manifestLoadPromise: Promise<Manifest> | undefined = undefined;
+  private manifestLoadPromise: Promise<DeepReadonly<Manifest>> | undefined = undefined;
   private readonly parsedSchemaCache = new Map<string, unknown>();
   private readonly inFlightSchemaReads = new Map<string, Promise<unknown>>();
 
@@ -153,7 +158,7 @@ export class AppManifestProvider {
     this.manifestPath = manifestPath;
   }
 
-  private async loadManifest(): Promise<Static<typeof ManifestSchema>> {
+  private async loadManifest(): Promise<DeepReadonly<Manifest>> {
     if (this.isManifestLoaded && this.cachedValidatedManifest) {
       return this.cachedValidatedManifest;
     }
@@ -199,9 +204,10 @@ export class AppManifestProvider {
         }
       }
 
-      this.cachedConfiguration = validatedManifest.configuration;
+      const frozenManifest = deepFreeze(validatedManifest);
+      this.cachedConfiguration = frozenManifest.configuration;
 
-      const templates = validatedManifest.configuration?.templates;
+      const templates = frozenManifest.configuration?.templates;
       if (templates !== undefined) {
         for (const [templateKey, envVarName] of Object.entries(templates)) {
           if (templateKey.trim().length === 0 || envVarName.trim().length === 0) {
@@ -212,10 +218,10 @@ export class AppManifestProvider {
         }
       }
 
-      this.cachedRawManifest = rawData;
-      this.cachedValidatedManifest = validatedManifest;
+      this.cachedRawManifest = deepFreeze(rawData);
+      this.cachedValidatedManifest = frozenManifest;
       this.isManifestLoaded = true;
-      return validatedManifest;
+      return frozenManifest;
     })();
 
     try {
@@ -225,7 +231,7 @@ export class AppManifestProvider {
     }
   }
 
-  async getDriveConfig(): Promise<DriveConfiguration | undefined> {
+  async getDriveConfig(): Promise<DeepReadonly<DriveConfiguration> | undefined> {
     if (!this.isManifestLoaded) {
       try {
         await this.loadManifest();
@@ -236,12 +242,10 @@ export class AppManifestProvider {
         );
       }
     }
-    return this.cachedConfiguration?.drive !== undefined
-      ? structuredClone(this.cachedConfiguration.drive)
-      : undefined;
+    return this.cachedConfiguration?.drive;
   }
 
-  async getWorkspaceConfig(): Promise<WorkspaceConfiguration | undefined> {
+  async getWorkspaceConfig(): Promise<DeepReadonly<WorkspaceConfiguration> | undefined> {
     if (!this.isManifestLoaded) {
       try {
         await this.loadManifest();
@@ -252,12 +256,10 @@ export class AppManifestProvider {
         );
       }
     }
-    return this.cachedConfiguration?.workspace !== undefined
-      ? structuredClone(this.cachedConfiguration.workspace)
-      : undefined;
+    return this.cachedConfiguration?.workspace;
   }
 
-  async getSheetsConfig(): Promise<SheetsConfiguration | undefined> {
+  async getSheetsConfig(): Promise<DeepReadonly<SheetsConfiguration> | undefined> {
     if (!this.isManifestLoaded) {
       try {
         await this.loadManifest();
@@ -268,9 +270,7 @@ export class AppManifestProvider {
         );
       }
     }
-    return this.cachedConfiguration?.sheets !== undefined
-      ? structuredClone(this.cachedConfiguration.sheets)
-      : undefined;
+    return this.cachedConfiguration?.sheets;
   }
 
   /**
@@ -298,7 +298,7 @@ export class AppManifestProvider {
   /**
    * Returns logical DocumentTemplate keys mapped to runtime environment variable names.
    */
-  async getTemplatesConfig(): Promise<Record<string, string> | undefined> {
+  async getTemplatesConfig(): Promise<DeepReadonly<Record<string, string>> | undefined> {
     if (!this.isManifestLoaded) {
       try {
         await this.loadManifest();
@@ -309,9 +309,7 @@ export class AppManifestProvider {
         );
       }
     }
-    return this.cachedConfiguration?.templates !== undefined
-      ? structuredClone(this.cachedConfiguration.templates)
-      : undefined;
+    return this.cachedConfiguration?.templates;
   }
 
   async getRawManifest(): Promise<unknown> {
@@ -325,7 +323,7 @@ export class AppManifestProvider {
         );
       }
     }
-    return structuredClone(this.cachedRawManifest);
+    return this.cachedRawManifest;
   }
 
   async readParsedSchema(relPath: string): Promise<unknown> {
@@ -333,7 +331,7 @@ export class AppManifestProvider {
     const resolvedPath = path.resolve(manifestDir, relPath);
 
     if (this.parsedSchemaCache.has(resolvedPath)) {
-      return structuredClone(this.parsedSchemaCache.get(resolvedPath));
+      return this.parsedSchemaCache.get(resolvedPath);
     }
 
     let inFlight = this.inFlightSchemaReads.get(resolvedPath);
@@ -348,10 +346,12 @@ export class AppManifestProvider {
             { cause: err }
           );
         }
-        const parsed = parseJson(content, {
-          filePath: resolvedPath,
-          description: `DocumentType file "${relPath}"`,
-        });
+        const parsed = deepFreeze(
+          parseJson(content, {
+            filePath: resolvedPath,
+            description: `DocumentType file "${relPath}"`,
+          })
+        );
         this.parsedSchemaCache.set(resolvedPath, parsed);
         return parsed;
       })();
@@ -359,8 +359,7 @@ export class AppManifestProvider {
     }
 
     try {
-      const result = await inFlight;
-      return structuredClone(result);
+      return await inFlight;
     } finally {
       this.inFlightSchemaReads.delete(resolvedPath);
     }
