@@ -261,10 +261,6 @@ export class GoogleGmailClient {
     string,
     { promise: Promise<GmailMessageDetails>; expiresAt: number }
   >();
-  private readonly labelMapCache = new Map<
-    string,
-    { promise: Promise<Map<string, string>>; expiresAt: number }
-  >();
 
   constructor(options: GoogleGmailClientOptions = {}) {
     this.retryOptions = options.retryOptions ?? {};
@@ -290,7 +286,6 @@ export class GoogleGmailClient {
 
   clearCache(): void {
     this.cache.clear();
-    this.labelMapCache.clear();
   }
 
   getCacheSize(): number {
@@ -420,54 +415,48 @@ export class GoogleGmailClient {
     return executeWithRateLimitRetry(operation, this.retryOptions);
   }
 
+  async listLabels(options?: GmailOperationOptions): Promise<Record<string, string>> {
+    const gmail = this.getGmail(options);
+    if (!gmail?.users?.labels?.list) {
+      return {};
+    }
+
+    let res: { data?: gmail_v1.Schema$ListLabelsResponse };
+    try {
+      res = await this.executeWithRetry(() =>
+        gmail.users.labels.list({ userId: 'me' })
+      );
+    } catch (error) {
+      this.wrapApiError('listLabels', error);
+    }
+
+    const map: Record<string, string> = {};
+    const labels = res.data?.labels ?? [];
+    for (const l of labels) {
+      if (l.id && l.name) {
+        map[l.id] = l.name;
+      }
+    }
+    return map;
+  }
+
   private async resolveLabelMap(
     labelIds?: string[] | null | undefined,
     options?: GmailOperationOptions
-  ): Promise<Map<string, string> | undefined> {
+  ): Promise<Readonly<Record<string, string>> | Map<string, string> | undefined> {
     if (!labelIds || labelIds.length === 0 || labelIds.every(isSystemLabel)) {
       return undefined;
     }
 
-    const authKey = this.getAuthCacheKey(options);
-    const now = this.clock();
-
-    if (!options?.skipCache) {
-      const existing = this.labelMapCache.get(authKey);
-      if (existing) {
-        if (now <= existing.expiresAt) {
-          return existing.promise;
-        }
-        this.labelMapCache.delete(authKey);
+    try {
+      if (options?.resolveLabelMap) {
+        return await options.resolveLabelMap();
       }
-    } else {
-      this.labelMapCache.delete(authKey);
+      return await this.listLabels(options);
+    } catch (error) {
+      console.warn('GoogleGmailClient labels.list lookup failed non-fatally:', error);
+      return {};
     }
-
-    const expiresAt = now + this.cacheTtlMs;
-    const fetchPromise = (async (): Promise<Map<string, string>> => {
-      const map = new Map<string, string>();
-      const gmail = this.getGmail(options);
-      if (!gmail?.users?.labels?.list) {
-        return map;
-      }
-      try {
-        const res = await this.executeWithRetry(() =>
-          gmail.users.labels.list({ userId: 'me' })
-        );
-        const labels = res.data.labels ?? [];
-        for (const l of labels) {
-          if (l.id && l.name) {
-            map.set(l.id, l.name);
-          }
-        }
-      } catch (error) {
-        console.warn('GoogleGmailClient labels.list lookup failed non-fatally:', error);
-      }
-      return map;
-    })();
-
-    this.labelMapCache.set(authKey, { promise: fetchPromise, expiresAt });
-    return fetchPromise;
   }
 
   async getThread(

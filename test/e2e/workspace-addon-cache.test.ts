@@ -4,6 +4,8 @@ import { OAuth2Client } from 'google-auth-library';
 import { createApp, type AppInstance } from '../../src/app/server';
 import { AppManifestProvider } from '../../src/infrastructure/manifest/app-manifest-provider';
 import { GoogleDriveClient } from '../../src/infrastructure/drive/drive-client';
+import { GoogleGmailClient } from '../../src/infrastructure/gmail/gmail-client';
+type MockGmailSdk = NonNullable<ConstructorParameters<typeof GoogleGmailClient>[0]>['gmail'];
 import type {
   WorkspaceAuthVerifierPort,
   WorkspaceUserIdTokenVerifierPort,
@@ -1594,5 +1596,280 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace + SourceParser)', ()
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe('Gmail Label Map Live API Cache (#479)', () => {
+    function buildGmailPayload(options: {
+      userIdToken: string;
+      userOAuthToken: string;
+      messageId: string;
+      threadId: string;
+      action?: string;
+    }) {
+      return {
+        authorizationEventObject: {
+          userOAuthToken: options.userOAuthToken,
+          userIdToken: options.userIdToken,
+        },
+        gmail: {
+          messageId: options.messageId,
+          threadId: options.threadId,
+          accessToken: options.userOAuthToken,
+        },
+        ...(options.action !== undefined
+          ? {
+              commonEventObject: {
+                parameters: {
+                  action: options.action,
+                },
+              },
+            }
+          : {}),
+      };
+    }
+
+    it('caches Gmail label map per principalKey across warm turns and isolates between users', async () => {
+      const mockLabelsList = vi.fn().mockResolvedValue({
+        data: {
+          labels: [{ id: 'Label_1', name: 'Projects/123 Main St/Submittals' }],
+        },
+      });
+      const mockThreadsGet = vi.fn().mockImplementation(async ({ id }: { id: string }) => ({
+        data: {
+          id,
+          messages: [
+            {
+              id: `msg-for-${id}`,
+              threadId: id,
+              labelIds: ['Label_1', 'INBOX'],
+            },
+          ],
+        },
+      }));
+
+      const mockGmail = {
+        users: {
+          threads: { get: mockThreadsGet },
+          messages: { get: vi.fn().mockResolvedValue({ data: { id: 'msg-fallback', labelIds: ['INBOX'] } }) },
+          labels: { list: mockLabelsList },
+        },
+      } as unknown as MockGmailSdk;
+      const gmailClient = new GoogleGmailClient({
+        gmail: mockGmail,
+        retryOptions: { maxRetries: 0 },
+      });
+      vi.spyOn(
+        gmailClient as unknown as { getGmail: () => MockGmailSdk },
+        'getGmail'
+      ).mockReturnValue(mockGmail);
+
+      const entries: CacheTelemetryLogEntry[] = [];
+      const telemetryLogger = new CacheTelemetryLogger({
+        sink: (entry) => entries.push(entry),
+      });
+      const app = createApp({
+        manifestProvider,
+        authVerifier: mockAuthVerifier,
+        userIdTokenVerifier: mockUserIdTokenVerifier,
+        storageAdapter: mockStorageAdapter,
+        driveService: mockDriveService,
+        driveContextClient: mockDriveContextClient,
+        documentService: mockDocumentService,
+        gmailClient,
+        cacheTelemetryLogger: telemetryLogger,
+      });
+      await app.initialize();
+
+      // Turn 1 (Alice): miss -> calls users.labels.list once
+      const alice1 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-1',
+          messageId: 'msg-for-th-alice-1',
+          threadId: 'th-alice-1',
+        }),
+      });
+      expect(alice1.statusCode).toBe(200);
+      expect(mockLabelsList).toHaveBeenCalledTimes(1);
+
+      // Turn 2 (Alice, different thread): warm hit -> 0 additional users.labels.list calls
+      const alice2 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-2',
+          messageId: 'msg-for-th-alice-2',
+          threadId: 'th-alice-2',
+        }),
+      });
+      expect(alice2.statusCode).toBe(200);
+      expect(mockLabelsList).toHaveBeenCalledTimes(1);
+
+      const aliceSummaries = entries.filter((e) => e.event === 'cache_turn_summary');
+      expect(aliceSummaries[1]?.namespaces['gmail']).toEqual(
+        expect.objectContaining({ hits: 1, misses: 0 })
+      );
+
+      // Turn 3 (Bob): isolated principalKey -> calls users.labels.list for Bob
+      const bob1 = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-bob',
+          userOAuthToken: 'ya29.bob-1',
+          messageId: 'msg-for-th-bob-1',
+          threadId: 'th-bob-1',
+        }),
+      });
+      expect(bob1.statusCode).toBe(200);
+      expect(mockLabelsList).toHaveBeenCalledTimes(2);
+    });
+
+    it('skips users.labels.list when Gmail thread contains only system labels', async () => {
+      const mockLabelsList = vi.fn();
+      const mockThreadsGet = vi.fn().mockResolvedValue({
+        data: {
+          id: 'th-sys-only',
+          messages: [
+            {
+              id: 'msg-sys-only',
+              threadId: 'th-sys-only',
+              labelIds: ['INBOX', 'UNREAD'],
+            },
+          ],
+        },
+      });
+
+      const mockGmail = {
+        users: {
+          threads: { get: mockThreadsGet },
+          messages: { get: vi.fn().mockResolvedValue({ data: { id: 'msg-fallback', labelIds: ['INBOX'] } }) },
+          labels: { list: mockLabelsList },
+        },
+      } as unknown as MockGmailSdk;
+      const gmailClient = new GoogleGmailClient({
+        gmail: mockGmail,
+        retryOptions: { maxRetries: 0 },
+      });
+      vi.spyOn(
+        gmailClient as unknown as { getGmail: () => MockGmailSdk },
+        'getGmail'
+      ).mockReturnValue(mockGmail);
+
+      const app = createApp({
+        manifestProvider,
+        authVerifier: mockAuthVerifier,
+        userIdTokenVerifier: mockUserIdTokenVerifier,
+        storageAdapter: mockStorageAdapter,
+        driveService: mockDriveService,
+        driveContextClient: mockDriveContextClient,
+        documentService: mockDocumentService,
+        gmailClient,
+      });
+      await app.initialize();
+
+      const res = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-sys',
+          messageId: 'msg-sys-only',
+          threadId: 'th-sys-only',
+        }),
+      });
+      expect(res.statusCode).toBe(200);
+      expect(mockLabelsList).not.toHaveBeenCalled();
+    });
+
+    it('handles labels.list failure non-fatally without caching the error', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const mockLabelsList = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('Transient labels outage'))
+        .mockResolvedValueOnce({
+          data: {
+            labels: [{ id: 'Label_1', name: 'Projects/Recovered' }],
+          },
+        });
+      const mockThreadsGet = vi.fn().mockImplementation(async ({ id }: { id: string }) => ({
+        data: {
+          id,
+          messages: [
+            {
+              id: `msg-for-${id}`,
+              threadId: id,
+              labelIds: ['Label_1', 'INBOX'],
+            },
+          ],
+        },
+      }));
+
+      const mockGmail = {
+        users: {
+          threads: { get: mockThreadsGet },
+          messages: { get: vi.fn().mockResolvedValue({ data: { id: 'msg-fallback', labelIds: ['INBOX'] } }) },
+          labels: { list: mockLabelsList },
+        },
+      } as unknown as MockGmailSdk;
+      const gmailClient = new GoogleGmailClient({
+        gmail: mockGmail,
+        retryOptions: { maxRetries: 0 },
+      });
+      vi.spyOn(
+        gmailClient as unknown as { getGmail: () => MockGmailSdk },
+        'getGmail'
+      ).mockReturnValue(mockGmail);
+
+      const app = createApp({
+        manifestProvider,
+        authVerifier: mockAuthVerifier,
+        userIdTokenVerifier: mockUserIdTokenVerifier,
+        storageAdapter: mockStorageAdapter,
+        driveService: mockDriveService,
+        driveContextClient: mockDriveContextClient,
+        documentService: mockDocumentService,
+        gmailClient,
+      });
+      await app.initialize();
+
+      const failedLabelsTurn = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-err-1',
+          messageId: 'msg-for-th-err-1',
+          threadId: 'th-err-1',
+        }),
+      });
+      expect(failedLabelsTurn.statusCode).toBe(200);
+      expect(mockLabelsList).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalled();
+
+      // Next turn retries labels.list because the error was not cached
+      const recoveredTurn = await injectWorkspaceRequest(app.server, {
+        method: 'POST',
+        url: '/workspace/gmail-contextual',
+        headers: { authorization: 'Bearer valid-system-token' },
+        payload: buildGmailPayload({
+          userIdToken: 'token-alice',
+          userOAuthToken: 'ya29.alice-err-2',
+          messageId: 'msg-for-th-err-2',
+          threadId: 'th-err-2',
+        }),
+      });
+      expect(recoveredTurn.statusCode).toBe(200);
+      expect(mockLabelsList).toHaveBeenCalledTimes(2);
+      warnSpy.mockRestore();
+    });
   });
 });

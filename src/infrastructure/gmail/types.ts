@@ -13,6 +13,7 @@ export interface GmailOperationOptions {
   auth?: OAuth2Client | string | undefined;
   accessToken?: string | undefined;
   skipCache?: boolean | undefined;
+  resolveLabelMap?: (() => Promise<Readonly<Record<string, string>> | Map<string, string>>) | undefined;
 }
 
 export interface GmailCacheOptions {
