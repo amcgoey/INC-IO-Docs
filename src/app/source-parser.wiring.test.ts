@@ -530,4 +530,110 @@ describe('source-parser.wiring', () => {
     expect(driveContextClient.getFile).toHaveBeenCalledTimes(1);
     expect(driveContextClient.listSharedDrives).toHaveBeenCalledTimes(1);
   });
+
+  it('wraps both default DriveFormExtractorAdapter and injected formExtractor in CachingFormExtractorAdapter when getCacheSession is provided', async () => {
+    const cacheWiring = createAppCacheWiring();
+    const pdfBytes = await (async () => {
+      const doc = await PDFDocument.create();
+      doc.addPage([200, 200]);
+      const tf = doc.getForm().createTextField('Submittal Response');
+      tf.addToPage(doc.getPage(0), { x: 10, y: 10, width: 100, height: 20 });
+      tf.setText('NET');
+      return doc.save();
+    })();
+
+    const mockManifestProvider = {
+      getRawManifest: vi.fn().mockResolvedValue({
+        documentTypes: ['./types/submittal-arch.json'],
+      }),
+      readParsedSchema: vi.fn().mockResolvedValue({
+        key: 'submittal-arch',
+        documentSchema: { fields: [{ key: 'action', type: 'string' }] },
+        documentFormSchema: {
+          fields: {
+            'Submittal Response': { template: '{{action}}' },
+          },
+        },
+        documentParseSchema: {
+          extractors: [{ source: 'form' }],
+        },
+      }),
+    };
+
+    const driveContextClient: DriveSourceContextClientPort = {
+      getFile: vi.fn().mockResolvedValue({
+        id: 'pdf-cached-1',
+        name: 'Submittal.pdf',
+        mimeType: 'application/pdf',
+        parents: [],
+        size: pdfBytes.byteLength,
+      }),
+    };
+
+    // 1. Default DriveFormExtractorAdapter path
+    const downloadMediaSpy = vi
+      .spyOn(GoogleDriveClient.prototype, 'downloadFileMedia')
+      .mockResolvedValue(pdfBytes);
+
+    try {
+      const defaultWiring = createSourceParserWiring({
+        spaceTypesProvider: mockSpaceTypesProvider,
+        manifestProvider: mockManifestProvider,
+        driveContextClient,
+        getCacheSession: cacheWiring.getSession,
+      });
+      await defaultWiring.parseSchemaRegistry.initialize();
+
+      const alice1 = defaultWiring.createSourceParser({ principalKey: 'user:alice', userOAuthToken: 'tok-1' });
+      const alice2 = defaultWiring.createSourceParser({ principalKey: 'user:alice', userOAuthToken: 'tok-2' });
+      const bob1 = defaultWiring.createSourceParser({ principalKey: 'user:bob', userOAuthToken: 'tok-3' });
+
+      const r1 = await alice1.extractFields({
+        documentTypeKey: 'submittal-arch',
+        context: { items: [{ id: 'pdf-cached-1' }] },
+      });
+      const r2 = await alice2.extractFields({
+        documentTypeKey: 'submittal-arch',
+        context: { items: [{ id: 'pdf-cached-1' }] },
+      });
+      const r3 = await bob1.extractFields({
+        documentTypeKey: 'submittal-arch',
+        context: { items: [{ id: 'pdf-cached-1' }] },
+      });
+
+      expect(r1.fields.action).toBe('NET');
+      expect(r2.fields.action).toBe('NET');
+      expect(r3.fields.action).toBe('NET');
+      expect(downloadMediaSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      downloadMediaSpy.mockRestore();
+    }
+
+    // 2. Injected options.formExtractor override path
+    const overrideExtractor: FormExtractorPort = {
+      extractFormFields: vi.fn().mockResolvedValue({
+        status: 'ok',
+        widgetCount: 1,
+        fields: { 'Submittal Response': 'OverrideNET' },
+      }),
+    };
+    const overrideWiring = createSourceParserWiring({
+      spaceTypesProvider: mockSpaceTypesProvider,
+      manifestProvider: mockManifestProvider,
+      driveContextClient,
+      formExtractor: overrideExtractor,
+      getCacheSession: cacheWiring.getSession,
+    });
+    await overrideWiring.parseSchemaRegistry.initialize();
+
+    const o1 = overrideWiring.createSourceParser({ principalKey: 'user:carol' });
+    const o2 = overrideWiring.createSourceParser({ principalKey: 'user:carol' });
+    expect(
+      (await o1.extractFields({ documentTypeKey: 'submittal-arch', context: { items: [{ id: 'pdf-cached-1' }] } })).fields.action
+    ).toBe('OverrideNET');
+    expect(
+      (await o2.extractFields({ documentTypeKey: 'submittal-arch', context: { items: [{ id: 'pdf-cached-1' }] } })).fields.action
+    ).toBe('OverrideNET');
+    expect(overrideExtractor.extractFormFields).toHaveBeenCalledTimes(1);
+  });
 });

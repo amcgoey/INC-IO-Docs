@@ -1,9 +1,16 @@
 import * as path from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { OAuth2Client } from 'google-auth-library';
+import { PDFDocument } from 'pdf-lib';
 import { createApp, type AppInstance } from '../../src/app/server';
 import { AppManifestProvider } from '../../src/infrastructure/manifest/app-manifest-provider';
-import { GoogleDriveClient } from '../../src/infrastructure/drive/drive-client';
+import {
+  GoogleDriveClient,
+  GoogleDriveFileTooLargeError,
+} from '../../src/infrastructure/drive/drive-client';
+import { GoogleDocsClient } from '../../src/infrastructure/docs';
+import { PdfProcessor } from '../../src/infrastructure/pdf/pdf-processor';
+import { PdfCorruptedError, PdfEncryptionError } from '../../src/infrastructure/pdf/errors';
 import type {
   WorkspaceAuthVerifierPort,
   WorkspaceUserIdTokenVerifierPort,
@@ -163,6 +170,7 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace + SourceParser)', ()
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -877,6 +885,273 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace + SourceParser)', ()
       }),
     });
     expect(vi.mocked(mockDriveContextClient.getFile).mock.calls.length).toBe(callsDisabled1 * 2);
+  });
+
+  function buildSubmittalFormActionPayload(options: {
+    userIdToken?: string;
+    userOAuthToken: string;
+    action?: string;
+    item?: { id: string; title: string; mimeType: string };
+  }) {
+    const item = options.item ?? {
+      id: 'drive-file-001',
+      title: 'Submittal_01.pdf',
+      mimeType: 'application/pdf',
+    };
+    return {
+      authorizationEventObject: {
+        userOAuthToken: options.userOAuthToken,
+        ...(options.userIdToken !== undefined ? { userIdToken: options.userIdToken } : {}),
+      },
+      commonEventObject: {
+        parameters: {
+          action: options.action ?? 'onDocumentTypeChange',
+        },
+        formInputs: {
+          SelectDocumentSpaceType: {
+            stringInputs: { value: ['projects'] },
+          },
+          SelectDocumentSpace_projects: {
+            stringInputs: { value: ['Active Projects'] },
+          },
+          SelectDocumentType_projects: {
+            stringInputs: { value: ['submittal-arch'] },
+          },
+          SelectFiles: {
+            stringInputs: { value: [item.id] },
+          },
+        },
+      },
+      drive: {
+        selectedItems: [item],
+      },
+    };
+  }
+
+  it.each([
+    { label: 'ok', setup: (spy: ReturnType<typeof vi.spyOn>, pdfBytes: Uint8Array) => {
+      vi.spyOn(GoogleDriveClient.prototype, 'downloadFileMedia').mockResolvedValue(pdfBytes);
+      return spy;
+    } },
+    { label: 'encrypted', setup: () => {
+      vi.spyOn(GoogleDriveClient.prototype, 'downloadFileMedia').mockResolvedValue(new Uint8Array([1, 2, 3]));
+      return vi.spyOn(PdfProcessor.prototype, 'extractFormData').mockRejectedValue(new PdfEncryptionError());
+    } },
+    { label: 'corrupted', setup: () => {
+      vi.spyOn(GoogleDriveClient.prototype, 'downloadFileMedia').mockResolvedValue(new Uint8Array([1, 2, 3]));
+      return vi.spyOn(PdfProcessor.prototype, 'extractFormData').mockRejectedValue(new PdfCorruptedError());
+    } },
+    { label: 'file_too_large', setup: () => {
+      return vi.spyOn(GoogleDriveClient.prototype, 'downloadFileMedia').mockRejectedValue(
+        new GoogleDriveFileTooLargeError('Too large', { maxBytes: 1024 })
+      );
+    } },
+  ])('caches PDF form extraction $label outcomes for 2m across warm turns and isolates by user', async ({ label, setup }) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-01T12:00:00Z'));
+
+    const doc = await PDFDocument.create();
+    doc.addPage([200, 200]);
+    const tf = doc.getForm().createTextField('Submittal Response');
+    tf.addToPage(doc.getPage(0), { x: 10, y: 10, width: 100, height: 20 });
+    tf.setText('No Exceptions Taken');
+    const pdfBytes = await doc.save();
+
+    vi.mocked(mockDriveContextClient.getFile).mockResolvedValue({
+      id: `pdf-form-${label}`,
+      name: `Submittal_${label}.pdf`,
+      mimeType: 'application/pdf',
+      parents: ['drive-proj-1'],
+      driveId: 'drive-proj-1',
+    });
+
+    const downloadSpy = vi.spyOn(GoogleDriveClient.prototype, 'downloadFileMedia').mockResolvedValue(pdfBytes);
+    const extractSpy = setup(vi.spyOn(PdfProcessor.prototype, 'extractFormData'), pdfBytes);
+
+    const app = buildApp();
+    await app.initialize();
+    downloadSpy.mockClear();
+    extractSpy.mockClear();
+
+    const item = {
+      id: `pdf-form-${label}`,
+      title: `Submittal_${label}.pdf`,
+      mimeType: 'application/pdf',
+    };
+
+    const alice1 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSubmittalFormActionPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-1',
+        item,
+      }),
+    });
+    expect(alice1.statusCode).toBe(200);
+    const callsAfterTurn1 = label === 'file_too_large' ? downloadSpy.mock.calls.length : extractSpy.mock.calls.length;
+    expect(callsAfterTurn1).toBe(1);
+
+    // Warm turn for Alice reuses cached outcome
+    const alice2 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSubmittalFormActionPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-2',
+        item,
+      }),
+    });
+    expect(alice2.statusCode).toBe(200);
+    expect(label === 'file_too_large' ? downloadSpy.mock.calls.length : extractSpy.mock.calls.length).toBe(1);
+
+    // Bob is isolated
+    const bob1 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSubmittalFormActionPayload({
+        userIdToken: 'token-bob',
+        userOAuthToken: 'ya29.bob-1',
+        item,
+      }),
+    });
+    expect(bob1.statusCode).toBe(200);
+    expect(label === 'file_too_large' ? downloadSpy.mock.calls.length : extractSpy.mock.calls.length).toBe(2);
+
+    // TTL expires after 2 minutes (120_000 ms)
+    vi.advanceTimersByTime(120_001);
+    const alice3 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSubmittalFormActionPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-3',
+        item,
+      }),
+    });
+    expect(alice3.statusCode).toBe(200);
+    expect(label === 'file_too_large' ? downloadSpy.mock.calls.length : extractSpy.mock.calls.length).toBe(3);
+  });
+
+  it('caches Google Docs form extraction for 2m, never caches source_error or thrown errors, and preserves warm entry on source_error during Refresh', async () => {
+    vi.mocked(mockDriveContextClient.getFile).mockResolvedValue({
+      id: 'gdoc-form-1',
+      name: 'Procore Submittal 01',
+      mimeType: 'application/vnd.google-apps.document',
+      parents: ['drive-proj-1'],
+      driveId: 'drive-proj-1',
+    });
+
+    const getDocSpy = vi
+      .spyOn(GoogleDocsClient.prototype, 'extractDocumentFormFields')
+      .mockResolvedValueOnce({
+        widgetCount: 1,
+        fields: { 'Submittal Response': 'No Exceptions Taken' },
+      })
+      .mockRejectedValueOnce(new Error('Docs API 503')) // source_error during Refresh
+      .mockRejectedValueOnce(new Error('Docs API 503')) // uncached source_error for Bob
+      .mockResolvedValueOnce({
+        widgetCount: 1,
+        fields: { 'Submittal Response': 'No Exceptions Taken' },
+      });
+
+    const app = buildApp();
+    await app.initialize();
+    getDocSpy.mockClear();
+
+    const gdocItem = {
+      id: 'gdoc-form-1',
+      title: 'Procore Submittal 01',
+      mimeType: 'application/vnd.google-apps.document',
+    };
+
+    // 1. Alice warm turn 1 -> loads and caches
+    const alice1 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSubmittalFormActionPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-1',
+        item: gdocItem,
+      }),
+    });
+    expect(alice1.statusCode).toBe(200);
+    expect(getDocSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Alice warm turn 2 -> hits cache
+    const alice2 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSubmittalFormActionPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-2',
+        item: gdocItem,
+      }),
+    });
+    expect(alice2.statusCode).toBe(200);
+    expect(getDocSpy).toHaveBeenCalledTimes(1);
+
+    // 3. Alice Refresh returns source_error -> preserves warm entry via preserveOnBypassSkip
+    const aliceRefresh = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSubmittalFormActionPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-refresh',
+        action: 'refresh',
+        item: gdocItem,
+      }),
+    });
+    expect(aliceRefresh.statusCode).toBe(200);
+    expect(getDocSpy).toHaveBeenCalledTimes(2);
+
+    // 4. Alice next normal turn still hits preserved warm entry!
+    const aliceAfterRefreshErr = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSubmittalFormActionPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-3',
+        item: gdocItem,
+      }),
+    });
+    expect(aliceAfterRefreshErr.statusCode).toBe(200);
+    expect(getDocSpy).toHaveBeenCalledTimes(2);
+
+    // 5. Bob gets source_error on turn 1 -> NOT cached, so Bob turn 2 retries
+    const bob1 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSubmittalFormActionPayload({
+        userIdToken: 'token-bob',
+        userOAuthToken: 'ya29.bob-1',
+        item: gdocItem,
+      }),
+    });
+    expect(bob1.statusCode).toBe(200);
+    expect(getDocSpy).toHaveBeenCalledTimes(3);
+
+    const bob2 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSubmittalFormActionPayload({
+        userIdToken: 'token-bob',
+        userOAuthToken: 'ya29.bob-2',
+        item: gdocItem,
+      }),
+    });
+    expect(bob2.statusCode).toBe(200);
+    expect(getDocSpy).toHaveBeenCalledTimes(4);
   });
 
   function buildSpaceSelectedActionPayload(options: {

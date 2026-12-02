@@ -21,6 +21,7 @@ export interface CacheGetOrLoadOptions<T> {
   ttlMs: number | ((value: NoInfer<T>) => number);
   tags?: readonly string[] | undefined;
   shouldCache?: ((value: NoInfer<T>) => boolean) | undefined;
+  preserveOnBypassSkip?: boolean | undefined;
   isNegative?: ((value: NoInfer<T>) => boolean) | undefined;
   namespace?: string | undefined;
   signal?: AbortSignal | undefined;
@@ -298,7 +299,7 @@ export class CacheSession {
         const isNegative = options.isNegative ? options.isNegative(value) : false;
 
         if (!shouldCache) {
-          if (isRefresh) {
+          if (isRefresh && !options.preserveOnBypassSkip) {
             this.store.delete(scopedKey);
           }
           this.emitOperation(

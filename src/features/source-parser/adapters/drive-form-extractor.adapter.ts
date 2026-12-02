@@ -18,22 +18,9 @@ export interface DriveFormExtractorDeps {
 }
 
 export class DriveFormExtractorAdapter implements FormExtractorPort {
-  private readonly outcomeCache = new Map<string, Promise<FormExtractOutcome>>();
-
   constructor(private readonly deps: DriveFormExtractorDeps) {}
 
-  extractFormFields(item: FormExtractTarget): Promise<FormExtractOutcome> {
-    const cacheKey = `${item.mimeType}:${item.id}`;
-    const existing = this.outcomeCache.get(cacheKey);
-    if (existing) {
-      return existing;
-    }
-    const promise = this.loadFormFields(item);
-    this.outcomeCache.set(cacheKey, promise);
-    return promise;
-  }
-
-  private async loadFormFields(item: FormExtractTarget): Promise<FormExtractOutcome> {
+  async extractFormFields(item: FormExtractTarget): Promise<FormExtractOutcome> {
     if (item.mimeType === 'application/pdf') {
       return this.extractPdfFormFields(item);
     }
