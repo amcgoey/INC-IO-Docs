@@ -1506,4 +1506,156 @@ describe('ParseSchemaRegistryAdapter', () => {
       await expect(invalidSourceAdapter.initialize()).rejects.toThrow(/optionSources/i);
     });
   });
+
+  describe('Concurrency safety, rejection recovery, atomic staging, and frozen references (#460)', () => {
+    const formTemplateParser = new HandlebarsAdapter();
+
+    function createValidDocType(key: string) {
+      return {
+        key,
+        documentSchema: {
+          fields: [{ key: 'title', type: 'string' }],
+        },
+        documentFormSchema: {
+          fields: {
+            Title: { template: '{{title}}' },
+          },
+        },
+        documentParseSchema: {
+          extractors: [{ source: 'form' }],
+        },
+      };
+    }
+
+    it('deduplicates concurrent initialize() calls via initPromise', async () => {
+      let resolveManifest!: (value: unknown) => void;
+      const getRawManifest = vi.fn().mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveManifest = resolve;
+          })
+      );
+      const readParsedSchema = vi.fn().mockResolvedValue(createValidDocType('test-doc'));
+
+      const adapter = new ParseSchemaRegistryAdapter(
+        { getRawManifest, readParsedSchema },
+        formTemplateParser
+      );
+
+      const p1 = adapter.initialize();
+      const p2 = adapter.initialize();
+      expect(getRawManifest).toHaveBeenCalledTimes(1);
+
+      resolveManifest({
+        documentTypes: ['./types/test-doc.json'],
+      });
+
+      await Promise.all([p1, p2]);
+      expect(getRawManifest).toHaveBeenCalledTimes(1);
+      expect(readParsedSchema).toHaveBeenCalledTimes(1);
+      expect(adapter.getParseSchema('test-doc')).toBeDefined();
+    });
+
+    it('clears initPromise on rejection so a subsequent initialize() call can recover', async () => {
+      const getRawManifest = vi
+        .fn()
+        .mockRejectedValueOnce(new Error('Transient manifest failure'))
+        .mockResolvedValueOnce({
+          documentTypes: ['./types/test-doc.json'],
+        });
+      const readParsedSchema = vi.fn().mockResolvedValue(createValidDocType('test-doc'));
+
+      const adapter = new ParseSchemaRegistryAdapter(
+        { getRawManifest, readParsedSchema },
+        formTemplateParser
+      );
+
+      await expect(adapter.initialize()).rejects.toThrow('Transient manifest failure');
+      expect(adapter.getParseSchema('test-doc')).toBeUndefined();
+
+      await expect(adapter.initialize()).resolves.toBeUndefined();
+      expect(getRawManifest).toHaveBeenCalledTimes(2);
+      expect(adapter.getParseSchema('test-doc')).toBeDefined();
+    });
+
+    it('stages parsed maps locally so a mid-initialization failure leaves no partial state', async () => {
+      const readParsedSchema = vi
+        .fn()
+        .mockResolvedValueOnce(createValidDocType('valid-first'))
+        .mockResolvedValueOnce({
+          key: 'invalid-second',
+          documentSchema: {
+            fields: [{ key: 'title', type: 'string' }],
+          },
+          documentParseSchema: {
+            extractors: [{ source: 'form' }], // missing documentFormSchema -> throws
+          },
+        });
+
+      const adapter = new ParseSchemaRegistryAdapter(
+        {
+          getRawManifest: vi.fn().mockResolvedValue({
+            documentTypes: ['./types/valid-first.json', './types/invalid-second.json'],
+          }),
+          readParsedSchema,
+        },
+        formTemplateParser
+      );
+
+      await expect(adapter.initialize()).rejects.toThrow(/without a documentFormSchema/i);
+      expect(adapter.getTargetSchema('valid-first')).toBeUndefined();
+      expect(adapter.getDocumentFormSchema('valid-first')).toBeUndefined();
+      expect(adapter.getParseSchema('valid-first')).toBeUndefined();
+    });
+
+    it('returns recursively frozen outputs with stable reference identity', async () => {
+      const readParsedSchema = vi.fn().mockImplementation(async (relPath: string) => {
+        if (relPath === './aliases/contacts.json') {
+          return {
+            source: 'contacts',
+            mappings: {
+              'c-1': ['Acme Corp', 'Acme'],
+            },
+          };
+        }
+        return createValidDocType('test-doc');
+      });
+
+      const adapter = new ParseSchemaRegistryAdapter(
+        {
+          getRawManifest: vi.fn().mockResolvedValue({
+            documentTypes: ['./types/test-doc.json'],
+            aliases: {
+              contacts: './aliases/contacts.json',
+            },
+          }),
+          readParsedSchema,
+        },
+        formTemplateParser
+      );
+
+      await adapter.initialize();
+
+      const parseSchema = adapter.getParseSchema('test-doc');
+      const targetSchema = adapter.getTargetSchema('test-doc');
+      const formSchema = adapter.getDocumentFormSchema('test-doc');
+      const aliasDict = adapter.getAliasDictionary('contacts');
+
+      expect(parseSchema).toBe(adapter.getParseSchema('test-doc'));
+      expect(targetSchema).toBe(adapter.getTargetSchema('test-doc'));
+      expect(formSchema).toBe(adapter.getDocumentFormSchema('test-doc'));
+      expect(aliasDict).toBe(adapter.getAliasDictionary('contacts'));
+
+      expect(Object.isFrozen(parseSchema)).toBe(true);
+      expect(Object.isFrozen(parseSchema?.extractors)).toBe(true);
+      expect(Object.isFrozen(targetSchema)).toBe(true);
+      expect(Object.isFrozen(targetSchema?.fields)).toBe(true);
+      expect(Object.isFrozen(targetSchema?.fields[0])).toBe(true);
+      expect(Object.isFrozen(formSchema)).toBe(true);
+      expect(Object.isFrozen(formSchema?.fields)).toBe(true);
+      expect(Object.isFrozen(aliasDict)).toBe(true);
+      expect(Object.isFrozen(aliasDict?.mappings)).toBe(true);
+      expect(Object.isFrozen(aliasDict?.mappings['c-1'])).toBe(true);
+    });
+  });
 });

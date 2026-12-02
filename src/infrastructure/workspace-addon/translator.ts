@@ -1,5 +1,5 @@
-import { Type, type Static, type TSchema } from '@sinclair/typebox';
-import { Value } from '@sinclair/typebox/value';
+import { Type, type Static } from '@sinclair/typebox';
+import { compileValidator } from '../validation/json-schema';
 import {
   buildCard,
   buildNavigationAction,
@@ -230,22 +230,7 @@ export const UiViewSchema = Type.Object(
 
 export type UiView = Static<typeof UiViewSchema>;
 
-// --- Validation Helpers ---
-
-function formatValidationErrors<T extends TSchema>(schema: T, value: unknown): string[] {
-  return [...Value.Errors(schema, value)].map((e) => `${e.path}: ${e.message}`);
-}
-
-function validateOrThrow<T extends TSchema>(
-  schema: T,
-  value: unknown,
-  errorMessagePrefix: string
-): void {
-  if (!Value.Check(schema, value)) {
-    const errors = formatValidationErrors(schema, value);
-    throw new Error(`${errorMessagePrefix}: ${errors.join(', ')}`);
-  }
-}
+const uiViewValidator = compileValidator(UiViewSchema);
 
 function normalizeAction(
   action: UiAction | undefined
@@ -338,9 +323,7 @@ function applyCommonInputProps<T extends { label?: string; onChangeAction?: Goog
 export function translateUiViewToWorkspaceCard(
   payload: unknown
 ): GoogleWorkspaceCard {
-  validateOrThrow(UiViewSchema, payload, 'Invalid UiView');
-
-  const view = payload as UiView;
+  const view = uiViewValidator.validate(payload, 'Invalid UiView');
 
   // Map header (or fallback to default header)
   const header: GoogleWorkspaceHeader = {

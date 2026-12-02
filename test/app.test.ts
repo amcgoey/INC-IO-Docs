@@ -544,6 +544,40 @@ describe('App integration tests', () => {
       await expect(failingApp.initialize()).rejects.toThrow(/ENOENT|no such file/i);
     });
 
+    it('hydrates templateRegistry during app.initialize() and honors runtime env overrides across requests (#459)', async () => {
+      const templatesConfigSpy = vi.fn().mockResolvedValue({
+        coverSheet: 'APP_INIT_TEMPLATE_ENV_VAR',
+      });
+      const app = createApp({
+        skipSpaceValidation: true,
+        manifestProvider: {
+          getRawManifest: vi.fn().mockResolvedValue({
+            documentTypes: [],
+            configuration: {
+              templates: { coverSheet: 'APP_INIT_TEMPLATE_ENV_VAR' },
+            },
+          }),
+          readParsedSchema: vi.fn(),
+          getDriveConfig: vi.fn().mockResolvedValue(undefined),
+          getWorkspaceConfig: vi.fn().mockResolvedValue({}),
+          getTemplatesConfig: templatesConfigSpy,
+        },
+      });
+
+      expect(templatesConfigSpy).not.toHaveBeenCalled();
+      await app.initialize();
+      expect(templatesConfigSpy).toHaveBeenCalledTimes(1);
+
+      vi.stubEnv('APP_INIT_TEMPLATE_ENV_VAR', 'app-init-template-id-111');
+      const first = await app.templateRegistry?.resolveTemplate('coverSheet');
+      expect(first?.fileId).toBe('app-init-template-id-111');
+
+      vi.stubEnv('APP_INIT_TEMPLATE_ENV_VAR', 'app-init-template-id-222');
+      const second = await app.templateRegistry?.resolveTemplate('coverSheet');
+      expect(second?.fileId).toBe('app-init-template-id-222');
+      expect(templatesConfigSpy).toHaveBeenCalledTimes(1);
+    });
+
     it('fails fast during startup when manifest file is missing via APP_MANIFEST_PATH env var', async () => {
       const nonExistentManifestPath = path.join(tempDir, 'non-existent-manifest.json');
       vi.stubEnv('APP_MANIFEST_PATH', nonExistentManifestPath);

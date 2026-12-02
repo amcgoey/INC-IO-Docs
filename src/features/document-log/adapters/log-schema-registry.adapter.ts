@@ -1,5 +1,6 @@
 import * as path from 'node:path';
 import { Value } from '@sinclair/typebox/value';
+import { deepFreeze, type DeepReadonly } from '../../../infrastructure/validation/json-schema';
 import {
   DocumentLogConfigurationError,
   DocumentLogDiscoveryConfigOverrideSchema,
@@ -895,12 +896,16 @@ function validateDocumentLogWorkflowSteps(params: {
  * and minimal target `DocumentSchema` metadata from `RawManifestProviderPort`.
  */
 export class LogSchemaRegistryAdapter implements LogSchemaRegistryPort {
-  private discoveryConfig: DocumentLogDiscoveryConfig | undefined;
-  private readonly spaceDiscoveryConfigs = new Map<string, DocumentLogDiscoveryConfig>();
+  private discoveryConfig: DeepReadonly<DocumentLogDiscoveryConfig> | undefined;
+  private readonly spaceDiscoveryConfigs = new Map<
+    string,
+    DeepReadonly<DocumentLogDiscoveryConfig>
+  >();
   private readonly spaceFetchMethods = new Map<string, DocumentSpaceFetchMethod>();
-  private readonly logSchemas = new Map<string, DocumentLogSchema>();
-  private readonly targetSchemas = new Map<string, LogTargetDocumentSchema>();
+  private readonly logSchemas = new Map<string, DeepReadonly<DocumentLogSchema>>();
+  private readonly targetSchemas = new Map<string, DeepReadonly<LogTargetDocumentSchema>>();
   private initialized = false;
+  private initPromise: Promise<void> | undefined;
 
   constructor(
     private readonly manifestProvider?: RawManifestProviderPort | undefined,
@@ -911,6 +916,16 @@ export class LogSchemaRegistryAdapter implements LogSchemaRegistryPort {
     if (this.initialized) {
       return;
     }
+    if (this.initPromise) {
+      return this.initPromise;
+    }
+    this.initPromise = this.performInitialize().finally(() => {
+      this.initPromise = undefined;
+    });
+    return this.initPromise;
+  }
+
+  private async performInitialize(): Promise<void> {
     if (!this.manifestProvider) {
       this.initialized = true;
       return;
@@ -1051,10 +1066,11 @@ export class LogSchemaRegistryAdapter implements LogSchemaRegistryPort {
       );
     }
 
-    this.discoveryConfig = nextDiscoveryConfig;
+    this.discoveryConfig =
+      nextDiscoveryConfig !== undefined ? deepFreeze(nextDiscoveryConfig) : undefined;
     this.spaceDiscoveryConfigs.clear();
     for (const [k, v] of nextSpaceDiscoveryConfigs.entries()) {
-      this.spaceDiscoveryConfigs.set(k, v);
+      this.spaceDiscoveryConfigs.set(k, deepFreeze(v));
     }
     this.spaceFetchMethods.clear();
     for (const [k, v] of nextSpaceFetchMethods.entries()) {
@@ -1062,16 +1078,16 @@ export class LogSchemaRegistryAdapter implements LogSchemaRegistryPort {
     }
     this.logSchemas.clear();
     for (const [k, v] of nextLogSchemas.entries()) {
-      this.logSchemas.set(k, v);
+      this.logSchemas.set(k, deepFreeze(v));
     }
     this.targetSchemas.clear();
     for (const [k, v] of nextTargetSchemas.entries()) {
-      this.targetSchemas.set(k, v);
+      this.targetSchemas.set(k, deepFreeze(v));
     }
     this.initialized = true;
   }
 
-  getDiscoveryConfig(spaceTypeId?: string): DocumentLogDiscoveryConfig | undefined {
+  getDiscoveryConfig(spaceTypeId?: string): DeepReadonly<DocumentLogDiscoveryConfig> | undefined {
     if (spaceTypeId !== undefined) {
       const override = this.spaceDiscoveryConfigs.get(spaceTypeId);
       if (override !== undefined) {
@@ -1085,11 +1101,11 @@ export class LogSchemaRegistryAdapter implements LogSchemaRegistryPort {
     return this.spaceFetchMethods.get(spaceTypeId);
   }
 
-  getDocumentLogSchema(documentTypeKey: string): DocumentLogSchema | undefined {
+  getDocumentLogSchema(documentTypeKey: string): DeepReadonly<DocumentLogSchema> | undefined {
     return this.logSchemas.get(documentTypeKey);
   }
 
-  getTargetSchema(documentTypeKey: string): LogTargetDocumentSchema | undefined {
+  getTargetSchema(documentTypeKey: string): DeepReadonly<LogTargetDocumentSchema> | undefined {
     return this.targetSchemas.get(documentTypeKey);
   }
 }

@@ -1,4 +1,4 @@
-import { Value } from '@sinclair/typebox/value';
+import { compileValidator } from '../validation/json-schema';
 import {
   GoogleDocsDocumentSchema,
   type GoogleDocsDocument,
@@ -496,16 +496,15 @@ function setFieldIfUnclaimed(
   }
 }
 
+const googleDocsDocumentValidator = compileValidator(GoogleDocsDocumentSchema);
+
 function validateGoogleDocsDocument(input: unknown): GoogleDocsDocument {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new GoogleDocsCorruptedError('Google Docs payload must be a non-null object');
   }
 
-  if (!Value.Check(GoogleDocsDocumentSchema, input)) {
-    const errors = [...Value.Errors(GoogleDocsDocumentSchema, input)]
-      .slice(0, 3)
-      .map((err) => `${err.path || '/'}: ${err.message}`)
-      .join('; ');
+  if (!googleDocsDocumentValidator.check(input)) {
+    const errors = googleDocsDocumentValidator.errors(input).slice(0, 3).join('; ');
     throw new GoogleDocsCorruptedError(
       `Invalid Google Docs document structure${errors ? `: ${errors}` : ''}`
     );

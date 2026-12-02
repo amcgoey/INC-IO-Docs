@@ -79,14 +79,18 @@ function createLookupManifestPortFromRegistry(
               map.set(docType.key, {
                 fields: docType.documentSchema.fields.map((f) => ({
                   key: f.key,
-                  ...(f.options !== undefined ? { options: f.options } : {}),
-                  ...(f.linkedField !== undefined ? { linkedField: f.linkedField } : {}),
+                  ...(f.options !== undefined ? { options: { ...f.options } } : {}),
+                  ...(f.linkedField !== undefined ? { linkedField: { ...f.linkedField } } : {}),
                 })),
                 ...(docType.documentSchema.options !== undefined
-                  ? { options: docType.documentSchema.options }
+                  ? { options: structuredClone(docType.documentSchema.options) as LookupDocumentSchema['options'] }
                   : {}),
                 ...(docType.documentSchema.optionSources !== undefined
-                  ? { optionSources: docType.documentSchema.optionSources }
+                  ? {
+                      optionSources: structuredClone(
+                        docType.documentSchema.optionSources
+                      ) as LookupDocumentSchema['optionSources'],
+                    }
                   : {}),
               });
             }

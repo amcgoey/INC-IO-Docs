@@ -13,7 +13,7 @@ import type {
   ParseSchemaRegistryPort,
   PredicateEvaluatorPort,
   FallbackFieldExtractorPort,
-  DocumentParseSchema,
+  DeepReadonly,
   ParseTargetDocumentSchema,
   ParseTargetDocumentField,
   GmailFieldRule,
@@ -586,7 +586,7 @@ export interface RuleExtractionContext {
 
 export interface ExtractedCandidateResult {
   value: string;
-  matchedTuple?: ParseTargetDocumentOptionTuple | undefined;
+  matchedTuple?: DeepReadonly<ParseTargetDocumentOptionTuple> | undefined;
   matchedAttachmentName?: string | undefined;
 }
 
@@ -703,7 +703,7 @@ function extractCandidateFromSourceItems(
   sourceItems: RuleSourceItem[],
   fromSource: GmailExtractSource | DriveExtractSource | undefined,
   targetField: ParseTargetDocumentField,
-  targetSchema: ParseTargetDocumentSchema | undefined,
+  targetSchema: DeepReadonly<ParseTargetDocumentSchema> | undefined,
   populatedFields: Record<string, unknown>,
   timeZone?: string,
   now?: () => Date
@@ -756,10 +756,10 @@ function extractCandidateFromSourceItems(
 
 async function resolveEffectiveTargetSchemaForField(
   targetField: ParseTargetDocumentField,
-  targetSchema: ParseTargetDocumentSchema | undefined,
+  targetSchema: DeepReadonly<ParseTargetDocumentSchema> | undefined,
   request: ExtractFieldsRequest,
   deps: SourceParserServiceDeps | undefined
-): Promise<ParseTargetDocumentSchema | undefined> {
+): Promise<DeepReadonly<ParseTargetDocumentSchema> | undefined> {
   const { source: sourceKey } = targetField.options ?? {};
   if (
     !sourceKey ||
@@ -794,7 +794,7 @@ async function extractCandidateFromRule(
   rule: GmailFieldRule,
   request: ExtractFieldsRequest,
   targetField: ParseTargetDocumentField,
-  targetSchema: ParseTargetDocumentSchema | undefined,
+  targetSchema: DeepReadonly<ParseTargetDocumentSchema> | undefined,
   deps: SourceParserServiceDeps | undefined,
   extractionContext: RuleExtractionContext
 ): Promise<ExtractedCandidateResult | undefined> {
@@ -920,11 +920,11 @@ async function extractLookupCandidateFromSourceItems(
   fromSource: GmailExtractSource | DriveExtractSource,
   request: ExtractFieldsRequest,
   targetField: ParseTargetDocumentField,
-  targetSchema: ParseTargetDocumentSchema | undefined,
+  targetSchema: DeepReadonly<ParseTargetDocumentSchema> | undefined,
   deps: SourceParserServiceDeps | undefined,
   populatedFields: Record<string, unknown>,
   timeZone?: string
-): Promise<{ value: string; matchedTuple: ParseTargetDocumentOptionTuple; matchedAttachmentName?: string } | undefined> {
+): Promise<{ value: string; matchedTuple: DeepReadonly<ParseTargetDocumentOptionTuple>; matchedAttachmentName?: string } | undefined> {
   const excludeRegex = rule.excludePattern ? new RegExp(rule.excludePattern, 'i') : undefined;
 
   for (const item of sourceItems) {
@@ -985,10 +985,10 @@ async function extractLookupCandidate(
   rule: GmailLookupFieldRule,
   request: ExtractFieldsRequest,
   targetField: ParseTargetDocumentField,
-  targetSchema: ParseTargetDocumentSchema | undefined,
+  targetSchema: DeepReadonly<ParseTargetDocumentSchema> | undefined,
   deps: SourceParserServiceDeps | undefined,
   extractionContext: RuleExtractionContext
-): Promise<{ value: string; matchedTuple: ParseTargetDocumentOptionTuple; matchedAttachmentName?: string } | undefined> {
+): Promise<{ value: string; matchedTuple: DeepReadonly<ParseTargetDocumentOptionTuple>; matchedAttachmentName?: string } | undefined> {
   const sourceItems = resolveRuleSourceItems(
     rule.from,
     request.context,
@@ -1057,8 +1057,12 @@ export class SourceParserService implements SourceParserPort {
       return { fields: populatedFields };
     }
 
-    let parseSchema: DocumentParseSchema | undefined;
-    let targetSchema: ParseTargetDocumentSchema | undefined;
+    let parseSchema:
+      | Awaited<ReturnType<NonNullable<typeof this.deps.parseSchemaRegistry>['getParseSchema']>>
+      | undefined;
+    let targetSchema:
+      | Awaited<ReturnType<NonNullable<typeof this.deps.parseSchemaRegistry>['getTargetSchema']>>
+      | undefined;
 
     try {
       parseSchema = await this.deps.parseSchemaRegistry.getParseSchema(request.documentTypeKey);
@@ -1348,10 +1352,10 @@ export class SourceParserService implements SourceParserPort {
   }
 
   private async extractDriveExtractorFields(params: {
-    extractor: DriveExtractorRule;
+    extractor: DeepReadonly<DriveExtractorRule>;
     validItemIds: string[];
     request: ExtractFieldsRequest;
-    targetSchema: ParseTargetDocumentSchema | undefined;
+    targetSchema: DeepReadonly<ParseTargetDocumentSchema> | undefined;
     jsonLogicContext: Record<string, unknown>;
     populatedFields: Record<string, unknown>;
     timeZone: string | undefined;

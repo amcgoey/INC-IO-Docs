@@ -1,5 +1,6 @@
 import { Type } from '@sinclair/typebox';
 import { Value } from '@sinclair/typebox/value';
+import { deepFreeze, type DeepReadonly } from '../../../infrastructure/validation/json-schema';
 import {
   DocumentTypeSchema,
   DocumentUiSuccessViewSchema,
@@ -57,7 +58,7 @@ export function stripOptionAliases(documentType: DocumentType): DocumentType {
 }
 
 export class DocumentSchemaRegistryAdapter implements DocumentSchemaRegistryPort {
-  private cachedLoadPromise: Promise<DocumentType[]> | undefined;
+  private cachedLoadPromise: Promise<DeepReadonly<DocumentType[]>> | undefined;
 
   constructor(
     private readonly manifestProvider: RawManifestProviderPort,
@@ -65,17 +66,17 @@ export class DocumentSchemaRegistryAdapter implements DocumentSchemaRegistryPort
     private readonly evaluationOrderEnsurer?: EvaluationOrderEnsurer
   ) {}
 
-  async loadAll(): Promise<DocumentType[]> {
+  async loadAll(): Promise<DeepReadonly<DocumentType[]>> {
     if (!this.cachedLoadPromise) {
       this.cachedLoadPromise = this.loadAndValidateAll().catch((error) => {
         this.cachedLoadPromise = undefined;
         throw error;
       });
     }
-    return [...(await this.cachedLoadPromise)];
+    return this.cachedLoadPromise;
   }
 
-  private async loadAndValidateAll(): Promise<DocumentType[]> {
+  private async loadAndValidateAll(): Promise<DeepReadonly<DocumentType[]>> {
     const rawManifest = (await this.manifestProvider.getRawManifest()) as {
       documentTypes?: string[];
       configuration?: {
@@ -191,6 +192,6 @@ export class DocumentSchemaRegistryAdapter implements DocumentSchemaRegistryPort
       documentTypes.push(stripOptionAliases(validatedDocumentType));
     }
 
-    return documentTypes;
+    return deepFreeze(documentTypes);
   }
 }

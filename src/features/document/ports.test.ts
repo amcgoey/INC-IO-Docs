@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { Value } from '@sinclair/typebox/value';
 import {
   FormSchemaType,
@@ -20,6 +20,7 @@ import {
   DocumentOptionTableStatusSchema,
   DocumentOptionTableResolutionSchema,
   DocumentOptionTableContextSchema,
+  validatePrimaryTargetId,
   type DocumentOptionTablePort,
   type DocumentOptionTableResolution,
 } from './ports';
@@ -258,6 +259,42 @@ describe('Document Ports & DTOs', () => {
       documentTypeKey: 'submittal-arch',
     });
     expect(resolved.csiDivisions.tuples[0].folder).toBe('07 Thermal and Moisture Protection');
+  });
+
+  it('validatePrimaryTargetId validates non-empty non-whitespace strings and compiles lazily once', async () => {
+    expect(validatePrimaryTargetId(undefined, 'TestCaller')).toBeUndefined();
+    expect(validatePrimaryTargetId('file-123', 'TestCaller')).toBe('file-123');
+    expect(() => validatePrimaryTargetId('', 'TestCaller')).toThrow(
+      /TestCaller: primaryTargetId must be a non-empty string/
+    );
+    expect(() => validatePrimaryTargetId('   ', 'TestCaller')).toThrow(
+      /TestCaller: primaryTargetId must be a non-empty string/
+    );
+    expect(() => validatePrimaryTargetId(123, 'TestCaller')).toThrow(
+      /TestCaller: primaryTargetId must be a non-empty string/
+    );
+
+    vi.resetModules();
+    const { TypeCompiler } = await import('@sinclair/typebox/compiler');
+    const compileSpy = vi.spyOn(TypeCompiler, 'Compile');
+
+    const freshPorts = await import('./ports.js');
+    expect(compileSpy).not.toHaveBeenCalled();
+
+    expect(freshPorts.validatePrimaryTargetId(undefined, 'FreshCaller')).toBeUndefined();
+    expect(compileSpy).not.toHaveBeenCalled();
+
+    expect(freshPorts.validatePrimaryTargetId('target-1', 'FreshCaller')).toBe('target-1');
+    expect(compileSpy).toHaveBeenCalledTimes(1);
+    expect(compileSpy).toHaveBeenCalledWith(freshPorts.PrimaryTargetIdSchema);
+
+    expect(freshPorts.validatePrimaryTargetId('target-2', 'FreshCaller')).toBe('target-2');
+    expect(() => freshPorts.validatePrimaryTargetId('  ', 'FreshCaller')).toThrow(
+      /FreshCaller: primaryTargetId must be a non-empty string/
+    );
+    expect(compileSpy).toHaveBeenCalledTimes(1);
+
+    compileSpy.mockRestore();
   });
 });
 
