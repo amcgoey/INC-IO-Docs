@@ -273,4 +273,88 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace tracer bullet)', () 
     });
     expect(vi.mocked(mockStorageAdapter.fetchSpaces).mock.calls.length).toBe(callsAfterTurn1 * 2);
   });
+
+  function buildSpaceSelectedActionPayload(options: {
+    userIdToken?: string;
+    userOAuthToken: string;
+  }) {
+    return {
+      authorizationEventObject: {
+        userOAuthToken: options.userOAuthToken,
+        ...(options.userIdToken !== undefined ? { userIdToken: options.userIdToken } : {}),
+      },
+      commonEventObject: {
+        parameters: {
+          action: 'onSpaceChange',
+        },
+        formInputs: {
+          SelectDocumentSpaceType: {
+            stringInputs: { value: ['projects'] },
+          },
+          SelectDocumentSpace_projects: {
+            stringInputs: { value: ['Active Projects'] },
+          },
+          SelectDocumentType_projects: {
+            stringInputs: { value: ['communication-project'] },
+          },
+        },
+      },
+      drive: {
+        selectedItems: [
+          {
+            id: 'drive-file-001',
+            title: 'Q4_Strategy_Plan.pdf',
+            mimeType: 'application/pdf',
+          },
+        ],
+      },
+    };
+  }
+
+  it('reuses LookupOptions Drive folder listings across warm turns and isolates across users', async () => {
+    const app = buildApp();
+    await app.initialize();
+    const listFoldersSpy = vi.mocked(GoogleDriveClient.prototype.listFolders);
+    listFoldersSpy.mockResolvedValue({
+      folders: [{ id: 'f-1', name: '1 Admin' }, { id: 'f-2', name: 'Communication' }, { id: 'f-3', name: 'Acme Corp' }],
+    });
+    listFoldersSpy.mockClear();
+
+    const aliceTurn1 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSpaceSelectedActionPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-1',
+      }),
+    });
+    expect(aliceTurn1.statusCode).toBe(200);
+    const callsAfterAliceTurn1 = listFoldersSpy.mock.calls.length;
+    expect(callsAfterAliceTurn1).toBeGreaterThan(0);
+
+    const aliceTurn2 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSpaceSelectedActionPayload({
+        userIdToken: 'token-alice',
+        userOAuthToken: 'ya29.alice-2',
+      }),
+    });
+    expect(aliceTurn2.statusCode).toBe(200);
+    expect(listFoldersSpy.mock.calls.length).toBe(callsAfterAliceTurn1);
+
+    const bobTurn1 = await injectWorkspaceRequest(app.server, {
+      method: 'POST',
+      url: '/workspace/action',
+      headers: { authorization: 'Bearer valid-system-token' },
+      payload: buildSpaceSelectedActionPayload({
+        userIdToken: 'token-bob',
+        userOAuthToken: 'ya29.bob-1',
+      }),
+    });
+    expect(bobTurn1.statusCode).toBe(200);
+    expect(listFoldersSpy.mock.calls.length).toBe(callsAfterAliceTurn1 * 2);
+  });
 });
