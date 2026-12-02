@@ -432,10 +432,17 @@ function createSheetsStorageAdapter(sheetsClient: SheetsClient): LogStoragePort 
 export function createDocumentLogWiring(
   options: DocumentLogWiringOptions = {}
 ): DocumentLogWiring {
-  const handlebars = new HandlebarsAdapter();
+  let fallbackHandlebars: HandlebarsAdapter | undefined;
+  const getFallbackHandlebars = (): HandlebarsAdapter => {
+    fallbackHandlebars ??= new HandlebarsAdapter();
+    return fallbackHandlebars;
+  };
   const templateParser =
-    options.templateParser ?? resolveTemplateParser(options.templateEvaluator) ?? handlebars;
-  const templateEvaluator = resolveTemplateEvaluator(options.templateEvaluator) ?? handlebars;
+    options.templateParser ??
+    resolveTemplateParser(options.templateEvaluator) ??
+    getFallbackHandlebars();
+  const templateEvaluator =
+    resolveTemplateEvaluator(options.templateEvaluator) ?? getFallbackHandlebars();
 
   const logSchemaRegistry: LogSchemaRegistryPort =
     options.logSchemaRegistry ??

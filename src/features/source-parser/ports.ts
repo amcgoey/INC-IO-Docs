@@ -347,7 +347,6 @@ export const ParsedMustacheTemplateSchema = Type.Object(
   },
   { additionalProperties: false }
 );
-export type ParsedMustacheTemplate = Static<typeof ParsedMustacheTemplateSchema>;
 
 export const FormTemplateTokenSchema = Type.Object(
   {
@@ -507,7 +506,9 @@ export interface DriveSourceContextPort {
 }
 
 export interface SourceParserSpaceConfigPort {
-  getDocumentSpaceTypes(): Promise<SourceParserSpaceTypeConfig[]> | SourceParserSpaceTypeConfig[];
+  getDocumentSpaceTypes():
+    | Promise<readonly DeepReadonly<SourceParserSpaceTypeConfig>[]>
+    | readonly DeepReadonly<SourceParserSpaceTypeConfig>[];
 }
 
 export interface SourceParserConfigPort {
@@ -570,7 +571,10 @@ export interface FormExtractorPort {
 }
 
 export interface FormTemplateParserPort {
-  parseMustacheTemplate(template: string): ParsedMustacheTemplate;
+  parseMustacheTemplate(template: string): {
+    readonly tokens: readonly { readonly original: string; readonly parts: readonly string[] }[];
+    readonly literals: readonly string[];
+  };
 }
 
 export interface CanonicalOptionsProviderPort {

@@ -369,13 +369,13 @@ export const LogTargetDocumentSchemaSchema = Type.Object(
 export type LogTargetDocumentSchema = Static<typeof LogTargetDocumentSchemaSchema>;
 
 export interface LogMustacheTemplateToken {
-  original: string;
-  parts: string[];
+  readonly original: string;
+  readonly parts: readonly string[];
 }
 
 export interface LogParsedMustacheTemplate {
-  tokens: LogMustacheTemplateToken[];
-  literals: string[];
+  readonly tokens: readonly LogMustacheTemplateToken[];
+  readonly literals: readonly string[];
 }
 
 // --- Domain Errors ---

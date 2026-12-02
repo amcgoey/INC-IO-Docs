@@ -578,6 +578,46 @@ describe('App integration tests', () => {
       expect(templatesConfigSpy).toHaveBeenCalledTimes(1);
     });
 
+    it('hydrates lookupOptionsWiring.manifestPort during app.initialize() (#462)', async () => {
+      const originalCreateLookupOptionsWiring = lookupOptionsWiringModule.createLookupOptionsWiring;
+      let capturedInitializeSpy: ReturnType<typeof vi.fn<() => Promise<void>>> | undefined;
+      const wiringSpy = vi
+        .spyOn(lookupOptionsWiringModule, 'createLookupOptionsWiring')
+        .mockImplementation((opts) => {
+          const wiring = originalCreateLookupOptionsWiring(opts);
+          capturedInitializeSpy = vi.fn<() => Promise<void>>(async () => {
+            await wiring.manifestPort.initialize?.();
+          });
+          return {
+            ...wiring,
+            manifestPort: {
+              ...wiring.manifestPort,
+              initialize: capturedInitializeSpy,
+            },
+          };
+        });
+
+      try {
+        const app = createApp({
+          skipSpaceValidation: true,
+          manifestProvider: {
+            getRawManifest: vi.fn().mockResolvedValue({ documentTypes: [] }),
+            readParsedSchema: vi.fn(),
+            getDriveConfig: vi.fn().mockResolvedValue(undefined),
+            getWorkspaceConfig: vi.fn().mockResolvedValue({}),
+          },
+        });
+
+        expect(capturedInitializeSpy).toBeDefined();
+        expect(capturedInitializeSpy).not.toHaveBeenCalled();
+
+        await app.initialize();
+        expect(capturedInitializeSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        wiringSpy.mockRestore();
+      }
+    });
+
     it('fails fast during startup when manifest file is missing via APP_MANIFEST_PATH env var', async () => {
       const nonExistentManifestPath = path.join(tempDir, 'non-existent-manifest.json');
       vi.stubEnv('APP_MANIFEST_PATH', nonExistentManifestPath);
@@ -3021,6 +3061,110 @@ describe('App integration tests', () => {
         expect(addonRes.payload.toLowerCase()).toContain('timed out');
       } finally {
         searchSpy.mockRestore();
+      }
+    });
+
+    it('reuses a single shared HandlebarsAdapter singleton across document, document-log, source-parser, schema-driven-ui, and workspace-addon (#458)', async () => {
+      const manifestPath = path.resolve(__dirname, '../assets/manifest.json');
+      const seenInstances = new Set<HandlebarsAdapter>();
+
+      const origParse = HandlebarsAdapter.prototype.parseMustacheTemplate;
+      const parseSpy = vi
+        .spyOn(HandlebarsAdapter.prototype, 'parseMustacheTemplate')
+        .mockImplementation(function (this: HandlebarsAdapter, template: string) {
+          seenInstances.add(this);
+          return origParse.call(this, template);
+        });
+
+      const origValidate = HandlebarsAdapter.prototype.validate;
+      const validateSpy = vi
+        .spyOn(HandlebarsAdapter.prototype, 'validate')
+        .mockImplementation(function (
+          this: HandlebarsAdapter,
+          template: string,
+          allowedVariables: readonly string[]
+        ) {
+          seenInstances.add(this);
+          return origValidate.call(this, template, allowedVariables);
+        });
+
+      try {
+        const app = createApp({
+          manifestPath,
+          skipSpaceValidation: true,
+          authVerifier: {
+            verifyToken: vi.fn().mockResolvedValue({
+              isValid: true,
+              payload: { email: 'user@inc.nyc', sub: 'user-1' },
+            }),
+          },
+          documentSpaceService: {
+            initialize: async () => undefined,
+            validateEndToEnd: async () => [],
+            getAllTypes: () => [
+              {
+                id: 'projects',
+                displayName: 'Projects',
+                spaceSchema: {
+                  allowedDocumentTypes: ['submittal-arch'],
+                  defaultDocumentType: 'submittal-arch',
+                },
+                storageConfig: { provider: 'google_drive', fetchMethod: 'shared_drives' },
+              },
+            ],
+            getCollection: async () => ({
+              spaces: [
+                {
+                  id: 'space-1',
+                  name: 'Active Projects',
+                  typeId: 'projects',
+                  abstractStorageId: 'drive-1',
+                },
+              ],
+            }),
+          } as never,
+          documentService: {
+            processDocument: vi.fn().mockResolvedValue({
+              success: true,
+              results: [],
+            }),
+            validateDocument: vi.fn().mockResolvedValue({ valid: true, errors: [] }),
+          } as never,
+        });
+
+        await app.initialize();
+
+        const res = await app.server.inject({
+          method: 'POST',
+          url: '/workspace/action',
+          headers: { authorization: 'Bearer valid-jwt' },
+          payload: {
+            authorizationEventObject: { userOAuthToken: 'ya29.token' },
+            drive: { selectedItems: [{ id: 'file-1', title: 'Submittal.pdf' }] },
+            commonEventObject: {
+              hostApp: 'DRIVE',
+              parameters: { action: 'processDocument' },
+              formInputs: {
+                SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
+                [getDocumentSpaceWidgetName('projects')]: {
+                  stringInputs: { value: ['Active Projects'] },
+                },
+                [getDocumentTypeWidgetName('projects')]: {
+                  stringInputs: { value: ['submittal-arch'] },
+                },
+                SelectFiles: { stringInputs: { value: ['file-1'] } },
+              },
+            },
+          },
+        });
+
+        expect(res.statusCode).toBe(200);
+        expect(parseSpy).toHaveBeenCalled();
+        expect(validateSpy).toHaveBeenCalled();
+        expect(seenInstances.size).toBe(1);
+      } finally {
+        parseSpy.mockRestore();
+        validateSpy.mockRestore();
       }
     });
   });

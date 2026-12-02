@@ -149,5 +149,79 @@ describe('DocumentSpaceManifestRegistryAdapter', () => {
       /Invalid DocumentSpaceType UI schema "cyclic-space": Circular dependency detected/
     );
   });
+
+  it('initialize() eagerly hydrates and deep-freezes DocumentSpaceTypes once (idempotent)', async () => {
+    const mockProvider = createMockManifestProvider({
+      DocumentSpaceTypes: [
+        {
+          ...sampleProjectSpace,
+          spaceUiSchema: {
+            layout: ['spaceName'],
+            fields: { spaceName: { label: 'Space Name' } },
+          },
+        },
+      ],
+    });
+
+    const adapter = new DocumentSpaceManifestRegistryAdapter(mockProvider);
+    await adapter.initialize();
+    await adapter.initialize();
+
+    const first = await adapter.getDocumentSpaceTypes();
+    const second = await adapter.getDocumentSpaceTypes();
+
+    expect(mockProvider.getRawManifest).toHaveBeenCalledTimes(1);
+    expect(first).toBe(second);
+    expect(Object.isFrozen(first)).toBe(true);
+    expect(Object.isFrozen(first[0])).toBe(true);
+    expect(Object.isFrozen(first[0].spaceSchema.allowedDocumentTypes)).toBe(true);
+    expect(Object.isFrozen(first[0].spaceUiSchema)).toBe(true);
+  });
+
+  it('deduplicates concurrent initialize() calls and clears initPromise on rejection for retry', async () => {
+    let shouldFail = true;
+    let resolveDeferred: ((value: unknown) => void) | undefined;
+    const getRawManifest = vi.fn().mockImplementation(() => {
+      if (shouldFail) {
+        return Promise.reject(new Error('Transient manifest failure'));
+      }
+      return new Promise((resolve) => {
+        resolveDeferred = resolve;
+      });
+    });
+
+    const adapter = new DocumentSpaceManifestRegistryAdapter({ getRawManifest });
+
+    await expect(Promise.all([adapter.initialize(), adapter.initialize()])).rejects.toThrow(
+      'Transient manifest failure'
+    );
+    expect(getRawManifest).toHaveBeenCalledTimes(1);
+
+    shouldFail = false;
+    const p1 = adapter.initialize();
+    const p2 = adapter.initialize();
+    await Promise.resolve();
+    resolveDeferred?.({ DocumentSpaceTypes: [sampleProjectSpace] });
+    await Promise.all([p1, p2]);
+
+    expect(getRawManifest).toHaveBeenCalledTimes(2);
+    const spaceTypes = await adapter.getDocumentSpaceTypes();
+    expect(spaceTypes).toHaveLength(1);
+    expect(Object.isFrozen(spaceTypes)).toBe(true);
+  });
+
+  it('supports lazy fallback when getDocumentSpaceTypes() is called without prior initialize()', async () => {
+    const mockProvider = createMockManifestProvider({
+      DocumentSpaceTypes: [sampleProjectSpace],
+    });
+
+    const adapter = new DocumentSpaceManifestRegistryAdapter(mockProvider);
+    const first = await adapter.getDocumentSpaceTypes();
+    const second = await adapter.getDocumentSpaceTypes();
+
+    expect(mockProvider.getRawManifest).toHaveBeenCalledTimes(1);
+    expect(first).toBe(second);
+    expect(Object.isFrozen(first)).toBe(true);
+  });
 });
 

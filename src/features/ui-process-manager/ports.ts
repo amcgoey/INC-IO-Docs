@@ -159,17 +159,25 @@ export type UiProcessDocumentSpaceDto = Static<typeof UiProcessDocumentSpaceDtoS
 
 // --- Driven Ports ---
 
+type DeepReadonly<T> = T extends (...args: never[]) => unknown
+  ? T
+  : T extends readonly (infer U)[]
+    ? readonly DeepReadonly<U>[]
+    : T extends object
+      ? { readonly [K in keyof T]: DeepReadonly<T[K]> }
+      : T;
+
 export interface UiProcessConfigProviderPort {
   getWorkspaceConfig(): Promise<ProcessUiStateConfig | undefined>;
 }
 
 export interface UiProcessSpaceCollection {
-  type?: UiProcessSpaceType | undefined;
+  type?: DeepReadonly<UiProcessSpaceType> | undefined;
   spaces: UiProcessSpaceItem[];
 }
 
 export interface UiProcessSpaceProviderPort {
-  getAllTypes(): UiProcessSpaceType[];
+  getAllTypes(): readonly DeepReadonly<UiProcessSpaceType>[];
   getCollection(typeId: string): Promise<UiProcessSpaceCollection>;
 }
 

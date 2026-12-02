@@ -142,6 +142,7 @@ export function wireWorkspaceAddonRoutes(
         : undefined);
 
     const gmailClient = options.gmailClient ?? new GoogleGmailClient();
+    const sharedTemplateEvaluator = options.templateEvaluator ?? new HandlebarsAdapter();
 
     let createDocumentSpaceService = options.createDocumentSpaceService;
     if (!createDocumentSpaceService) {
@@ -169,7 +170,7 @@ export function wireWorkspaceAddonRoutes(
             configProvider: appConfigProvider,
             driveClient: options.driveClient,
             sheetsClient: options.sheetsClient,
-            templateEvaluator: options.templateEvaluator,
+            templateEvaluator: sharedTemplateEvaluator,
             documentLogService: options.documentLogService,
           })
         : undefined);
@@ -240,7 +241,7 @@ export function wireWorkspaceAddonRoutes(
         createDocumentService = createDocumentServiceFactory({
           manifestProvider,
           documentSchemaRegistry: options.documentSchemaRegistry,
-          templateEvaluator: options.templateEvaluator ?? new HandlebarsAdapter(),
+          templateEvaluator: sharedTemplateEvaluator,
           compiledSchemaRegistry: options.compiledSchemaRegistry,
           ...(options.templateRegistry !== undefined
             ? { templateRegistry: options.templateRegistry }
@@ -307,6 +308,7 @@ export function wireWorkspaceAddonRoutes(
         return createSchemaDrivenUiWiring({
           manifestProvider,
           optionsFetcher,
+          templateEvaluator: sharedTemplateEvaluator,
           ...(uiContextQuery !== undefined ? { uiContextQuery } : {}),
         }).schemaDrivenUiService;
       };
@@ -333,9 +335,7 @@ export function wireWorkspaceAddonRoutes(
         workspaceConfigProvider: options.configProvider,
         ...(options.pdfProcessor !== undefined ? { pdfProcessor: options.pdfProcessor } : {}),
         ...(options.docsClient !== undefined ? { docsClient: options.docsClient } : {}),
-        ...(options.templateEvaluator !== undefined
-          ? { templateEvaluator: options.templateEvaluator }
-          : {}),
+        templateEvaluator: sharedTemplateEvaluator,
         getCanonicalOptionsProvider: (ctx) =>
           lookupOptionsWiring.createCanonicalOptionsProvider(ctx),
       });
@@ -377,6 +377,7 @@ export function wireWorkspaceAddonRoutes(
       createLockedFieldsResolver: (ctx) => lookupOptionsWiring.createLockedFieldsResolver(ctx),
       getLookupOptionsInvalidator: (ctx) => lookupOptionsWiring.getPerRequestLookupOptions(ctx),
       evaluateFormChange,
+      templateEvaluator: sharedTemplateEvaluator,
     });
     uiOrchestrator = uiProcessWiring.requestScopedWrapper;
     uiProcessManifestPort = uiProcessWiring.manifestPort;

@@ -1,3 +1,4 @@
+import type { DeepReadonly } from '../../../infrastructure/validation/json-schema';
 import type {
   UiProcessOrchestratorPort,
   UiProcessEventContext,
@@ -1528,7 +1529,7 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
     gmailDriveSelection: GmailDriveSelection;
     activeMsg: UiProcessGmailMessageDescriptor | undefined;
     config: ProcessUiStateConfig | undefined;
-    spaceTypes: UiProcessSpaceType[];
+    spaceTypes: readonly DeepReadonly<UiProcessSpaceType>[];
     getCachedCollection: (typeId: string) => Promise<UiProcessSpaceCollection>;
   }): Promise<{
     inferred: UiProcessInferredRoutingResult | undefined;
