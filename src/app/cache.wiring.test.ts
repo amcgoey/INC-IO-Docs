@@ -28,4 +28,19 @@ describe('createAppCacheWiring', () => {
     const session = wiring.getSession(req);
     expect(session.cacheMode).toBe('disabled');
   });
+
+  it('sets bypassRead=true only when actionName is refresh or startOver', () => {
+    const wiring = createAppCacheWiring();
+
+    expect(wiring.getSession({ principalKey: 'user:alice' }).bypassRead).toBe(false);
+    expect(
+      wiring.getSession({ principalKey: 'user:alice', actionName: 'selectSpace' }).bypassRead
+    ).toBe(false);
+    expect(
+      wiring.getSession({ principalKey: 'user:alice', actionName: 'refresh' }).bypassRead
+    ).toBe(true);
+    expect(
+      wiring.getSession({ principalKey: 'user:alice', actionName: 'startOver' }).bypassRead
+    ).toBe(true);
+  });
 });
