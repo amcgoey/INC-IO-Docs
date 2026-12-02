@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
 import jsonLogic from 'json-logic-js';
 import {
@@ -4593,6 +4595,208 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
             context: { items: [{ id: 'f-suf' }] },
           });
           expect(res.fields.revision, name).toBe(expected);
+        }
+      });
+
+      it('normalizes dot/slash/3-digit revision tokens (.1, .0, .01, .001, .A, /1, /A, -001, R001, Rev 001) and rejects .2026, /2026, -2026, .11.15, /11/26, .2.3', async () => {
+        const registry = {
+          initialize: vi.fn(),
+          getParseSchema: vi.fn().mockResolvedValue({
+            extractors: [
+              {
+                source: 'drive' as const,
+                fields: {
+                  revision: { from: 'drive.fileNameStem' as const, normalize: 'revision' as const },
+                },
+              },
+            ],
+          }),
+          getTargetSchema: vi.fn().mockResolvedValue({
+            fields: [{ key: 'revision', type: 'string', minLength: 1 }],
+          }),
+        };
+
+        const extractDriveFields = async (
+          parseSchemaRegistry: NonNullable<ConstructorParameters<typeof SourceParserService>[2]>['parseSchemaRegistry'],
+          fileName: string,
+          documentTypeKey = 'submittal-arch',
+        ) => {
+          const drivePort: DriveSourceContextPort = {
+            getItemHierarchy: vi.fn().mockResolvedValue({
+              item: { id: 'f-drive-test', name: fileName, mimeType: 'application/pdf' },
+              ancestors: [],
+            }),
+          };
+          const service = new SourceParserService(drivePort, mockSpaceConfigPort, {
+            parseSchemaRegistry,
+          });
+          return service.extractFields({
+            documentTypeKey,
+            context: { items: [{ id: 'f-drive-test' }] },
+          });
+        };
+
+        const markerCases: Array<{ name: string; expected: string | undefined }> = [
+          { name: '083113-001_R001_Access_Door.pdf', expected: '001' },
+          { name: '083113-001_Rev 001_Access_Door.pdf', expected: '001' },
+          { name: '083113-001/R1_Access_Door.pdf', expected: '1' },
+          { name: '083113-001.Rev 001_Access_Door.pdf', expected: '001' },
+          { name: '083113-001.2026.pdf', expected: undefined },
+          { name: '083113-001/2026.pdf', expected: undefined },
+          { name: '083113-001-2026.pdf', expected: undefined },
+          { name: '083113-001.11.15.pdf', expected: undefined },
+          { name: '083113-001/11/26.pdf', expected: undefined },
+          { name: '083113-001.2.3.pdf', expected: undefined },
+        ];
+
+        for (const c of markerCases) {
+          const res = await extractDriveFields(registry, c.name);
+          expect(res.fields.revision, c.name).toBe(c.expected);
+        }
+
+        const suffixRegistry = {
+          initialize: vi.fn(),
+          getParseSchema: vi.fn().mockResolvedValue({
+            extractors: [
+              {
+                source: 'drive' as const,
+                fields: {
+                  revision: {
+                    from: 'drive.fileNameStem' as const,
+                    pattern: '\\d{6}-\\d{1,3}([-./](?:\\d{1,3}|[A-Za-z]))(?![A-Za-z0-9]|[-./]\\d)',
+                    group: 1,
+                    normalize: 'revision' as const,
+                  },
+                },
+              },
+            ],
+          }),
+          getTargetSchema: vi.fn().mockResolvedValue({
+            fields: [{ key: 'revision', type: 'string', minLength: 1 }],
+          }),
+        };
+
+        const suffixCases: Array<{ name: string; expected: string | undefined }> = [
+          { name: '083113-1.1 Access Door.pdf', expected: '1' },
+          { name: '083113-1.0 Access Door.pdf', expected: '0' },
+          { name: '083113-1.01 Access Door.pdf', expected: '01' },
+          { name: '083113-1.001 Access Door.pdf', expected: '001' },
+          { name: '083113-1.A Access Door.pdf', expected: 'A' },
+          { name: '083113-1/1 Access Door.pdf', expected: '1' },
+          { name: '083113-1/A Access Door.pdf', expected: 'A' },
+          { name: '083113-1-001 Access Door.pdf', expected: '001' },
+          { name: '083113-1.2026 Access Door.pdf', expected: undefined },
+          { name: '083113-1/2026 Access Door.pdf', expected: undefined },
+          { name: '083113-1-2026 Access Door.pdf', expected: undefined },
+          { name: '083113-1.11.15 Access Door.pdf', expected: undefined },
+          { name: '083113-1/11/26 Access Door.pdf', expected: undefined },
+          { name: '083113-1.2.3 Access Door.pdf', expected: undefined },
+        ];
+
+        for (const c of suffixCases) {
+          const res = await extractDriveFields(suffixRegistry, c.name);
+          expect(res.fields.revision, c.name).toBe(c.expected);
+        }
+      });
+
+      it('extracts drive.fileNameStem dot/slash/3-digit revisions and title separators using real submittal-arch and submittal-ffe schemas', async () => {
+        const loadRealRegistry = (docTypeKey: 'submittal-arch' | 'submittal-ffe') => {
+          const raw = JSON.parse(
+            fs.readFileSync(path.resolve(process.cwd(), `assets/document-types/${docTypeKey}.json`), 'utf8'),
+          ) as { documentParseSchema: unknown; documentSchema: unknown };
+          return {
+            initialize: vi.fn(),
+            getParseSchema: vi.fn().mockResolvedValue(raw.documentParseSchema),
+            getTargetSchema: vi.fn().mockResolvedValue(raw.documentSchema),
+          };
+        };
+
+        const extractWithRealSchema = async (
+          docTypeKey: 'submittal-arch' | 'submittal-ffe',
+          fileName: string,
+        ) => {
+          const drivePort: DriveSourceContextPort = {
+            getItemHierarchy: vi.fn().mockResolvedValue({
+              item: { id: 'f-real-schema', name: fileName, mimeType: 'application/pdf' },
+              ancestors: [],
+            }),
+          };
+          const service = new SourceParserService(drivePort, mockSpaceConfigPort, {
+            parseSchemaRegistry: loadRealRegistry(docTypeKey),
+          });
+          return service.extractFields({
+            documentTypeKey: docTypeKey,
+            context: { items: [{ id: 'f-real-schema' }] },
+          });
+        };
+
+        const archCases: Array<{
+          name: string;
+          expected: { section: string; number: string; revision: string | undefined; title: string | undefined };
+        }> = [
+          {
+            name: '083113-1.1, 3rd Floor - Access Door Layout.pdf',
+            expected: { section: '083113', number: '001', revision: '1', title: '3rd Floor - Access Door Layout' },
+          },
+          {
+            name: '083113-1/A; Access Door Layout.pdf',
+            expected: { section: '083113', number: '001', revision: 'A', title: 'Access Door Layout' },
+          },
+          {
+            name: '083113-1.001: Access Door Layout.pdf',
+            expected: { section: '083113', number: '001', revision: '001', title: 'Access Door Layout' },
+          },
+          {
+            name: '083113-001.1_Access_Door_Layout.pdf',
+            expected: { section: '083113', number: '001', revision: '1', title: 'Access Door Layout' },
+          },
+          {
+            name: '083113-001.1.pdf',
+            expected: { section: '083113', number: '001', revision: '1', title: undefined },
+          },
+          {
+            name: '083113-001.pdf',
+            expected: { section: '083113', number: '001', revision: undefined, title: undefined },
+          },
+          {
+            name: '083113-001.2026, Access Door Layout.pdf',
+            expected: { section: '083113', number: '001', revision: undefined, title: undefined },
+          },
+          {
+            name: '083113-001/2026, Access Door Layout.pdf',
+            expected: { section: '083113', number: '001', revision: undefined, title: undefined },
+          },
+          {
+            name: '083113-001.11.15, Access Door Layout.pdf',
+            expected: { section: '083113', number: '001', revision: undefined, title: undefined },
+          },
+          {
+            name: '083113-001/11/26, Access Door Layout.pdf',
+            expected: { section: '083113', number: '001', revision: undefined, title: undefined },
+          },
+        ];
+
+        for (const c of archCases) {
+          const res = await extractWithRealSchema('submittal-arch', c.name);
+          expect(res.fields.section, c.name).toBe(c.expected.section);
+          expect(res.fields.number, c.name).toBe(c.expected.number);
+          expect(res.fields.revision, c.name).toBe(c.expected.revision);
+          expect(res.fields.title, c.name).toBe(c.expected.title);
+        }
+
+        const ffeCases: Array<{ name: string; expectedRevision: string | undefined }> = [
+          { name: 'CG104.1 Berman Falk Cut Sheet.pdf', expectedRevision: '1' },
+          { name: 'CG104/A Berman Falk Cut Sheet.pdf', expectedRevision: 'A' },
+          { name: 'CG104.001 Berman Falk Cut Sheet.pdf', expectedRevision: '001' },
+          { name: 'CG104.2026 Berman Falk Cut Sheet.pdf', expectedRevision: undefined },
+          { name: 'CG104/2026 Berman Falk Cut Sheet.pdf', expectedRevision: undefined },
+          { name: 'CG104.11.15 Berman Falk Cut Sheet.pdf', expectedRevision: undefined },
+          { name: 'CG104/11/26 Berman Falk Cut Sheet.pdf', expectedRevision: undefined },
+        ];
+
+        for (const c of ffeCases) {
+          const res = await extractWithRealSchema('submittal-ffe', c.name);
+          expect(res.fields.revision, c.name).toBe(c.expectedRevision);
         }
       });
 
