@@ -607,7 +607,7 @@ function resolvePayloadTemplates(
   return value;
 }
 
-function isDynamicOptionField(
+export function isDynamicOptionField(
   field: DocumentField,
   documentSchema: DocumentSchema
 ): field is DocumentField & {
@@ -926,14 +926,20 @@ export class DocumentService implements DocumentServicePort {
           continue;
         }
         if (isDynamicOptionField(sourceField, documentType.documentSchema)) {
-          if (
-            this.dynamicValidator &&
-            Value.Check(
-              buildFieldSchema(sourceField, documentType.documentSchema, documentType.key),
-              rawSourceVal
-            )
-          ) {
-            preCandidateFields.push(sourceField);
+          if (this.dynamicValidator) {
+            const fieldValidator = this.compiledSchemaRegistry.getFieldValidator?.(
+              documentType.key,
+              sourceField.key
+            );
+            const isValid = fieldValidator
+              ? fieldValidator.Check(rawSourceVal)
+              : Value.Check(
+                  buildFieldSchema(sourceField, documentType.documentSchema, documentType.key),
+                  rawSourceVal
+                );
+            if (isValid) {
+              preCandidateFields.push(sourceField);
+            }
           }
         } else {
           const optionTuples =

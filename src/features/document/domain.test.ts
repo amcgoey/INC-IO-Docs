@@ -73,6 +73,7 @@ import { DriveActivityHandler } from './adapters/drive-activity-handler';
 import { DocumentContentEditorAdapter } from './adapters/document-content-editor.adapter';
 import { DocumentContentActivityHandler } from './adapters/document-content-activity-handler';
 import { EnvTemplateRegistryAdapter } from './adapters/env-template-registry.adapter';
+import { CompiledSchemaRegistry } from './adapters/compiled-schema-registry';
 
 
 
@@ -7413,6 +7414,180 @@ describe('Document domain', () => {
       });
       expect(invalidRes.success).toBe(false);
       expect(invalidRes.errors).toEqual(['Option not found.']);
+    });
+
+    describe('linked-field source validation via CompiledSchemaRegistry.getFieldValidator', () => {
+      const linkedDynamicDocType: DocumentType = {
+        key: 'linked-dyn-doc',
+        name: 'Linked Dynamic Doc',
+        documentSchema: {
+          fields: [
+            {
+              key: 'specTag',
+              name: 'Spec Tag',
+              type: 'string',
+              required: true,
+              pattern: '^[A-Z]{2}\\d{3}$',
+              options: { source: 'specs', key: 'key', name: 'name', allowUserInput: false },
+            },
+            {
+              key: 'specTitle',
+              name: 'Spec Title',
+              type: 'string',
+              required: true,
+              linkedField: { sourceField: 'specTag', sourceProperty: 'name' },
+            },
+          ],
+          optionSources: {
+            specs: { provider: 'document_log', properties: ['key', 'name'] },
+          },
+        },
+      };
+
+      const createSpecDynamicValidator = (): DocumentDynamicValidationPort => ({
+        validateExistence: vi.fn().mockResolvedValue({
+          specTag: {
+            isValid: true,
+            status: 'valid',
+            matchedTuple: { key: 'AC102', name: 'Acoustic Panel' },
+          },
+        }),
+      });
+
+      it('uses CompiledSchemaRegistry.getFieldValidator for dynamic linked-field source validation when available', async () => {
+        const mockDispatcher: ActivityDispatcherPort = { dispatch: vi.fn() };
+        const customRegistry = createCustomRegistry([linkedDynamicDocType]);
+        const compiledRegistry = new CompiledSchemaRegistry(customRegistry);
+        const getFieldValidatorSpy = vi.spyOn(compiledRegistry, 'getFieldValidator');
+        const mockDynamicValidator = createSpecDynamicValidator();
+
+        const service = createDocumentService(
+          mockDispatcher,
+          customRegistry,
+          defaultEvaluator,
+          compiledRegistry,
+          mockDynamicValidator
+        );
+        await service.initialize();
+
+        const validResult = await service.validateDocument({
+          type: 'linked-dyn-doc',
+          data: { specTag: 'AC102' },
+        });
+        expect(validResult.success).toBe(true);
+        expect(getFieldValidatorSpy).toHaveBeenCalledWith('linked-dyn-doc', 'specTag');
+        expect(mockDynamicValidator.validateExistence).toHaveBeenCalledTimes(1);
+
+        const invalidResult = await service.validateDocument({
+          type: 'linked-dyn-doc',
+          data: { specTag: 'bad' },
+        });
+        expect(invalidResult.success).toBe(false);
+        expect(getFieldValidatorSpy).toHaveBeenCalledTimes(2);
+        expect(mockDynamicValidator.validateExistence).toHaveBeenCalledTimes(1);
+      });
+
+      it('delegates directly to the validator returned by getFieldValidator rather than rebuilding via buildFieldSchema', async () => {
+        const mockDispatcher: ActivityDispatcherPort = { dispatch: vi.fn() };
+        const customRegistry = createCustomRegistry([linkedDynamicDocType]);
+        const compiledDocSchema = TypeCompiler.Compile(buildDocumentTypeSchema(linkedDynamicDocType));
+        const customFieldCheck = vi.fn().mockReturnValue(false);
+        const mockCompiledRegistry: CompiledSchemaRegistryPort = {
+          initialize: vi.fn().mockResolvedValue(undefined),
+          get: vi.fn().mockReturnValue(compiledDocSchema),
+          getFieldValidator: vi.fn().mockReturnValue({
+            Check: customFieldCheck,
+          } as unknown as ReturnType<CompiledSchemaRegistryPort['get']>),
+        };
+        const mockDynamicValidator = createSpecDynamicValidator();
+
+        const service = createDocumentService(
+          mockDispatcher,
+          customRegistry,
+          defaultEvaluator,
+          mockCompiledRegistry,
+          mockDynamicValidator
+        );
+        await service.initialize();
+
+        // Even though 'AC102' matches buildFieldSchema, the injected field validator rejects it
+        // before pre-querying, causing derived specTitle to stay missing in compiledDocSchema check.
+        const result = await service.validateDocument({
+          type: 'linked-dyn-doc',
+          data: { specTag: 'AC102' },
+        });
+        expect(result.success).toBe(false);
+        expect(customFieldCheck).toHaveBeenCalledWith('AC102');
+        expect(mockDynamicValidator.validateExistence).not.toHaveBeenCalled();
+      });
+
+      it('falls back to Value.Check(buildFieldSchema(...)) when getFieldValidator is omitted on CompiledSchemaRegistryPort', async () => {
+        const mockDispatcher: ActivityDispatcherPort = { dispatch: vi.fn() };
+        const customRegistry = createCustomRegistry([linkedDynamicDocType]);
+        const compiledRegistryWithoutFieldMethod = createMockCompiledRegistry(customRegistry);
+        expect(compiledRegistryWithoutFieldMethod.getFieldValidator).toBeUndefined();
+        const mockDynamicValidator = createSpecDynamicValidator();
+
+        const service = createDocumentService(
+          mockDispatcher,
+          customRegistry,
+          defaultEvaluator,
+          compiledRegistryWithoutFieldMethod,
+          mockDynamicValidator
+        );
+        await service.initialize();
+
+        const validResult = await service.validateDocument({
+          type: 'linked-dyn-doc',
+          data: { specTag: 'AC102' },
+        });
+        expect(validResult.success).toBe(true);
+        expect(mockDynamicValidator.validateExistence).toHaveBeenCalledTimes(1);
+
+        const invalidResult = await service.validateDocument({
+          type: 'linked-dyn-doc',
+          data: { specTag: 'bad' },
+        });
+        expect(invalidResult.success).toBe(false);
+        expect(mockDynamicValidator.validateExistence).toHaveBeenCalledTimes(1);
+      });
+
+      it('falls back to Value.Check(buildFieldSchema(...)) when getFieldValidator returns undefined (uninitialized)', async () => {
+        const mockDispatcher: ActivityDispatcherPort = { dispatch: vi.fn() };
+        const customRegistry = createCustomRegistry([linkedDynamicDocType]);
+        const compiledDocSchema = TypeCompiler.Compile(buildDocumentTypeSchema(linkedDynamicDocType));
+        const uninitializedFieldRegistry = new CompiledSchemaRegistry(customRegistry);
+        const mockCompiledRegistry: CompiledSchemaRegistryPort = {
+          initialize: vi.fn().mockResolvedValue(undefined),
+          get: vi.fn().mockReturnValue(compiledDocSchema),
+          getFieldValidator: (docTypeKey, fieldKey) =>
+            uninitializedFieldRegistry.getFieldValidator(docTypeKey, fieldKey),
+        };
+        const mockDynamicValidator = createSpecDynamicValidator();
+
+        const service = createDocumentService(
+          mockDispatcher,
+          customRegistry,
+          defaultEvaluator,
+          mockCompiledRegistry,
+          mockDynamicValidator
+        );
+        await service.initialize();
+
+        const validResult = await service.validateDocument({
+          type: 'linked-dyn-doc',
+          data: { specTag: 'AC102' },
+        });
+        expect(validResult.success).toBe(true);
+        expect(mockDynamicValidator.validateExistence).toHaveBeenCalledTimes(1);
+
+        const invalidResult = await service.validateDocument({
+          type: 'linked-dyn-doc',
+          data: { specTag: 'bad' },
+        });
+        expect(invalidResult.success).toBe(false);
+        expect(mockDynamicValidator.validateExistence).toHaveBeenCalledTimes(1);
+      });
     });
   });
 
