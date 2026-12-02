@@ -61,37 +61,30 @@ export function createGmailPortForToken(
         mimeType: att.mimeType,
       }));
     },
-    getThreadMessages: async (threadId: string, opts?: { skipCache?: boolean }) => {
+    getThreadMessages: async (threadId: string) => {
       const clientWithThread = gmailClient as {
         getThread?: (
           threadId: string,
           options?: {
             auth?: string;
-            skipCache?: boolean;
             resolveLabelMap?: () => Promise<Readonly<Record<string, string>>>;
           }
         ) => Promise<GmailThreadDetails>;
       };
       if (typeof clientWithThread.getThread === 'function') {
-        try {
-          const details = await clientWithThread.getThread(threadId, {
-            ...(token !== undefined ? { auth: token } : {}),
-            ...(opts?.skipCache !== undefined ? { skipCache: opts.skipCache } : {}),
-            ...(resolveLabelMap !== undefined ? { resolveLabelMap } : {}),
-          });
-          return (details?.messages ?? []).map((msg: GmailMessageDetails) =>
-            mapGmailMessageToDescriptor(msg, threadId)
-          );
-        } catch {
-          return [];
-        }
+        const details = await clientWithThread.getThread(threadId, {
+          ...(token !== undefined ? { auth: token } : {}),
+          ...(resolveLabelMap !== undefined ? { resolveLabelMap } : {}),
+        });
+        return (details?.messages ?? []).map((msg: GmailMessageDetails) =>
+          mapGmailMessageToDescriptor(msg, threadId)
+        );
       }
       return [];
     },
-    getMessageDetails: async (messageId: string, opts?: { skipCache?: boolean }) => {
+    getMessageDetails: async (messageId: string) => {
       const msg = await gmailClient.getMessage(messageId, {
         auth: token,
-        skipCache: opts?.skipCache,
         ...(resolveLabelMap !== undefined ? { resolveLabelMap } : {}),
       });
       return mapGmailMessageToDescriptor(msg, messageId);

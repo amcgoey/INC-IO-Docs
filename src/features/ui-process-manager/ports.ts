@@ -295,13 +295,11 @@ export interface UiProcessGmailPort {
   ): Promise<UiProcessGmailAttachmentDescriptor[]>;
 
   getThreadMessages?(
-    threadId: string,
-    options?: { skipCache?: boolean }
+    threadId: string
   ): Promise<UiProcessGmailMessageDescriptor[]>;
 
   getMessageDetails?(
-    messageId: string,
-    options?: { skipCache?: boolean }
+    messageId: string
   ): Promise<UiProcessGmailMessageDescriptor>;
 }
 

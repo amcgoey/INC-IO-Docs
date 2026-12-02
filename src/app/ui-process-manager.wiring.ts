@@ -61,6 +61,7 @@ import type { CacheSession } from '../infrastructure/cache/cache-session';
 import { createGmailPortForToken } from '../features/ui-process-manager/adapters/google-gmail.adapter';
 import { GmailLabelMapAdapter } from '../features/ui-process-manager/adapters/gmail-label-map.adapter';
 import { CachingGmailLabelMapAdapter } from '../features/ui-process-manager/adapters/caching-gmail-labels.adapter';
+import { CachingUiProcessGmailAdapter } from '../features/ui-process-manager/adapters/caching-gmail.adapter';
 import { PdfProcessor } from '../infrastructure/pdf/pdf-processor';
 import type {
   CompiledSchemaRegistryPort,
@@ -696,16 +697,20 @@ export function createUiProcessManagerWiring(
     }
 
     const token = context.userOAuthToken ?? context.gmail?.accessToken;
-    let reqGmailPort: UiProcessGmailPort;
+    const cacheSession = options.getCacheSession ? options.getCacheSession(context) : undefined;
+    let baseGmailPort: UiProcessGmailPort;
     if (options.gmailPort) {
-      reqGmailPort = options.gmailPort;
+      baseGmailPort = options.gmailPort;
     } else {
       const baseLabelMapPort = new GmailLabelMapAdapter(gmailClient, token);
-      const labelMapPort = options.getCacheSession
-        ? new CachingGmailLabelMapAdapter(baseLabelMapPort, options.getCacheSession(context))
+      const labelMapPort = cacheSession
+        ? new CachingGmailLabelMapAdapter(baseLabelMapPort, cacheSession)
         : baseLabelMapPort;
-      reqGmailPort = createGmailPortForToken(gmailClient, token, labelMapPort);
+      baseGmailPort = createGmailPortForToken(gmailClient, token, labelMapPort);
     }
+    const reqGmailPort: UiProcessGmailPort = cacheSession
+      ? new CachingUiProcessGmailAdapter(baseGmailPort, cacheSession)
+      : baseGmailPort;
 
     if (
       !options.createDocumentSpaceService &&
