@@ -27,6 +27,7 @@ import {
 import { createLookupOptionsWiring } from './lookup-options.wiring';
 import { createSourceParserWiring } from './source-parser.wiring';
 import { createDocumentLogWiring } from './document-log.wiring';
+import { createManifestUiAdapter } from './schema-driven-ui.wiring';
 import { PdfProcessor } from '../infrastructure/pdf/pdf-processor';
 import type { SheetsClient, SheetsConfigProvider } from '../infrastructure/sheets';
 import type { DocumentLogPort, LogSchemaRegistryPort } from '../features/document-log/ports';
@@ -268,6 +269,13 @@ export function createApp(options?: AppOptions): AppInstance {
     ...(options?.docsClient !== undefined ? { docsClient: options.docsClient } : {}),
   });
 
+  const schemaDrivenUiManifestAdapter = createManifestUiAdapter(
+    manifestProvider ?? {
+      getRawManifest: async () => ({}),
+      readParsedSchema: async () => undefined,
+    }
+  );
+
   wireWorkspaceAddonRoutes({
     server,
     documentService: options?.documentService,
@@ -276,6 +284,7 @@ export function createApp(options?: AppOptions): AppInstance {
     authVerifier: options?.authVerifier,
     configProvider: manifestProvider,
     manifestProvider,
+    manifestAdapter: schemaDrivenUiManifestAdapter,
     appBaseUrl,
     compiledSchemaRegistry,
     documentSchemaRegistry,
@@ -304,6 +313,7 @@ export function createApp(options?: AppOptions): AppInstance {
     await sourceParserWiring.parseSchemaRegistry.initialize();
     await documentLogWiring.logSchemaRegistry.initialize();
     await lookupOptionsWiring.manifestPort.initialize?.();
+    await schemaDrivenUiManifestAdapter.initialize();
     if (compiledSchemaRegistry) {
       await compiledSchemaRegistry.initialize();
     }

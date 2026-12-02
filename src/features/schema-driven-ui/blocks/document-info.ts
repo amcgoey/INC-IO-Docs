@@ -10,6 +10,7 @@ import {
 import type {
   AbstractDataSchema,
   AbstractDataField,
+  DeepReadonly,
   StandardWidgetCustomProps,
   SelectionItem,
   DynamicOptionItem,
@@ -43,7 +44,9 @@ export function camelCaseToTitleCase(str: string): string {
     .replace(/\s+/g, ' ');
 }
 
-export function inferDefaultWidget(field: AbstractDataField): 'textInput' | 'selectionInput' {
+export function inferDefaultWidget(
+  field: DeepReadonly<AbstractDataField>
+): 'textInput' | 'selectionInput' {
   if ((field.options !== undefined && field.options !== null) || field.type === 'boolean') {
     return 'selectionInput';
   }
@@ -51,14 +54,14 @@ export function inferDefaultWidget(field: AbstractDataField): 'textInput' | 'sel
 }
 
 interface WidgetBuilderContext {
-  field: AbstractDataField;
+  field: DeepReadonly<AbstractDataField>;
   label: string;
   widgetName: string;
-  uiField: UiField | undefined;
+  uiField: DeepReadonly<UiField> | undefined;
   customProps: StandardWidgetCustomProps;
   onChangeAction: UiViewAction | undefined;
   formValue: unknown | undefined;
-  dataSchema?: AbstractDataSchema | undefined;
+  dataSchema?: DeepReadonly<AbstractDataSchema> | undefined;
   dynamicOptions?: Record<string, DynamicOptionResolution | DynamicOptionItem[]> | undefined;
   onChangeActionParameters?: Record<string, unknown> | undefined;
 }
@@ -66,9 +69,9 @@ interface WidgetBuilderContext {
 type WidgetBuilder = (ctx: WidgetBuilderContext) => UiViewWidget;
 
 export function extractSelectionItems(
-  field: AbstractDataField,
+  field: DeepReadonly<AbstractDataField>,
   customProps: StandardWidgetCustomProps,
-  dataSchema?: AbstractDataSchema | undefined,
+  dataSchema?: DeepReadonly<AbstractDataSchema> | undefined,
   dynamicOptions?: Record<string, DynamicOptionResolution | DynamicOptionItem[]> | undefined
 ): SelectionItem[] {
   let defaultItems: SelectionItem[] = [];
@@ -262,8 +265,8 @@ const widgetBuilders: Record<string, WidgetBuilder> = {
 };
 
 export function buildDocumentInfoSection(
-  dataSchema: AbstractDataSchema,
-  uiSchema?: UiSchema | undefined,
+  dataSchema: DeepReadonly<AbstractDataSchema>,
+  uiSchema?: DeepReadonly<UiSchema> | undefined,
   options?: DocumentInfoOptions | undefined
 ): UiViewSection {
   const widgets: UiViewWidget[] = [];
@@ -275,7 +278,7 @@ export function buildDocumentInfoSection(
   const hiddenSet = new Set(options?.hiddenFields ?? []);
   const layout = rawLayout.filter((key) => !hiddenSet.has(key));
 
-  const fieldMap = new Map<string, AbstractDataField>();
+  const fieldMap = new Map<string, DeepReadonly<AbstractDataField>>();
   for (const field of dataSchema.fields) {
     fieldMap.set(field.key, field);
   }

@@ -23,6 +23,7 @@ import { GoogleDriveClient } from '../src/infrastructure/drive/drive-client';
 import { GoogleDocsClient, type GoogleDocsClientOptions } from '../src/infrastructure/docs';
 import { GoogleSheetsClient, type GoogleSheetsClientOptions } from '../src/infrastructure/sheets';
 import { AppManifestProvider } from '../src/infrastructure/manifest/app-manifest-provider';
+import { ManifestUiAdapter } from '../src/features/schema-driven-ui/adapters/manifest.adapter';
 import { getDocumentInfoWidgetName } from '../src/features/schema-driven-ui/blocks/document-info';
 import {
   getDocumentSpaceWidgetName,
@@ -615,6 +616,99 @@ describe('App integration tests', () => {
         expect(capturedInitializeSpy).toHaveBeenCalledTimes(1);
       } finally {
         wiringSpy.mockRestore();
+      }
+    });
+
+    it('hydrates SchemaDrivenUi ManifestUiAdapter during app.initialize() (#463)', async () => {
+      const initSpy = vi.spyOn(ManifestUiAdapter.prototype, 'initialize');
+      try {
+        const getRawManifest = vi.fn().mockResolvedValue({
+          documentTypes: ['./types/simple.json'],
+          DocumentSpaceTypes: [
+            {
+              id: 'projects',
+              displayName: 'Projects',
+              spaceSchema: {
+                allowedDocumentTypes: ['simple'],
+                defaultDocumentType: 'simple',
+              },
+              storageConfig: { provider: 'google_drive', fetchMethod: 'shared_drives' },
+            },
+          ],
+        });
+        const readParsedSchema = vi.fn().mockResolvedValue({
+          key: 'simple',
+          name: 'Simple Doc',
+          documentSchema: {
+            fields: [{ key: 'title', name: 'Title', type: 'string' }],
+          },
+          documentUiSchema: {
+            layout: ['title'],
+            fields: {
+              title: { label: 'Title' },
+            },
+          },
+          activities: [],
+        });
+
+        const app = createApp({
+          skipSpaceValidation: true,
+          authVerifier: {
+            verifyToken: vi.fn().mockResolvedValue({
+              isValid: true,
+              payload: { email: 'user@example.com' },
+            }),
+          },
+          storageAdapter: {
+            fetchSpaces: vi.fn().mockResolvedValue([
+              {
+                id: 'space-1',
+                typeId: 'projects',
+                name: 'Harborview',
+                abstractStorageId: 'drive-1',
+              },
+            ]),
+            resolveStorageLocation: vi.fn().mockResolvedValue({
+              provider: 'google_drive',
+              abstractStorageId: 'drive-1',
+            }),
+          },
+          manifestProvider: {
+            getRawManifest,
+            readParsedSchema,
+            getDriveConfig: vi.fn().mockResolvedValue(undefined),
+            getWorkspaceConfig: vi.fn().mockResolvedValue({}),
+            getTemplatesConfig: vi.fn().mockResolvedValue({}),
+          },
+        });
+
+        expect(initSpy).not.toHaveBeenCalled();
+        await app.initialize();
+        expect(initSpy).toHaveBeenCalledTimes(1);
+
+        const res = await app.server.inject({
+          method: 'POST',
+          url: '/workspace/on-form-change',
+          headers: { authorization: 'Bearer valid' },
+          payload: {
+            drive: { selectedItems: [{ id: 'file-1', title: 'Notes.pdf' }] },
+            commonEventObject: {
+              hostApp: 'DRIVE',
+              parameters: { action: 'onFormChange' },
+              formInputs: {
+                SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
+                [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Harborview'] } },
+                [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['simple'] } },
+              },
+            },
+          },
+        });
+
+        expect(res.statusCode).toBe(200);
+        // Second call during request should not re-trigger initialize()
+        expect(initSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        initSpy.mockRestore();
       }
     });
 

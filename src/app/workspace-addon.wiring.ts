@@ -22,7 +22,11 @@ import {
   type DocumentSpaceServiceFactory,
   type SchemaDrivenUiServiceFactory,
 } from './ui-process-manager.wiring';
-import { createSchemaDrivenUiWiring } from './schema-driven-ui.wiring';
+import {
+  createManifestUiAdapter,
+  createSchemaDrivenUiWiring,
+} from './schema-driven-ui.wiring';
+import type { ManifestUiAdapter } from '../features/schema-driven-ui/adapters';
 import {
   createLookupOptionsWiring,
   type LookupOptionsWiring,
@@ -64,6 +68,7 @@ export interface WorkspaceAddonWiringOptions {
   createDocumentService?: DocumentServiceFactory | undefined;
   documentSpaceService?: DocumentSpaceService | undefined;
   createDocumentSpaceService?: DocumentSpaceServiceFactory | undefined;
+  manifestAdapter?: ManifestUiAdapter | undefined;
   createSchemaDrivenUiService?: SchemaDrivenUiServiceFactory | undefined;
   authVerifier?: WorkspaceAuthVerifierPort | undefined;
   configProvider?: (WorkspaceConfigProviderPort & Partial<AppConfigurationProviderPort>) | undefined;
@@ -293,6 +298,8 @@ export function wireWorkspaceAddonRoutes(
             })
         : undefined;
 
+    const manifestAdapter = options.manifestAdapter ?? createManifestUiAdapter(manifestProvider);
+
     let createSchemaDrivenUiService = options.createSchemaDrivenUiService;
     if (!createSchemaDrivenUiService) {
       createSchemaDrivenUiService = (context: WorkspaceExecutionContext) => {
@@ -302,6 +309,7 @@ export function wireWorkspaceAddonRoutes(
           : undefined;
         return createSchemaDrivenUiWiring({
           manifestProvider,
+          manifestAdapter,
           optionsFetcher,
           templateEvaluator: sharedTemplateEvaluator,
           ...(uiContextQuery !== undefined ? { uiContextQuery } : {}),
