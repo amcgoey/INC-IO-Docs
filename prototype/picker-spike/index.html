@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>INC-IO Picker Feasibility Spike (PROTOTYPE)</title>
+  <style>
+    :root {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      color: #1f2937;
+      background: #f9fafb;
+    }
+    body {
+      max-width: 760px;
+      margin: 24px auto;
+      padding: 0 16px 40px;
+    }
+    .banner {
+      background: #fef3c7;
+      border: 1px solid #f59e0b;
+      color: #92400e;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      margin-bottom: 16px;
+    }
+    h1 {
+      font-size: 20px;
+      margin: 0 0 12px;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      padding: 14px 16px;
+      margin-bottom: 14px;
+    }
+    .kv {
+      display: grid;
+      grid-template-columns: 120px 1fr;
+      gap: 6px 12px;
+      font-size: 13px;
+    }
+    .kv dt {
+      font-weight: 600;
+      color: #4b5563;
+    }
+    .kv dd {
+      margin: 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      word-break: break-all;
+    }
+    .controls {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 14px;
+    }
+    label.inline {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    select {
+      padding: 4px 8px;
+      font-size: 13px;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 12px;
+    }
+    button {
+      cursor: pointer;
+      border: none;
+      border-radius: 6px;
+      padding: 10px 16px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    button.primary {
+      background: #2563eb;
+      color: #ffffff;
+    }
+    button.primary:disabled {
+      background: #93c5fd;
+      cursor: not-allowed;
+    }
+    button.secondary {
+      background: #e5e7eb;
+      color: #111827;
+    }
+    #log {
+      background: #111827;
+      color: #e5e7eb;
+      padding: 12px;
+      border-radius: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 360px;
+      overflow-y: auto;
+    }
+  </style>
+</head>
+<body>
+  <div class="banner">
+    <strong>PROTOTYPE SPIKE (#489):</strong> Throwaway Google Picker + GIS + Drive handoff test page.
+  </div>
+
+  <h1>Google Picker Overlay Spike</h1>
+
+  <div class="card">
+    <dl class="kv">
+      <dt>Origin</dt>
+      <dd id="val-origin"></dd>
+      <dt>login_hint</dt>
+      <dd id="val-login-hint"></dd>
+      <dt>host</dt>
+      <dd id="val-host"></dd>
+      <dt>nonce</dt>
+      <dd id="val-nonce"></dd>
+      <dt>Picker API</dt>
+      <dd id="val-picker-ready">Loading...</dd>
+      <dt>GIS Client</dt>
+      <dd id="val-gis-ready">Loading...</dd>
+    </dl>
+  </div>
+
+  <div class="card">
+    <div class="controls">
+      <label class="inline">
+        <span>OAuth Scope:</span>
+        <select id="opt-scope">
+          <option value="https://www.googleapis.com/auth/drive.file" selected>drive.file (least privilege)</option>
+          <option value="https://www.googleapis.com/auth/drive">drive (full Drive)</option>
+        </select>
+      </label>
+
+      <label class="inline">
+        <span>GIS prompt:</span>
+        <select id="opt-prompt">
+          <option value="" selected>"" (empty string — skip chooser with login_hint)</option>
+          <option value="none">"none" (silent — error if unconsented)</option>
+          <option value="__OMIT__">(omit prompt option)</option>
+        </select>
+      </label>
+
+      <label class="inline">
+        <input type="checkbox" id="opt-autoclose" checked />
+        <span>Auto-close overlay (<code>window.close()</code>) after Drive handoff write succeeds</span>
+      </label>
+    </div>
+
+    <div class="actions">
+      <button id="btn-open-picker" class="primary" type="button">Sign In &amp; Open Google Picker</button>
+      <button id="btn-close" class="secondary" type="button">Close Overlay (window.close())</button>
+    </div>
+  </div>
+
+  <div id="log"></div>
+
+  <script src="config.js"></script>
+  <script>
+    const STAGING_FOLDER_NAME = 'INC-IO-Picker-Spike-PROTOTYPE';
+    const HANDOFF_FILENAME = 'picker-handoff.json';
+
+    const params = new URLSearchParams(window.location.search);
+    const loginHint = params.get('login_hint') || '';
+    const hostApp = params.get('host') || '';
+    const nonce = params.get('nonce') || '';
+
+    document.getElementById('val-origin').textContent = window.location.origin;
+    document.getElementById('val-login-hint').textContent = loginHint || '(none)';
+    document.getElementById('val-host').textContent = hostApp || '(none)';
+    document.getElementById('val-nonce').textContent = nonce || '(none)';
+
+    const logEl = document.getElementById('log');
+    function log(msg, data) {
+      const ts = new Date().toISOString();
+      const line = data !== undefined
+        ? `[${ts}] ${msg}\n${JSON.stringify(data, null, 2)}`
+        : `[${ts}] ${msg}`;
+      logEl.textContent += line + '\n';
+      logEl.scrollTop = logEl.scrollHeight;
+      console.log(msg, data ?? '');
+    }
+
+    let pickerApiLoaded = false;
+    let gisLoaded = false;
+
+    function onGapiLoaded() {
+      gapi.load('picker', () => {
+        pickerApiLoaded = true;
+        document.getElementById('val-picker-ready').textContent = 'Ready';
+        log('gapi picker library loaded.');
+      });
+    }
+
+    function onGisLoaded() {
+      gisLoaded = true;
+      document.getElementById('val-gis-ready').textContent = 'Ready';
+      log('GIS client library loaded.');
+    }
+
+    function getConfig() {
+      const cfg = window.PICKER_SPIKE_CONFIG || {};
+      if (!cfg.appId || !cfg.apiKey || !cfg.clientId) {
+        throw new Error('Missing window.PICKER_SPIKE_CONFIG (appId, apiKey, clientId).');
+      }
+      return cfg;
+    }
+
+    async function driveFetch(url, accessToken, options = {}) {
+      const res = await fetch(url, {
+        ...options,
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          ...(options.headers || {}),
+        },
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`Drive API ${res.status} ${res.statusText}: ${text}`);
+      }
+      return res.json();
+    }
+
+    async function ensureStagingFolder(accessToken) {
+      const q = `name='${STAGING_FOLDER_NAME}' and mimeType='application/vnd.google-apps.folder' and trashed=false`;
+      const searchUrl = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name)&spaces=drive`;
+      const listRes = await driveFetch(searchUrl, accessToken);
+      if (listRes.files && listRes.files.length > 0) {
+        log(`Found existing staging folder: ${listRes.files[0].id}`);
+        return listRes.files[0].id;
+      }
+
+      const createRes = await driveFetch('https://www.googleapis.com/drive/v3/files?fields=id,name', accessToken, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: STAGING_FOLDER_NAME,
+          mimeType: 'application/vnd.google-apps.folder',
+        }),
+      });
+      log(`Created staging folder: ${createRes.id}`);
+      return createRes.id;
+    }
+
+    async function writeHandoffFile(accessToken, stagingFolderId, payload) {
+      const q = `name='${HANDOFF_FILENAME}' and '${stagingFolderId}' in parents and trashed=false`;
+      const searchUrl = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name)&spaces=drive`;
+      const listRes = await driveFetch(searchUrl, accessToken);
+      const existingId = listRes.files && listRes.files.length > 0 ? listRes.files[0].id : null;
+
+      const boundary = '-------picker_spike_boundary_' + Date.now();
+      const metadata = existingId
+        ? { name: HANDOFF_FILENAME, mimeType: 'application/json' }
+        : { name: HANDOFF_FILENAME, mimeType: 'application/json', parents: [stagingFolderId] };
+
+      const multipartBody =
+        `--${boundary}\r\n` +
+        `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+        `${JSON.stringify(metadata)}\r\n` +
+        `--${boundary}\r\n` +
+        `Content-Type: application/json; charset=UTF-8\r\n\r\n` +
+        `${JSON.stringify(payload, null, 2)}\r\n` +
+        `--${boundary}--`;
+
+      const uploadUrl = existingId
+        ? `https://www.googleapis.com/upload/drive/v3/files/${existingId}?uploadType=multipart&fields=id,name,modifiedTime`
+        : `https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,modifiedTime`;
+
+      const method = existingId ? 'PATCH' : 'POST';
+      const result = await driveFetch(uploadUrl, accessToken, {
+        method,
+        headers: {
+          'Content-Type': `multipart/related; boundary=${boundary}`,
+        },
+        body: multipartBody,
+      });
+
+      log(`Handoff file ${existingId ? 'PATCHed' : 'POSTed'} successfully:`, result);
+      return result;
+    }
+
+    function openPicker(accessToken, stagingFolderId, selectedScope) {
+      const cfg = getConfig();
+
+      const myDriveView = new google.picker.DocsView(google.picker.ViewId.DOCS)
+        .setIncludeFolders(true)
+        .setSelectFolderEnabled(true);
+
+      const sharedDrivesView = new google.picker.DocsView(google.picker.ViewId.DOCS)
+        .setEnableDrives(true)
+        .setIncludeFolders(true)
+        .setSelectFolderEnabled(true);
+
+      const uploadView = new google.picker.DocsUploadView()
+        .setParent(stagingFolderId);
+
+      const picker = new google.picker.PickerBuilder()
+        .addView(myDriveView)
+        .addView(sharedDrivesView)
+        .addView(uploadView)
+        .enableFeature(google.picker.Feature.MULTISELECT_ENABLED)
+        .setOAuthToken(accessToken)
+        .setDeveloperKey(cfg.apiKey)
+        .setAppId(cfg.appId)
+        .setOrigin(window.location.origin)
+        .setCallback(async (data) => {
+          log(`Picker callback action: ${data.action}`);
+          if (data.action === google.picker.Action.PICKED) {
+            const docs = (data.docs || []).map((doc) => ({
+              id: doc.id,
+              name: doc.name,
+              mimeType: doc.mimeType,
+              url: doc.url,
+              sizeBytes: doc.sizeBytes ?? null,
+              hasSizeBytes: Object.prototype.hasOwnProperty.call(doc, 'sizeBytes') && doc.sizeBytes !== undefined,
+              parentId: doc.parentId ?? null,
+            }));
+
+            for (const d of docs) {
+              log(`Picked/Uploaded item "${d.name}" (${d.id}) | sizeBytes=${d.hasSizeBytes ? d.sizeBytes : 'OMITTED'}`, d);
+            }
+
+            try {
+              const payload = {
+                timestamp: new Date().toISOString(),
+                host: hostApp || 'unknown',
+                nonce: nonce || null,
+                scope: selectedScope,
+                stagingFolderId,
+                docs,
+              };
+              await writeHandoffFile(accessToken, stagingFolderId, payload);
+
+              if (document.getElementById('opt-autoclose').checked) {
+                log('Auto-close enabled. Calling window.close()...');
+                window.close();
+              }
+            } catch (err) {
+              log(`ERROR writing handoff file: ${err.message}`);
+            }
+          } else if (data.action === google.picker.Action.CANCEL) {
+            log('User cancelled Google Picker.');
+          }
+        })
+        .build();
+
+      picker.setVisible(true);
+    }
+
+    document.getElementById('btn-close').addEventListener('click', () => {
+      log('Manual window.close() triggered.');
+      window.close();
+    });
+
+    document.getElementById('btn-open-picker').addEventListener('click', () => {
+      try {
+        const cfg = getConfig();
+        if (!gisLoaded || !window.google?.accounts?.oauth2) {
+          log('ERROR: GIS library not loaded yet.');
+          return;
+        }
+        if (!pickerApiLoaded || !window.google?.picker) {
+          log('ERROR: gapi picker library not loaded yet.');
+          return;
+        }
+
+        const selectedScope = document.getElementById('opt-scope').value;
+        const promptMode = document.getElementById('opt-prompt').value;
+
+        log(`Requesting access token synchronously (scope=${selectedScope}, prompt=${promptMode === '__OMIT__' ? '(omit)' : JSON.stringify(promptMode)}, login_hint=${loginHint || '(none)'})...`);
+
+        const tokenClient = google.accounts.oauth2.initTokenClient({
+          client_id: cfg.clientId,
+          scope: selectedScope,
+          hint: loginHint || undefined,
+          callback: async (tokenResponse) => {
+            if (tokenResponse.error) {
+              log('GIS token error:', tokenResponse);
+              return;
+            }
+            log('GIS access token received.', {
+              scope: tokenResponse.scope,
+              expires_in: tokenResponse.expires_in,
+              token_type: tokenResponse.token_type,
+            });
+
+            try {
+              const stagingFolderId = await ensureStagingFolder(tokenResponse.access_token);
+              openPicker(tokenResponse.access_token, stagingFolderId, selectedScope);
+            } catch (err) {
+              log(`ERROR preparing Picker: ${err.message}`);
+            }
+          },
+          error_callback: (err) => {
+            log('GIS error_callback:', err);
+          },
+        });
+
+        if (promptMode === '__OMIT__') {
+          tokenClient.requestAccessToken();
+        } else {
+          tokenClient.requestAccessToken({ prompt: promptMode });
+        }
+      } catch (err) {
+        log(`ERROR: ${err.message}`);
+      }
+    });
+  </script>
+  <script async defer src="https://apis.google.com/js/api.js" onload="onGapiLoaded()"></script>
+  <script async defer src="https://accounts.google.com/gsi/client" onload="onGisLoaded()"></script>
+</body>
+</html>

@@ -54,3 +54,7 @@ scratch/
 # Generated deployment manifest
 infra/deployment.json
 
+# Throwaway picker spike secrets & ephemeral manifest
+prototype/picker-spike/config.js
+prototype/picker-spike/deployment.spike.json
+
