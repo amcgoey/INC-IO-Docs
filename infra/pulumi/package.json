@@ -10,7 +10,7 @@
     "build": "tsc"
   },
   "dependencies": {
-    "@pulumi/gcp": "^10.2.2",
+    "@pulumi/gcp": "^10.6.0",
     "@pulumi/pulumi": "^3.274.1"
   },
   "devDependencies": {
