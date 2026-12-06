@@ -24,7 +24,10 @@ import {
   type UiProcessExecutionFileLocator,
   type UiProcessExecutionLogWrite,
   type UiProcessExecutionStepResult,
+  type PickerHandoffPort,
 } from '../features/ui-process-manager';
+import { DrivePickerHandoffAdapter } from '../features/ui-process-manager/adapters/drive-picker-handoff.adapter';
+import { GoogleDriveClient } from '../infrastructure/drive/drive-client';
 import type { WorkspaceExecutionContext } from '../infrastructure/workspace-addon/context';
 import {
   createSchemaDrivenUiWiring,
@@ -36,6 +39,7 @@ import type {
   UiViewColor,
   UiViewOnClick,
   UiViewOpenLink,
+  UiViewPickerLaunch,
 } from '../features/schema-driven-ui/domain';
 import {
   translateUiViewToNavigationAction,
@@ -55,7 +59,6 @@ import type {
   UiContextQueryPort,
   DocumentExecutionOutcome as SchemaDrivenDocumentExecutionOutcome,
 } from '../features/schema-driven-ui/ports';
-import type { GoogleDriveClient } from '../infrastructure/drive/drive-client';
 import { GoogleGmailClient } from '../infrastructure/gmail/gmail-client';
 import type { CacheSession } from '../infrastructure/cache/cache-session';
 import { createGmailPortForToken } from '../features/ui-process-manager/adapters/google-gmail.adapter';
@@ -229,6 +232,7 @@ function toDocumentSourceFiles(
   }
   return sourceFiles.map((file) => ({
     id: file.id,
+    origin: file.origin,
     ...(file.name !== undefined ? { name: file.name } : {}),
     ...(file.mimeType !== undefined ? { mimeType: file.mimeType } : {}),
     ...(file.content !== undefined ? { content: file.content } : {}),
@@ -290,6 +294,84 @@ function mapUiAction(
   };
 }
 
+export interface PickerConfig {
+  pickerUrl: string;
+  pickerEnv: 'dev' | 'prod';
+}
+
+export interface PickerConfigInput {
+  pickerConfig?: PickerConfig | undefined;
+  pickerUrl?: string | undefined;
+  pickerEnv?: string | undefined;
+}
+
+export function resolvePickerConfig(
+  input?: PickerConfigInput,
+  options?: { requireInProduction?: boolean | undefined }
+): PickerConfig | undefined {
+  const rawUrl =
+    input?.pickerConfig !== undefined
+      ? input.pickerConfig.pickerUrl
+      : input?.pickerUrl !== undefined
+        ? input.pickerUrl
+        : process.env.PICKER_URL;
+  const rawEnv =
+    input?.pickerConfig !== undefined
+      ? input.pickerConfig.pickerEnv
+      : input?.pickerEnv !== undefined
+        ? input.pickerEnv
+        : process.env.PICKER_ENV;
+
+  const trimmedUrl = rawUrl?.trim();
+  const trimmedEnv = rawEnv?.trim();
+  const hasUrl = trimmedUrl !== undefined && trimmedUrl.length > 0;
+  const hasEnv = trimmedEnv !== undefined && trimmedEnv.length > 0;
+
+  if (!hasUrl && !hasEnv) {
+    if (options?.requireInProduction && process.env.NODE_ENV === 'production') {
+      throw new Error('PICKER_URL and PICKER_ENV must be configured in production.');
+    }
+    return undefined;
+  }
+
+  if (hasUrl !== hasEnv) {
+    throw new Error(
+      'PICKER_URL and PICKER_ENV must both be configured when enabling Picker (only one was set).'
+    );
+  }
+
+  const normalizedUrl = trimmedUrl!.replace(/\/+$/, '');
+  if (!/^https:\/\/\S+$/.test(normalizedUrl)) {
+    throw new Error(
+      `PICKER_URL must be a valid HTTPS URL starting with "https://", received: "${rawUrl}"`
+    );
+  }
+  try {
+    const parsed = new URL(normalizedUrl);
+    if (parsed.protocol !== 'https:' || !parsed.hostname) {
+      throw new Error('Invalid HTTPS URL');
+    }
+  } catch {
+    throw new Error(
+      `PICKER_URL must be a valid HTTPS URL starting with "https://", received: "${rawUrl}"`
+    );
+  }
+
+  if (trimmedEnv !== 'dev' && trimmedEnv !== 'prod') {
+    throw new Error(`Invalid PICKER_ENV "${rawEnv}": expected "dev" or "prod".`);
+  }
+
+  return {
+    pickerUrl: normalizedUrl,
+    pickerEnv: trimmedEnv,
+  };
+}
+
+export interface UiViewPickerContext {
+  pickerConfig?: PickerConfig | undefined;
+  userEmail?: string | undefined;
+}
+
 function mapUiOpenLink(openLink: UiViewOpenLink): UiOpenLink {
   return {
     openLink: {
@@ -300,15 +382,43 @@ function mapUiOpenLink(openLink: UiViewOpenLink): UiOpenLink {
   };
 }
 
+function mapUiPickerLaunch(
+  pickerLaunch: UiViewPickerLaunch,
+  pickerContext: UiViewPickerContext | undefined
+): UiOpenLink {
+  if (!pickerContext?.pickerConfig) {
+    throw new Error('Cannot map pickerLaunch onClick without pickerConfig');
+  }
+  const normalizedBase = pickerContext.pickerConfig.pickerUrl.replace(/\/+$/, '');
+  const url = new URL(`${normalizedBase}/`);
+  url.searchParams.set('contextKey', pickerLaunch.pickerLaunch.contextKey);
+  url.searchParams.set('host', pickerLaunch.pickerLaunch.host);
+  const loginHint = pickerContext.userEmail?.trim();
+  if (loginHint) {
+    url.searchParams.set('loginHint', loginHint);
+  }
+  return {
+    openLink: {
+      url: url.toString(),
+      openAs: 'OVERLAY',
+      onClose: 'RELOAD',
+    },
+  };
+}
+
 function mapUiOnClick(
   onClick: UiViewOnClick | undefined,
-  baseUrl?: string | undefined
+  baseUrl?: string | undefined,
+  pickerContext?: UiViewPickerContext | undefined
 ): UiOnClick | undefined {
   if (!onClick) {
     return undefined;
   }
   if ('openLink' in onClick) {
     return mapUiOpenLink(onClick);
+  }
+  if ('pickerLaunch' in onClick) {
+    return mapUiPickerLaunch(onClick, pickerContext);
   }
   return mapUiAction(onClick, baseUrl);
 }
@@ -322,8 +432,12 @@ function mapUiColor(color: UiViewColor): UiColor {
   };
 }
 
-function mapUiButton(btn: UiViewButton, baseUrl?: string | undefined): UiButton {
-  const mappedOnClick = mapUiOnClick(btn.onClick, baseUrl);
+function mapUiButton(
+  btn: UiViewButton,
+  baseUrl?: string | undefined,
+  pickerContext?: UiViewPickerContext | undefined
+): UiButton {
+  const mappedOnClick = mapUiOnClick(btn.onClick, baseUrl, pickerContext);
   return {
     text: btn.text,
     ...(mappedOnClick !== undefined ? { onClick: mappedOnClick } : {}),
@@ -332,7 +446,11 @@ function mapUiButton(btn: UiViewButton, baseUrl?: string | undefined): UiButton 
   };
 }
 
-export function mapUiViewToWorkspaceUiView(view: UiView, baseUrl?: string | undefined): WorkspaceUiView {
+export function mapUiViewToWorkspaceUiView(
+  view: UiView,
+  baseUrl?: string | undefined,
+  pickerContext?: UiViewPickerContext | undefined
+): WorkspaceUiView {
   return {
     ...(view.id !== undefined ? { id: view.id } : {}),
     ...(view.header !== undefined
@@ -399,20 +517,20 @@ export function mapUiViewToWorkspaceUiView(view: UiView, baseUrl?: string | unde
           if (widget.buttonList) {
             return {
               buttonList: {
-                buttons: widget.buttonList.buttons.map((btn) => mapUiButton(btn, baseUrl)),
+                buttons: widget.buttonList.buttons.map((btn) => mapUiButton(btn, baseUrl, pickerContext)),
               },
             };
           }
           if (widget.decoratedText) {
             const dt = widget.decoratedText;
-            const mappedOnClick = mapUiOnClick(dt.onClick, baseUrl);
+            const mappedOnClick = mapUiOnClick(dt.onClick, baseUrl, pickerContext);
             return {
               decoratedText: {
                 text: dt.text,
                 ...(dt.topLabel !== undefined ? { topLabel: dt.topLabel } : {}),
                 ...(dt.wrapText !== undefined ? { wrapText: dt.wrapText } : {}),
                 ...(dt.bottomLabel !== undefined ? { bottomLabel: dt.bottomLabel } : {}),
-                ...(dt.button !== undefined ? { button: mapUiButton(dt.button, baseUrl) } : {}),
+                ...(dt.button !== undefined ? { button: mapUiButton(dt.button, baseUrl, pickerContext) } : {}),
                 ...(mappedOnClick !== undefined ? { onClick: mappedOnClick } : {}),
               },
             };
@@ -480,6 +598,8 @@ export interface UiProcessManagerWiringOptions {
     | ((context: WorkspaceExecutionContext) => { invalidate(scope?: { spaceId?: string | undefined }): void })
     | undefined;
   templateEvaluator?: unknown;
+  pickerConfig?: PickerConfig | undefined;
+  pickerHandoffPort?: PickerHandoffPort | undefined;
 }
 
 export type UiProcessOrchestratorResolver = (
@@ -497,7 +617,8 @@ export interface RequestScopedUiWrapper {
 
 export function createUiProcessRequestWrapper(
   orchestrator: UiProcessOrchestratorPort | UiProcessOrchestratorResolver,
-  schemaDrivenUiService: SchemaDrivenUiService | SchemaDrivenUiServiceResolver
+  schemaDrivenUiService: SchemaDrivenUiService | SchemaDrivenUiServiceResolver,
+  pickerConfig?: PickerConfig | undefined
 ): RequestScopedUiWrapper {
   const handler = async (context: WorkspaceExecutionContext): Promise<unknown> => {
     const orchestratorInstance =
@@ -533,6 +654,10 @@ export function createUiProcessRequestWrapper(
       ...(intent.formData !== undefined ? { formData: intent.formData } : {}),
       ...(intent.hiddenFields !== undefined ? { hiddenFields: intent.hiddenFields } : {}),
       ...(intent.lockedFields !== undefined ? { lockedFields: intent.lockedFields } : {}),
+      ...(pickerConfig !== undefined && intent.pickerLaunch !== undefined
+        ? { pickerLaunch: intent.pickerLaunch }
+        : {}),
+      ...(intent.pickedFiles !== undefined ? { pickedFiles: intent.pickedFiles } : {}),
       ...(intent.executionOutcome !== undefined
         ? { executionOutcome: mapUiProcessExecutionOutcomeToSchemaDrivenOutcome(intent.executionOutcome) }
         : {}),
@@ -545,9 +670,6 @@ export function createUiProcessRequestWrapper(
               ...(intent.selectionState.files !== undefined
                 ? { files: mapSelectionItems(intent.selectionState.files) }
                 : {}),
-              ...(intent.selectionState.fileSources !== undefined
-                ? { fileSources: mapSelectionItems(intent.selectionState.fileSources) }
-                : {}),
               ...(intent.selectionState.threadMessages !== undefined
                 ? { threadMessages: mapSelectionItems(intent.selectionState.threadMessages) }
                 : {}),
@@ -556,7 +678,10 @@ export function createUiProcessRequestWrapper(
         : {}),
     });
 
-    const mappedView = mapUiViewToWorkspaceUiView(view, context.baseUrl);
+    const mappedView = mapUiViewToWorkspaceUiView(view, context.baseUrl, {
+      ...(pickerConfig !== undefined ? { pickerConfig } : {}),
+      ...(context.userEmail !== undefined ? { userEmail: context.userEmail } : {}),
+    });
     if (intent.popToRoot || intent.isUpdateCard) {
       return translateUiViewToUpdateCardAction(mappedView, intent.notification, {
         ...(intent.popToRoot ? { popToRoot: true } : {}),
@@ -697,6 +822,24 @@ export function createUiProcessManagerWiring(
     }
 
     const token = context.userOAuthToken ?? context.gmail?.accessToken;
+    const rawDriveToken =
+      'driveUserOAuthToken' in context
+        ? context.driveUserOAuthToken
+        : context.userOAuthToken && context.userOAuthToken !== context.gmail?.accessToken
+          ? context.userOAuthToken
+          : undefined;
+    const driveUserOAuthToken =
+      typeof rawDriveToken === 'string' && rawDriveToken.trim().length > 0
+        ? rawDriveToken.trim()
+        : undefined;
+    const reqPickerHandoffPort: PickerHandoffPort | undefined =
+      options.pickerHandoffPort ??
+      (options.pickerConfig && driveUserOAuthToken
+        ? new DrivePickerHandoffAdapter({
+            driveClient: new GoogleDriveClient({ auth: driveUserOAuthToken }),
+            env: options.pickerConfig.pickerEnv,
+          })
+        : undefined);
     const cacheSession = options.getCacheSession ? options.getCacheSession(context) : undefined;
     let baseGmailPort: UiProcessGmailPort;
     if (options.gmailPort) {
@@ -720,6 +863,7 @@ export function createUiProcessManagerWiring(
       !options.createDocumentLogPort &&
       !options.getLookupOptionsInvalidator &&
       !options.getCacheSession &&
+      !reqPickerHandoffPort &&
       !token
     ) {
       return orchestrator;
@@ -823,6 +967,9 @@ export function createUiProcessManagerWiring(
       ...(reqLockedFieldsResolver !== undefined
         ? { lockedFieldsResolver: reqLockedFieldsResolver }
         : {}),
+      ...(reqPickerHandoffPort !== undefined
+        ? { pickerHandoffPort: reqPickerHandoffPort }
+        : {}),
       ...(lookupInvalidator !== undefined
         ? { onLogCopied: (spaceId: string) => lookupInvalidator.invalidate({ spaceId }) }
         : {}),
@@ -844,7 +991,8 @@ export function createUiProcessManagerWiring(
 
   const requestScopedWrapper = createUiProcessRequestWrapper(
     orchestratorResolver,
-    schemaDrivenUiOrResolver
+    schemaDrivenUiOrResolver,
+    options.pickerConfig
   );
 
   return {

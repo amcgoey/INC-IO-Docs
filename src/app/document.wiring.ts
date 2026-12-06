@@ -218,12 +218,14 @@ export function createDocumentServiceFactory(
       context.sourceFiles !== undefined
         ? context.sourceFiles.map((file) => ({
             id: file.id,
+            origin: file.origin,
             ...(file.name !== undefined ? { name: file.name } : {}),
             ...(file.mimeType !== undefined ? { mimeType: file.mimeType } : {}),
             ...(file.content !== undefined ? { content: file.content } : {}),
           }))
         : context.selectedItems?.map((item) => ({
             id: item.id,
+            origin: 'drive' as const,
             ...(item.title !== undefined ? { name: item.title } : {}),
             ...(item.mimeType !== undefined ? { mimeType: item.mimeType } : {}),
           }));
@@ -248,23 +250,14 @@ export function createDocumentServiceFactory(
     );
 
     let sourceFileHydrator: GmailSourceFileHydratorAdapter | undefined;
-    let isFileSourceEmailAttachments: boolean | undefined;
     if (hasGmailContext) {
       const auth = context.userOAuthToken ?? context.gmail?.accessToken;
       const messageId = context.gmail?.messageId;
-      const selectFileSource =
-        (context.formData?.SelectFileSource as string | undefined) ??
-        context.parameters?.SelectFileSource;
-      isFileSourceEmailAttachments =
-        selectFileSource !== undefined
-          ? selectFileSource === 'Email Attachments'
-          : true;
 
       const gmailClient = options.gmailClient ?? new GoogleGmailClient();
       sourceFileHydrator = new GmailSourceFileHydratorAdapter(gmailClient, {
         auth,
         messageId,
-        isFileSourceEmailAttachments,
         pdfProcessor,
       });
     }
@@ -274,7 +267,6 @@ export function createDocumentServiceFactory(
       primaryTargetId,
       sourceFiles,
       sourceFileHydrator,
-      isFileSourceEmailAttachments,
     });
 
     const contentActivityHandler = createDocumentContentHandler({
@@ -356,7 +348,6 @@ export function createDocumentServiceFactory(
       validationMessageFormatter,
       context.selectedLogId,
       driveService,
-      isFileSourceEmailAttachments === true,
       optionTablePort,
       templateRegistry
     );
@@ -576,7 +567,6 @@ export function wireDocumentServicesAndRoutes(
       validationMessageFormatter,
       undefined,
       driveService,
-      undefined,
       singletonLookups.optionTablePort,
       templateRegistry
     );
@@ -630,7 +620,6 @@ export function wireDocumentServicesAndRoutes(
           validationMessageFormatter,
           undefined,
           reqDriveService,
-          undefined,
           reqLookups.optionTablePort,
           templateRegistry
         );

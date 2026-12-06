@@ -508,6 +508,7 @@ export interface DriveServicePort {
     stream: ReadableStream<Uint8Array>,
     saveOptions: DriveContentSaveOptions
   ): Promise<DriveFileResult>;
+  trash?(fileId: string): Promise<void>;
 }
 
 export const PrimaryTargetIdSchema = Type.String({

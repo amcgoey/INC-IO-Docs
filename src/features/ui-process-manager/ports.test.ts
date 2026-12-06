@@ -10,15 +10,11 @@ import {
   UiProcessEventContextSchema,
   UiProcessSourceFileDtoSchema,
   SELECT_FILES_KEY,
-  SELECT_FILE_SOURCE_KEY,
-  SELECT_ATTACHMENTS_KEY,
-  INPUT_DRIVE_URL_KEY,
   SAVE_EMAIL_TO_PDF_KEY,
   SELECT_EMAIL_MESSAGE_KEY,
   SELECT_DOCUMENT_LOG_KEY,
   EPHEMERAL_UI_SELECTION_KEYS,
   isSelectionKey,
-  parseGoogleDriveUrl,
   extractSelectFilesSet,
   UiProcessGmailAttachmentDescriptorSchema,
   UiProcessGmailMessageDescriptorSchema,
@@ -31,6 +27,8 @@ import {
   isInCardAction,
   UiProcessCopyDocumentLogResultSchema,
   type UiProcessCopyDocumentLogResult,
+  UiProcessSourceContextItemSchema,
+  UiProcessSourceContextSchema,
 } from './ports';
 
 describe('UI Process Manager Ports & DTOs', () => {
@@ -243,19 +241,27 @@ describe('UI Process Manager Ports & DTOs', () => {
         id: 'file-123',
         name: 'Report.pdf',
         mimeType: 'application/pdf',
+        origin: 'drive',
       };
       expect(Value.Check(UiProcessSourceFileDtoSchema, dto)).toBe(true);
     });
 
-    it('validates a minimal UiProcessSourceFileDto with only id', () => {
-      const dto = { id: 'file-123' };
-      expect(Value.Check(UiProcessSourceFileDtoSchema, dto)).toBe(true);
+    it('validates a minimal UiProcessSourceFileDto with only id and origin', () => {
+      for (const origin of ['drive', 'uploaded', 'gmail-attachment', 'email-pdf'] as const) {
+        expect(Value.Check(UiProcessSourceFileDtoSchema, { id: 'file-123', origin })).toBe(true);
+      }
+    });
+
+    it('rejects UiProcessSourceFileDto missing origin or having invalid origin', () => {
+      expect(Value.Check(UiProcessSourceFileDtoSchema, { id: 'file-123' })).toBe(false);
+      expect(Value.Check(UiProcessSourceFileDtoSchema, { id: 'file-123', origin: 'local' })).toBe(false);
+      expect(Value.Check(UiProcessSourceFileDtoSchema, { id: 'file-123', origin: undefined })).toBe(false);
     });
 
     it('rejects invalid UiProcessSourceFileDto missing id or having invalid types', () => {
-      expect(Value.Check(UiProcessSourceFileDtoSchema, { name: 'Report.pdf' })).toBe(false);
-      expect(Value.Check(UiProcessSourceFileDtoSchema, { id: 123 })).toBe(false);
-      expect(Value.Check(UiProcessSourceFileDtoSchema, { id: 'file-1', mimeType: 999 })).toBe(false);
+      expect(Value.Check(UiProcessSourceFileDtoSchema, { name: 'Report.pdf', origin: 'drive' })).toBe(false);
+      expect(Value.Check(UiProcessSourceFileDtoSchema, { id: 123, origin: 'drive' })).toBe(false);
+      expect(Value.Check(UiProcessSourceFileDtoSchema, { id: 'file-1', mimeType: 999, origin: 'drive' })).toBe(false);
     });
 
     it('validates a UiProcessSourceFileDto with binary content', () => {
@@ -264,6 +270,7 @@ describe('UI Process Manager Ports & DTOs', () => {
         name: 'receipt.pdf',
         mimeType: 'application/pdf',
         content: new Uint8Array([10, 20, 30]),
+        origin: 'gmail-attachment',
       };
       expect(Value.Check(UiProcessSourceFileDtoSchema, dto)).toBe(true);
     });
@@ -272,6 +279,7 @@ describe('UI Process Manager Ports & DTOs', () => {
       const dto = {
         id: 'att-1',
         content: 'not-bytes',
+        origin: 'gmail-attachment',
       };
       expect(Value.Check(UiProcessSourceFileDtoSchema, dto)).toBe(false);
     });
@@ -318,17 +326,13 @@ describe('UI Process Manager Ports & DTOs', () => {
   describe('Re-exported Ephemeral Keys & Selection Utilities', () => {
     it('re-exports ephemeral selection keys and sets from domain', () => {
       expect(SELECT_FILES_KEY).toBe('SelectFiles');
-      expect(SELECT_FILE_SOURCE_KEY).toBe('SelectFileSource');
-      expect(SELECT_ATTACHMENTS_KEY).toBe('SelectAttachments');
-      expect(INPUT_DRIVE_URL_KEY).toBe('InputDriveURL');
       expect(SAVE_EMAIL_TO_PDF_KEY).toBe('SaveEmailToPdf');
       expect(SELECT_EMAIL_MESSAGE_KEY).toBe('SelectEmailMessage');
       expect(SELECT_DOCUMENT_LOG_KEY).toBe('SelectDocumentLog');
       expect(EPHEMERAL_UI_SELECTION_KEYS).toBeInstanceOf(Set);
-      expect(EPHEMERAL_UI_SELECTION_KEYS.size).toBe(7);
+      expect(EPHEMERAL_UI_SELECTION_KEYS.size).toBe(4);
       expect(EPHEMERAL_UI_SELECTION_KEYS.has(SELECT_DOCUMENT_LOG_KEY)).toBe(true);
       expect(typeof isSelectionKey).toBe('function');
-      expect(typeof parseGoogleDriveUrl).toBe('function');
       expect(typeof extractSelectFilesSet).toBe('function');
     });
 
@@ -472,6 +476,35 @@ describe('UI Process Manager Ports & DTOs', () => {
           folderPath: '1 Admin',
         })
       ).toBe(false);
+    });
+  });
+
+  describe('UiProcessSourceContextItemSchema and UiProcessSourceContextSchema', () => {
+    it('requires origin on UiProcessSourceContextItemSchema and omits isDriveUrl on UiProcessSourceContextSchema', () => {
+      for (const validOrigin of ['drive', 'uploaded', 'gmail-attachment', 'email-pdf'] as const) {
+        expect(
+          Value.Check(UiProcessSourceContextItemSchema, {
+            id: 'item-1',
+            origin: validOrigin,
+          })
+        ).toBe(true);
+      }
+
+      expect(
+        Value.Check(UiProcessSourceContextItemSchema, {
+          id: 'item-1',
+          name: 'MissingOrigin.pdf',
+        })
+      ).toBe(false);
+
+      expect(
+        Value.Check(UiProcessSourceContextItemSchema, {
+          id: 'item-1',
+          origin: 'invalid-origin',
+        })
+      ).toBe(false);
+
+      expect('isDriveUrl' in UiProcessSourceContextSchema.properties).toBe(false);
     });
   });
 });

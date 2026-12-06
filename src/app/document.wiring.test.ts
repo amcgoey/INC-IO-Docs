@@ -186,10 +186,7 @@ describe('document.wiring', () => {
           messageId: 'msg-test-123',
           accessToken: 'ya29.gmail-token',
         },
-        formData: {
-          SelectFileSource: 'Email Attachments',
-        },
-        sourceFiles: [{ id: 'att-1', name: 'Invoice.pdf' }],
+        sourceFiles: [{ id: 'att-1', name: 'Invoice.pdf', origin: 'gmail-attachment' }],
       };
 
       await factory(context);
@@ -230,8 +227,8 @@ describe('document.wiring', () => {
           messageId: 'msg-validation-fail-test',
         },
         sourceFiles: [
-          { id: 'att-1' },
-          { id: 'email-pdf-msg-validation-fail-test' },
+          { id: 'att-1', origin: 'gmail-attachment' },
+          { id: 'email-pdf-msg-validation-fail-test', origin: 'email-pdf' },
         ],
       };
 
@@ -281,7 +278,7 @@ describe('document.wiring', () => {
         await factory({
           hostApp: 'GMAIL',
           gmail: { messageId: 'msg-size-limit' },
-          sourceFiles: [{ id: 'email-pdf-msg-size-limit' }],
+          sourceFiles: [{ id: 'email-pdf-msg-size-limit', origin: 'email-pdf' }],
         });
 
         const hydrator = handlerSpy.mock.calls[0]?.[1]?.sourceFileHydrator as
@@ -290,7 +287,7 @@ describe('document.wiring', () => {
         expect(hydrator).toBeInstanceOf(GmailSourceFileHydratorAdapter);
 
         await expect(
-          hydrator!.hydrate([{ id: 'email-pdf-msg-size-limit' }])
+          hydrator!.hydrate([{ id: 'email-pdf-msg-size-limit', origin: 'email-pdf' }])
         ).rejects.toThrow(/Could not generate the Email PDF/i);
         expect(getMaxInMemoryFileBytes).toHaveBeenCalled();
       } finally {
@@ -757,13 +754,13 @@ describe('document.wiring', () => {
       });
 
       const perReqService = (await factory({
-        sourceFiles: [{ id: 'pdf-wired-1', name: 'Wired.pdf', mimeType: 'application/pdf' }],
+        sourceFiles: [{ id: 'pdf-wired-1', name: 'Wired.pdf', mimeType: 'application/pdf', origin: 'drive' }],
       })) as DocumentService;
 
       const factoryRes = await perReqService.processDocument(
         {
           type: 'insert-data-wiring',
-          sourceFiles: [{ id: 'pdf-wired-1', name: 'Wired.pdf', mimeType: 'application/pdf' }],
+          sourceFiles: [{ id: 'pdf-wired-1', name: 'Wired.pdf', mimeType: 'application/pdf', origin: 'drive' }],
           data: { section: '071200' },
         },
         'onSubmit'
@@ -789,7 +786,7 @@ describe('document.wiring', () => {
       const oversizedRes = await wiredOversizedService.processDocument(
         {
           type: 'insert-data-wiring',
-          sourceFiles: [{ id: 'pdf-wired-1', name: 'Wired.pdf', mimeType: 'application/pdf' }],
+          sourceFiles: [{ id: 'pdf-wired-1', name: 'Wired.pdf', mimeType: 'application/pdf', origin: 'drive' }],
           data: { section: '071200' },
         },
         'onSubmit'
@@ -898,13 +895,13 @@ describe('document.wiring', () => {
       try {
         delete process.env.SUBMITTAL_COVER_SHEET_TEMPLATE_ID;
         const missingEnvService = (await factory({
-          sourceFiles: [{ id: 'pdf-target-379', name: 'Target.pdf', mimeType: 'application/pdf' }],
+          sourceFiles: [{ id: 'pdf-target-379', name: 'Target.pdf', mimeType: 'application/pdf', origin: 'drive' }],
         })) as DocumentService;
 
         const preflightFail = await missingEnvService.processDocument(
           {
             type: 'insert-pages-wiring',
-            sourceFiles: [{ id: 'pdf-target-379', name: 'Target.pdf', mimeType: 'application/pdf' }],
+            sourceFiles: [{ id: 'pdf-target-379', name: 'Target.pdf', mimeType: 'application/pdf', origin: 'drive' }],
             data: { section: '071200', number: '001' },
           },
           'onSubmit'
@@ -917,12 +914,12 @@ describe('document.wiring', () => {
 
         process.env.SUBMITTAL_COVER_SHEET_TEMPLATE_ID = confidentialTemplateId;
         const okService = (await factory({
-          sourceFiles: [{ id: 'pdf-target-379', name: 'Target.pdf', mimeType: 'application/pdf' }],
+          sourceFiles: [{ id: 'pdf-target-379', name: 'Target.pdf', mimeType: 'application/pdf', origin: 'drive' }],
         })) as DocumentService;
         const okRes = await okService.processDocument(
           {
             type: 'insert-pages-wiring',
-            sourceFiles: [{ id: 'pdf-target-379', name: 'Target.pdf', mimeType: 'application/pdf' }],
+            sourceFiles: [{ id: 'pdf-target-379', name: 'Target.pdf', mimeType: 'application/pdf', origin: 'drive' }],
             data: { section: '071200', number: '001' },
           },
           'onSubmit'

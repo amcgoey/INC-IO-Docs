@@ -604,5 +604,65 @@ describe('Workspace Add-on Infrastructure API', () => {
       );
       expect((calls[2]?.[0] as Record<string, unknown>).principalKey).toBe('dev:dev-user-id');
     });
+
+    it('forwards trimmed verified userIdToken email into context.userEmail, falling back to event.userEmail when absent', async () => {
+      const server = createHttpServer();
+      const mockUserIdTokenVerifier: WorkspaceUserIdTokenVerifierPort = {
+        verifyUserIdToken: vi
+          .fn()
+          .mockResolvedValueOnce({
+            isValid: true,
+            sub: 'user-1',
+            email: '  verified@example.com  ',
+          })
+          .mockResolvedValueOnce({
+            isValid: true,
+            sub: 'user-2',
+            email: '   ',
+          })
+          .mockResolvedValueOnce({
+            isValid: true,
+            sub: 'user-3',
+          }),
+      };
+
+      registerWorkspaceAddonRoutes(server, {
+        authVerifier: mockAuthVerifier,
+        userIdTokenVerifier: mockUserIdTokenVerifier,
+        uiOrchestrator: mockUiOrchestrator,
+      });
+
+      await server.inject({
+        method: 'POST',
+        url: '/workspace/homepage',
+        headers: { authorization: 'Bearer valid-token' },
+        payload: {
+          userEmail: 'event@example.com',
+          authorizationEventObject: { userIdToken: 'jwt-1' },
+        },
+      });
+      await server.inject({
+        method: 'POST',
+        url: '/workspace/homepage',
+        headers: { authorization: 'Bearer valid-token' },
+        payload: {
+          userEmail: 'fallback@example.com',
+          authorizationEventObject: { userIdToken: 'jwt-2' },
+        },
+      });
+      await server.inject({
+        method: 'POST',
+        url: '/workspace/homepage',
+        headers: { authorization: 'Bearer valid-token' },
+        payload: {
+          authorizationEventObject: { userIdToken: 'jwt-3' },
+        },
+      });
+
+      const calls = (mockUiOrchestrator.processUiEvent as ReturnType<typeof vi.fn>).mock.calls;
+      expect((calls[0]?.[0] as Record<string, unknown>).userEmail).toBe('verified@example.com');
+      expect((calls[1]?.[0] as Record<string, unknown>).userEmail).toBe('fallback@example.com');
+      expect((calls[2]?.[0] as Record<string, unknown>).userEmail).toBeUndefined();
+    });
   });
 });

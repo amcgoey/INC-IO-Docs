@@ -60,6 +60,7 @@ const workspaceRequestHeadersValidator = compileValidator(WorkspaceRequestHeader
 
 export interface WorkspaceExecutionContext {
   userOAuthToken?: string | undefined;
+  driveUserOAuthToken?: string | undefined;
   userEmail?: string | undefined;
   hostApp?: string | undefined;
   gmail?: {
@@ -76,6 +77,7 @@ export interface WorkspaceExecutionContext {
     name?: string | undefined;
     mimeType?: string | undefined;
     content?: Uint8Array | undefined;
+    origin: 'drive' | 'uploaded' | 'gmail-attachment' | 'email-pdf';
   }> | undefined;
   validationErrors?: string[] | undefined;
   formData?: Record<string, unknown> | undefined;
@@ -134,6 +136,7 @@ export function extractWorkspaceExecutionContext(
   appBaseUrl?: string,
   verifiedMetadata?: {
     principalKey?: string | undefined;
+    verifiedEmail?: string | undefined;
     endpoint?: string | undefined;
   }
 ): WorkspaceExecutionContext {
@@ -143,9 +146,12 @@ export function extractWorkspaceExecutionContext(
   const headers: Record<string, string | string[] | undefined> =
     workspaceRequestHeadersValidator.check(rawHeaders) ? rawHeaders : {};
 
-  const userOAuthToken =
+  const driveUserOAuthToken =
     event.authorizationEventObject?.userOAuthToken ??
-    event.userOAuthToken ??
+    event.userOAuthToken;
+
+  const userOAuthToken =
+    driveUserOAuthToken ??
     event.gmail?.accessToken;
 
   let validationErrors: string[] | undefined;
@@ -186,9 +192,14 @@ export function extractWorkspaceExecutionContext(
       ? (payload as { commonEventObject?: { invokedFunction?: string } }).commonEventObject?.invokedFunction
       : undefined);
 
+  const verifiedEmail = verifiedMetadata?.verifiedEmail?.trim();
+  const eventEmail = typeof event.userEmail === 'string' ? event.userEmail.trim() : '';
+  const userEmail = verifiedEmail || eventEmail || undefined;
+
   return {
     userOAuthToken: typeof userOAuthToken === 'string' ? userOAuthToken : undefined,
-    userEmail: typeof event.userEmail === 'string' ? event.userEmail : undefined,
+    driveUserOAuthToken: typeof driveUserOAuthToken === 'string' ? driveUserOAuthToken : undefined,
+    userEmail,
     hostApp: event.commonEventObject?.hostApp ?? event.hostApp,
     gmail: event.gmail
       ? {

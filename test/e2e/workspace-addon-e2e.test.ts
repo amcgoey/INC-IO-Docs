@@ -996,6 +996,7 @@ describe('Workspace Addon UI E2E Test Suite', () => {
               id: 'drive-file-001',
               name: 'Q4_Strategy_Plan.pdf',
               mimeType: 'application/pdf',
+              origin: 'drive',
             },
           ],
         },

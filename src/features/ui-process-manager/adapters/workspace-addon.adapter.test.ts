@@ -624,7 +624,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           },
           sourceFiles: [
             {
-              id: 'drive-item-123',
+              id: 'drive-item-123', origin: 'drive',
               name: 'File.pdf',
             },
           ],
@@ -885,201 +885,6 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       });
     });
 
-    it('in Gmail context with SelectFileSource = "Google Drive URL" and valid file URL, appends parsed file to activeSourceFiles and calls documentRunner', async () => {
-      const mockDocumentRunner = {
-        processDocument: vi.fn().mockResolvedValue({ success: true }),
-      };
-
-      const adapter = new WorkspaceAddonAdapter({
-        spaceProvider: mockSpaceProvider,
-        configProvider: mockConfigProvider,
-        manifestPort: mockManifestPort,
-        documentRunner: mockDocumentRunner,
-      });
-
-      const driveUrl = 'https://drive.google.com/file/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/view?usp=sharing';
-      const context: UiProcessEventContext = {
-        actionName: 'processDocument',
-        hostApp: 'GMAIL',
-        gmail: {
-          messageId: 'msg-123',
-          threadId: 'th-123',
-        },
-        formData: {
-          SelectDocumentSpaceType: 'projects',
-          SelectDocumentSpace: 'Project Main',
-          SelectDocumentType: 'communication-project',
-          SelectFileSource: 'Google Drive URL',
-          InputDriveURL: driveUrl,
-          contact: 'Acme Corp',
-          date: '260920',
-        },
-      };
-
-      const response = await adapter.processUiEvent(context);
-
-      expect(mockDocumentRunner.processDocument).toHaveBeenCalledTimes(1);
-      expect(mockDocumentRunner.processDocument).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: 'communication-project',
-          sourceFiles: [
-            {
-              id: '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms',
-              name: '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms',
-            },
-          ],
-        }),
-        'onSubmit'
-      );
-      expect(response).toMatchObject({
-        type: 'render',
-        viewId: 'document-success-card',
-        isUpdateCard: false,
-      });
-      expect((response as UiProcessRenderResult).notification).toBeUndefined();
-    });
-
-    it('in Gmail context with SelectFileSource = "Google Drive URL" and valid folder URL, appends parsed folder to activeSourceFiles', async () => {
-      const mockDocumentRunner = {
-        processDocument: vi.fn().mockResolvedValue({ success: true }),
-      };
-
-      const adapter = new WorkspaceAddonAdapter({
-        spaceProvider: mockSpaceProvider,
-        configProvider: mockConfigProvider,
-        manifestPort: mockManifestPort,
-        documentRunner: mockDocumentRunner,
-      });
-
-      const folderUrl = 'https://drive.google.com/drive/u/1/folders/1ABC_xyz-789?usp=drive_link';
-      const context: UiProcessEventContext = {
-        actionName: 'processDocument',
-        hostApp: 'GMAIL',
-        gmail: {
-          messageId: 'msg-123',
-          threadId: 'th-123',
-        },
-        formData: {
-          SelectDocumentSpaceType: 'projects',
-          SelectDocumentSpace: 'Project Main',
-          SelectDocumentType: 'communication-project',
-          SelectFileSource: 'Google Drive URL',
-          InputDriveURL: folderUrl,
-          contact: 'Acme Corp',
-          date: '260920',
-        },
-      };
-
-      const response = await adapter.processUiEvent(context);
-
-      expect(mockDocumentRunner.processDocument).toHaveBeenCalledTimes(1);
-      expect(mockDocumentRunner.processDocument).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: 'communication-project',
-          sourceFiles: [
-            {
-              id: '1ABC_xyz-789',
-              name: '1ABC_xyz-789',
-            },
-          ],
-        }),
-        'onSubmit'
-      );
-      expect(response).toMatchObject({
-        type: 'render',
-        viewId: 'document-success-card',
-        isUpdateCard: false,
-      });
-      expect((response as UiProcessRenderResult).notification).toBeUndefined();
-    });
-
-    it('in Gmail context with SelectFileSource = "Google Drive URL" and invalid URL, aborts submission immediately and preserves user form inputs', async () => {
-      const mockDocumentRunner = {
-        processDocument: vi.fn(),
-      };
-
-      const adapter = new WorkspaceAddonAdapter({
-        spaceProvider: mockSpaceProvider,
-        configProvider: mockConfigProvider,
-        manifestPort: mockManifestPort,
-        documentRunner: mockDocumentRunner,
-      });
-
-      const context: UiProcessEventContext = {
-        actionName: 'processDocument',
-        hostApp: 'GMAIL',
-        gmail: {
-          messageId: 'msg-123',
-          threadId: 'th-123',
-        },
-        formData: {
-          SelectDocumentSpaceType: 'projects',
-          SelectDocumentSpace: 'Project Main',
-          SelectDocumentType: 'communication-project',
-          SelectFileSource: 'Google Drive URL',
-          InputDriveURL: 'https://dropbox.com/s/invalid-file',
-          contact: 'Acme Corp',
-          date: '260920',
-        },
-      };
-
-      const response = await adapter.processUiEvent(context);
-
-      expect(mockDocumentRunner.processDocument).not.toHaveBeenCalled();
-      expect(response).toMatchObject({
-        type: 'render',
-        isUpdateCard: true,
-        validationErrors: [
-          'Invalid Google Drive URL. Please enter a valid Google Drive file or folder link.',
-        ],
-        formData: expect.objectContaining({
-          contact: 'Acme Corp',
-          date: '260920',
-          SelectFileSource: 'Google Drive URL',
-          InputDriveURL: 'https://dropbox.com/s/invalid-file',
-        }),
-      });
-    });
-
-    it('in Gmail context with SelectFileSource = "Google Drive URL" and blank InputDriveURL, falls through to zero-file policy check', async () => {
-      const mockDocumentRunner = {
-        processDocument: vi.fn(),
-      };
-
-      const adapter = new WorkspaceAddonAdapter({
-        spaceProvider: mockSpaceProvider,
-        configProvider: mockConfigProvider,
-        manifestPort: mockManifestPort,
-        documentRunner: mockDocumentRunner,
-      });
-
-      const context: UiProcessEventContext = {
-        actionName: 'processDocument',
-        hostApp: 'GMAIL',
-        gmail: {
-          messageId: 'msg-123',
-          threadId: 'th-123',
-        },
-        formData: {
-          SelectDocumentSpaceType: 'projects',
-          SelectDocumentSpace: 'Project Main',
-          SelectDocumentType: 'invoice-project', // allowEmptySourceFiles is false
-          SelectFileSource: 'Google Drive URL',
-          InputDriveURL: '   ',
-          contact: 'Acme Corp',
-        },
-      };
-
-      const response = await adapter.processUiEvent(context);
-
-      expect(mockDocumentRunner.processDocument).not.toHaveBeenCalled();
-      expect(response).toMatchObject({
-        type: 'render',
-        isUpdateCard: true,
-        validationErrors: ['Please select at least one file to process or enable Save Email to PDF.'],
-      });
-    });
-
     it('filters active sourceFiles to only checked items and passes them to documentRunner preserving mimeType', async () => {
       const mockDocumentRunner = {
         processDocument: vi.fn().mockResolvedValue({ success: true }),
@@ -1114,8 +919,8 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       expect(mockDocumentRunner.processDocument).toHaveBeenCalledWith(
         expect.objectContaining({
           sourceFiles: [
-            { id: 'drive-file-2', name: 'File2.png', mimeType: 'image/png' },
-            { id: 'drive-file-3', name: 'File3.txt', mimeType: 'text/plain' },
+            { id: 'drive-file-2', origin: 'drive', name: 'File2.png', mimeType: 'image/png' },
+            { id: 'drive-file-3', origin: 'drive', name: 'File3.txt', mimeType: 'text/plain' },
           ],
         }),
         'onSubmit'
@@ -1161,8 +966,8 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       expect(mockDocumentRunner.processDocument).toHaveBeenCalledWith(
         expect.objectContaining({
           sourceFiles: [
-            { id: 'file-empty-strings', name: '', mimeType: '' },
-            { id: 'file-undefined-fields' },
+            { id: 'file-empty-strings', origin: 'drive', name: '', mimeType: '' },
+            { id: 'file-undefined-fields', origin: 'drive' },
           ],
         }),
         'onSubmit'
@@ -1735,7 +1540,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           },
           sourceFiles: [
             {
-              id: 'drive-item-123',
+              id: 'drive-item-123', origin: 'drive',
               name: 'File.pdf',
             },
           ],
@@ -2330,7 +2135,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           { id: 'att-cached', title: 'Cached.pdf', mimeType: 'application/pdf' },
         ],
         formData: {
-          SelectAttachments: ['att-cached'],
+          SelectFiles: ['att-cached'],
         },
       };
 
@@ -2422,7 +2227,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       ]);
     });
 
-    it('calls gmailPort.getThreadMessages on in-card actions (onEmailMessageChange, onFormChange, onSpaceTypeChange, onDocumentTypeChange, onFileSourceChange)', async () => {
+    it('calls gmailPort.getThreadMessages on in-card actions (onEmailMessageChange, onFormChange, onSpaceTypeChange, onDocumentTypeChange, copyDocumentLog)', async () => {
       const getThreadMessagesMock = vi.fn().mockResolvedValue([
         {
           id: 'msg-1',
@@ -2455,7 +2260,6 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
         'onFormChange',
         'onSpaceTypeChange',
         'onDocumentTypeChange',
-        'onFileSourceChange',
         'copyDocumentLog',
       ] as const;
 
@@ -2475,7 +2279,6 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           ],
           formData: {
             SelectEmailMessage: 'msg-2',
-            SelectFileSource: 'Email Attachments',
           },
         };
 
@@ -2519,9 +2322,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
         selectedItems: [
           { id: 'att-single', title: 'Single.pdf', mimeType: 'application/pdf' },
         ],
-        formData: {
-          SelectFileSource: 'Email Attachments',
-        },
+        formData: {},
       };
 
       const result = await adapter.processUiEvent(context);
@@ -2555,9 +2356,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
         selectedItems: [
           { id: 'att-double-1', title: 'Double1.pdf', mimeType: 'application/pdf' },
         ],
-        formData: {
-          SelectFileSource: 'Email Attachments',
-        },
+        formData: {},
       };
 
       const result = await adapter.processUiEvent(context);
@@ -2568,7 +2367,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       expect(render.selectionState?.threadMessages?.[0].value).toBe('msg-double');
     });
 
-    it('handles onEmailMessageChange action returning isUpdateCard = true, updates SelectEmailMessage, selects all attachments, and updates formData[SelectAttachments]', async () => {
+    it('handles onEmailMessageChange action returning isUpdateCard = true, updates SelectEmailMessage, selects all attachments, and updates formData[SelectFiles]', async () => {
       const getThreadMessagesMock = vi.fn().mockResolvedValue([
         {
           id: 'msg-1',
@@ -2612,12 +2411,10 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
         ],
         formData: {
           SelectEmailMessage: 'msg-2',
-          SelectAttachments: ['att-1'],
-          SelectFileSource: 'Email Attachments',
+          SelectFiles: ['att-1'],
         },
         parameters: {
           previousMessageId: 'msg-1',
-          previousAttachments: JSON.stringify(['att-1']),
         },
       };
 
@@ -2627,7 +2424,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
 
       expect(render.isUpdateCard).toBe(true);
       expect(render.formData?.SelectEmailMessage).toBe('msg-2');
-      expect(render.formData?.SelectAttachments).toEqual(['att-2a', 'att-2b']);
+      expect(render.formData?.SelectFiles).toEqual(['att-2a', 'att-2b']);
       expect(render.selectionState?.files).toEqual([
         { text: 'Doc2a.pdf', value: 'att-2a', selected: true },
         { text: 'Doc2b.pdf', value: 'att-2b', selected: true },
@@ -2679,9 +2476,8 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           },
           formData: {
             SelectEmailMessage: 'msg-other-2',
-            SelectAttachments: ['att-other-1'],
+            SelectFiles: ['att-other-1'],
             SaveEmailToPdf: true,
-            SelectFileSource: 'Email Attachments',
           },
         };
 
@@ -2761,7 +2557,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
   });
 
   describe('Gmail attachment mapping during processDocument (Ticket #200)', () => {
-    it('maps checked attachments in SelectAttachments to activeSourceFiles preserving metadata from selectedItems', async () => {
+    it('maps checked attachments in SelectFiles to activeSourceFiles preserving metadata from selectedItems', async () => {
       const mockDocumentRunner = {
         processDocument: vi.fn().mockResolvedValue({ success: true }),
       };
@@ -2787,7 +2583,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           SelectDocumentSpaceType: 'projects',
           SelectDocumentSpace_projects: 'Project Main',
           SelectDocumentType: 'communication-project',
-          SelectAttachments: ['att-1'],
+          SelectFiles: ['att-1'],
         },
       };
 
@@ -2801,7 +2597,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
         expect.objectContaining({
           sourceFiles: [
             {
-              id: 'att-1',
+              id: 'att-1', origin: 'gmail-attachment',
               name: 'Invoice.pdf',
               mimeType: 'application/pdf',
             },
@@ -2868,7 +2664,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           SelectDocumentSpaceType: 'projects',
           SelectDocumentSpace_projects: 'Project Main',
           SelectDocumentType: 'communication-project',
-          SelectAttachments: ['att-bare'],
+          SelectFiles: ['att-bare'],
         },
       };
 
@@ -2882,7 +2678,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
         expect.objectContaining({
           sourceFiles: [
             {
-              id: 'att-bare',
+              id: 'att-bare', origin: 'gmail-attachment',
             },
           ],
         }),
@@ -2921,7 +2717,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
             SelectDocumentSpace_projects: 'Project Main',
             SelectDocumentType: 'communication-project',
             SaveEmailToPdf: true,
-            SelectAttachments: [],
+            SelectFiles: [],
           },
         };
 
@@ -2935,7 +2731,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           expect.objectContaining({
             sourceFiles: [
               {
-                id: 'email-pdf-msg-save-pdf-1',
+                id: 'email-pdf-msg-save-pdf-1', origin: 'email-pdf',
                 mimeType: 'application/pdf',
               },
             ],
@@ -2969,8 +2765,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
             SelectDocumentSpaceType: 'projects',
             SelectDocumentSpace_projects: 'Project Main',
             SelectDocumentType: 'communication-project',
-            SelectFileSource: 'Email Attachments',
-            SelectAttachments: ['att-1'],
+            SelectFiles: ['att-1'],
             SaveEmailToPdf: 'true',
           },
         };
@@ -2985,63 +2780,12 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           expect.objectContaining({
             sourceFiles: [
               {
-                id: 'att-1',
+                id: 'att-1', origin: 'gmail-attachment',
                 name: 'Invoice.pdf',
                 mimeType: 'application/pdf',
               },
               {
-                id: 'email-pdf-msg-both-123',
-                mimeType: 'application/pdf',
-              },
-            ],
-          }),
-          'onSubmit'
-        );
-      });
-
-      it('appends email-pdf-<messageId> alongside Google Drive URL item when SelectFileSource is Google Drive URL', async () => {
-        const mockDocumentRunner = {
-          processDocument: vi.fn().mockResolvedValue({ success: true }),
-        };
-
-        const adapter = new WorkspaceAddonAdapter({
-          spaceProvider: mockSpaceProvider,
-          configProvider: mockConfigProvider,
-          manifestPort: mockManifestPort,
-          documentRunner: mockDocumentRunner,
-        });
-
-        const context: UiProcessEventContext = {
-          actionName: 'processDocument',
-          hostApp: 'GMAIL',
-          gmail: {
-            messageId: 'msg-drive-combo',
-          },
-          formData: {
-            SelectDocumentSpaceType: 'projects',
-            SelectDocumentSpace_projects: 'Project Main',
-            SelectDocumentType: 'communication-project',
-            SelectFileSource: 'Google Drive URL',
-            InputDriveURL: 'https://drive.google.com/file/d/1A2B3C4D5E6F/view',
-            SaveEmailToPdf: true,
-          },
-        };
-
-        const response = await adapter.processUiEvent(context);
-        expect(response).toMatchObject({
-        type: 'render',
-        viewId: 'document-success-card',
-        isUpdateCard: false,
-      });
-        expect(mockDocumentRunner.processDocument).toHaveBeenCalledWith(
-          expect.objectContaining({
-            sourceFiles: [
-              {
-                id: '1A2B3C4D5E6F',
-                name: '1A2B3C4D5E6F',
-              },
-              {
-                id: 'email-pdf-msg-drive-combo',
+                id: 'email-pdf-msg-both-123', origin: 'email-pdf',
                 mimeType: 'application/pdf',
               },
             ],
@@ -3080,7 +2824,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
             SelectDocumentSpace_projects: 'Project Main',
             SelectDocumentType: 'communication-project',
             SaveEmailToPdf: false,
-            SelectAttachments: [],
+            SelectFiles: [],
           },
         };
 
@@ -3092,7 +2836,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
         );
         expect(mockDocumentRunner.processDocument).not.toHaveBeenCalled();
       });
-      it('does NOT restore previousAttachments on processDocument when SelectAttachments is absent and files are unchecked in Email Attachments mode', async () => {
+      it('does NOT auto-select files on processDocument when SelectFiles is absent and files are unchecked', async () => {
         const mockDocumentRunner = {
           processDocument: vi.fn().mockResolvedValue({ success: true }),
         };
@@ -3112,27 +2856,22 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
         });
 
         // The user unchecked all attachments and clicked Process Document
-        // Google Workspace omits SelectAttachments from formData completely
-        // Action parameters from the card still contain previousAttachments: '["att-1"]'
+        // Google Workspace omits SelectFiles from formData completely
         const context: UiProcessEventContext = {
           actionName: 'processDocument',
           hostApp: 'GMAIL',
           gmail: {
             messageId: 'msg-uncheck-all',
           },
-          parameters: {
-            previousAttachments: JSON.stringify(['att-1']),
-          },
           selectedItems: [
             { id: 'att-1', title: 'Invoice.pdf' },
           ],
           formData: {
-            SelectFileSource: 'Email Attachments',
             SelectDocumentSpaceType: 'projects',
             SelectDocumentSpace_projects: 'Project Main',
             SelectDocumentType: 'communication-project',
             SaveEmailToPdf: false,
-            // SelectAttachments is absent
+            // SelectFiles is absent
           },
         };
 
@@ -3170,19 +2909,15 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           gmail: {
             messageId: 'msg-save-only-pdf',
           },
-          parameters: {
-            previousAttachments: JSON.stringify(['att-1']),
-          },
           selectedItems: [
             { id: 'att-1', title: 'Invoice.pdf' },
           ],
           formData: {
-            SelectFileSource: 'Email Attachments',
             SelectDocumentSpaceType: 'projects',
             SelectDocumentSpace_projects: 'Project Main',
             SelectDocumentType: 'communication-project',
             SaveEmailToPdf: true,
-            // SelectAttachments is absent
+            // SelectFiles is absent
           },
         };
 
@@ -3196,7 +2931,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           expect.objectContaining({
             sourceFiles: [
               {
-                id: 'email-pdf-msg-save-only-pdf',
+                id: 'email-pdf-msg-save-only-pdf', origin: 'email-pdf',
                 mimeType: 'application/pdf',
               },
             ],
@@ -3230,14 +2965,10 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           gmail: {
             messageId: 'msg-allow-empty',
           },
-          parameters: {
-            previousAttachments: JSON.stringify(['att-1']),
-          },
           selectedItems: [
             { id: 'att-1', title: 'Invoice.pdf' },
           ],
           formData: {
-            SelectFileSource: 'Email Attachments',
             SelectDocumentSpaceType: 'projects',
             SelectDocumentSpace_projects: 'Project Main',
             SelectDocumentType: 'communication-project',
@@ -3327,8 +3058,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           },
           formData: {
             SelectEmailMessage: 'msg-email-2',
-            SelectFileSource: 'Email Attachments',
-            SelectAttachments: ['att-2-part-a', 'att-2-part-b'],
+            SelectFiles: ['att-2-part-a', 'att-2-part-b'],
             SelectDocumentSpaceType: 'projects',
             SelectDocumentSpace_projects: 'Project Main',
             SelectDocumentType: 'communication-project',
@@ -3358,12 +3088,12 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
             },
             sourceFiles: [
               {
-                id: 'att-2-part-a',
+                id: 'att-2-part-a', origin: 'gmail-attachment',
                 name: 'Email2A.pdf',
                 mimeType: 'application/pdf',
               },
               {
-                id: 'att-2-part-b',
+                id: 'att-2-part-b', origin: 'gmail-attachment',
                 name: 'Email2B.png',
                 mimeType: 'image/png',
               },
@@ -3403,7 +3133,6 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           },
           formData: {
             SelectEmailMessage: 'msg-email-2',
-            SelectFileSource: 'Email Attachments',
             SelectDocumentSpaceType: 'projects',
             SelectDocumentSpace_projects: 'Project Main',
             SelectDocumentType: 'communication-project',
@@ -3433,7 +3162,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
             },
             sourceFiles: [
               {
-                id: 'email-pdf-msg-email-2',
+                id: 'email-pdf-msg-email-2', origin: 'email-pdf',
                 mimeType: 'application/pdf',
               },
             ],
@@ -3465,8 +3194,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           },
           formData: {
             SelectEmailMessage: 'msg-email-2',
-            SelectFileSource: 'Email Attachments',
-            SelectAttachments: ['att-2-part-a'],
+            SelectFiles: ['att-2-part-a'],
             SelectDocumentSpaceType: 'projects',
             SelectDocumentSpace_projects: 'Project Main',
             SelectDocumentType: 'communication-project',
@@ -3496,12 +3224,12 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
             },
             sourceFiles: [
               {
-                id: 'att-2-part-a',
+                id: 'att-2-part-a', origin: 'gmail-attachment',
                 name: 'Email2A.pdf',
                 mimeType: 'application/pdf',
               },
               {
-                id: 'email-pdf-msg-email-2',
+                id: 'email-pdf-msg-email-2', origin: 'email-pdf',
                 mimeType: 'application/pdf',
               },
             ],
@@ -3577,7 +3305,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
         const renderResult = response as UiProcessRenderResult;
 
         expect(mockSourceParser.inferRouting).toHaveBeenCalledWith({
-          items: [{ id: 'file-prop-1', name: 'Proposal.pdf', mimeType: 'application/pdf' }],
+          items: [{ id: 'file-prop-1', name: 'Proposal.pdf', mimeType: 'application/pdf', origin: 'drive' }],
         });
 
         expect(renderResult.formData?.SelectDocumentSpaceType).toBe('proposals');
@@ -3740,8 +3468,8 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
 
         expect(mockSourceParser.inferRouting).toHaveBeenCalledWith({
           items: [
-            { id: 'file-1', name: '071200-001_Waterproofing.pdf', mimeType: 'application/pdf' },
-            { id: 'file-2', name: 'Notes.pdf', mimeType: 'application/pdf' },
+            { id: 'file-1', name: '071200-001_Waterproofing.pdf', mimeType: 'application/pdf', origin: 'drive' },
+            { id: 'file-2', name: 'Notes.pdf', mimeType: 'application/pdf', origin: 'drive' },
           ],
         });
         expect(renderResult.formData?.SelectDocumentSpaceType).toBe('projects');
@@ -3904,7 +3632,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           expect(mockSourceParser.inferRouting).toHaveBeenCalledWith(
             expect.objectContaining({
               items: [
-                { id: 'att-sub-arch', name: '071200-001_Waterproofing.pdf', mimeType: 'application/pdf' },
+                { id: 'att-sub-arch', name: '071200-001_Waterproofing.pdf', mimeType: 'application/pdf', origin: 'gmail-attachment' },
               ],
               email: expect.objectContaining({
                 id: 'msg-submittal-2',
@@ -4018,7 +3746,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           expect(mockSourceParser.inferRouting).toHaveBeenCalledWith(
             expect.objectContaining({
               items: [
-                { id: 'att-sub-arch', name: '071200-001_Waterproofing.pdf', mimeType: 'application/pdf' },
+                { id: 'att-sub-arch', name: '071200-001_Waterproofing.pdf', mimeType: 'application/pdf', origin: 'gmail-attachment' },
               ],
               email: expect.objectContaining({
                 id: 'msg-submittal-2',
@@ -4535,392 +4263,6 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           expect(getCollectionSpy).not.toHaveBeenCalledWith('finance');
         });
       });
-
-      describe('Gmail interactive Google Drive URL routing delegation and file-source switching (Ticket #294)', () => {
-        const gmailThread: UiProcessGmailMessageDescriptor[] = [
-          {
-            id: 'msg-drive-1',
-            threadId: 'th-drive-1',
-            subject: 'Review attached files for Skyline Tower',
-            from: 'Alice <alice@example.com>',
-            date: 'Mon, 19 Oct 2026 10:00:00 +0000',
-            plainTextBody: 'Please see Google Drive link and attached details.',
-            attachments: [
-              { id: 'att-1', title: 'Details.pdf', mimeType: 'application/pdf' },
-            ],
-          },
-        ];
-
-        const testSpaceProvider: UiProcessSpaceProviderPort = {
-          getAllTypes: vi.fn().mockReturnValue(mockSpaceTypesWithProposals),
-          getCollection: vi.fn().mockImplementation(async (typeId: string) => {
-            if (typeId === 'proposals') {
-              return {
-                spaces: [
-                  { id: 'prop-1', name: 'Proposal Alpha', abstractStorageId: 'opp-folder-alpha' },
-                ],
-              };
-            }
-            return {
-              spaces: [
-                { id: 'proj-skyline', name: 'Skyline Tower', abstractStorageId: 'drive-skyline-id' },
-              ],
-            };
-          }),
-        };
-
-        it('skips inferRouting and preserves current spaceType, space, and docType when switching SelectFileSource to Google Drive URL while InputDriveURL is blank (Criterion 2)', async () => {
-          const mockSourceParser: UiProcessSourceParserPort = {
-            inferRouting: vi.fn(),
-          };
-
-          const mockGmailPort: UiProcessGmailPort = {
-            getMessageAttachments: vi.fn(),
-            getThreadMessages: vi.fn().mockResolvedValue(gmailThread),
-          };
-
-          const adapter = new WorkspaceAddonAdapter({
-            spaceProvider: testSpaceProvider,
-            configProvider: mockConfigProvider,
-            manifestPort: mockManifestPort,
-            gmailPort: mockGmailPort,
-            sourceParser: mockSourceParser,
-          });
-
-          const response = await adapter.processUiEvent({
-            actionName: 'onFileSourceChange',
-            hostApp: 'GMAIL',
-            gmail: { messageId: 'msg-drive-1', threadId: 'th-drive-1' },
-            formData: {
-              SelectFileSource: 'Google Drive URL',
-              InputDriveURL: '   ',
-              SelectDocumentSpaceType: 'proposals',
-              SelectDocumentSpace_proposals: 'Proposal Alpha',
-              SelectDocumentSpace: 'Proposal Alpha',
-              SelectDocumentType_proposals: 'communication-proposal',
-              SelectDocumentType: 'communication-proposal',
-            },
-          });
-
-          expect(mockSourceParser.inferRouting).not.toHaveBeenCalled();
-          expect(response.type).toBe('render');
-          const renderResult = response as UiProcessRenderResult;
-          expect(renderResult.documentTypeKey).toBe('communication-proposal');
-          expect(renderResult.formData?.SelectDocumentSpaceType).toBe('proposals');
-          expect(renderResult.formData?.SelectDocumentSpace).toBe('Proposal Alpha');
-          expect(renderResult.spaceId).toBe('prop-1');
-        });
-
-        it('runs inferRouting on onFormChange when SelectFileSource is Google Drive URL and InputDriveURL transitions to a valid Drive URL (Criterion 3)', async () => {
-          const mockSourceParser: UiProcessSourceParserPort = {
-            inferRouting: vi.fn().mockResolvedValue({
-              spaceTypeId: 'projects',
-              spaceIdOrName: 'proj-skyline',
-              documentTypeKey: 'submittal-arch',
-            }),
-          };
-
-          const mockGmailPort: UiProcessGmailPort = {
-            getMessageAttachments: vi.fn(),
-            getThreadMessages: vi.fn().mockResolvedValue(gmailThread),
-          };
-
-          const adapter = new WorkspaceAddonAdapter({
-            spaceProvider: testSpaceProvider,
-            configProvider: mockConfigProvider,
-            manifestPort: mockManifestPort,
-            gmailPort: mockGmailPort,
-            sourceParser: mockSourceParser,
-          });
-
-          const driveUrl = 'https://drive.google.com/file/d/drive-file-xyz/view';
-          const response = await adapter.processUiEvent({
-            actionName: 'onFormChange',
-            hostApp: 'GMAIL',
-            gmail: { messageId: 'msg-drive-1', threadId: 'th-drive-1' },
-            formData: {
-              SelectFileSource: 'Google Drive URL',
-              InputDriveURL: driveUrl,
-            },
-            parameters: {
-              previousDriveUrl: '',
-            },
-          });
-
-          expect(mockSourceParser.inferRouting).toHaveBeenCalledTimes(1);
-          expect(mockSourceParser.inferRouting).toHaveBeenCalledWith(
-            expect.objectContaining({
-              items: [{ id: 'drive-file-xyz' }],
-              isDriveUrl: true,
-              email: expect.objectContaining({ id: 'msg-drive-1' }),
-            })
-          );
-
-          expect(response.type).toBe('render');
-          const renderResult = response as UiProcessRenderResult;
-          expect(renderResult.formData?.SelectDocumentSpaceType).toBe('projects');
-          expect(renderResult.formData?.SelectDocumentSpace).toBe('Skyline Tower');
-          expect(renderResult.spaceId).toBe('proj-skyline');
-          expect(renderResult.documentTypeKey).toBe('submittal-arch');
-        });
-
-        it('runs inferRouting on onFileSourceChange when switching to Google Drive URL if InputDriveURL already holds a valid Drive URL (Criterion 3)', async () => {
-          const mockSourceParser: UiProcessSourceParserPort = {
-            inferRouting: vi.fn().mockResolvedValue({
-              spaceTypeId: 'projects',
-              spaceIdOrName: 'proj-skyline',
-              documentTypeKey: 'submittal-arch',
-            }),
-          };
-
-          const mockGmailPort: UiProcessGmailPort = {
-            getMessageAttachments: vi.fn(),
-            getThreadMessages: vi.fn().mockResolvedValue(gmailThread),
-          };
-
-          const adapter = new WorkspaceAddonAdapter({
-            spaceProvider: testSpaceProvider,
-            configProvider: mockConfigProvider,
-            manifestPort: mockManifestPort,
-            gmailPort: mockGmailPort,
-            sourceParser: mockSourceParser,
-          });
-
-          const driveUrl = 'https://drive.google.com/file/d/drive-file-xyz/view';
-          const response = await adapter.processUiEvent({
-            actionName: 'onFileSourceChange',
-            hostApp: 'GMAIL',
-            gmail: { messageId: 'msg-drive-1', threadId: 'th-drive-1' },
-            formData: {
-              SelectFileSource: 'Google Drive URL',
-              InputDriveURL: driveUrl,
-            },
-            parameters: {
-              previousDriveUrl: '',
-            },
-          });
-
-          expect(mockSourceParser.inferRouting).toHaveBeenCalledTimes(1);
-          expect(mockSourceParser.inferRouting).toHaveBeenCalledWith(
-            expect.objectContaining({
-              items: [{ id: 'drive-file-xyz' }],
-              isDriveUrl: true,
-              email: expect.objectContaining({ id: 'msg-drive-1' }),
-            })
-          );
-
-          expect(response.type).toBe('render');
-          const renderResult = response as UiProcessRenderResult;
-          expect(renderResult.documentTypeKey).toBe('submittal-arch');
-          expect(renderResult.formData?.SelectDocumentSpace).toBe('Skyline Tower');
-          expect(renderResult.spaceId).toBe('proj-skyline');
-        });
-
-        it('re-runs inferRouting against active email message on onFileSourceChange when switching SelectFileSource back to Email Attachments (Criterion 4)', async () => {
-          const mockSourceParser: UiProcessSourceParserPort = {
-            inferRouting: vi.fn().mockResolvedValue({
-              spaceTypeId: 'projects',
-              spaceIdOrName: 'proj-skyline',
-              documentTypeKey: 'communication-project',
-            }),
-          };
-
-          const mockGmailPort: UiProcessGmailPort = {
-            getMessageAttachments: vi.fn(),
-            getThreadMessages: vi.fn().mockResolvedValue(gmailThread),
-          };
-
-          const adapter = new WorkspaceAddonAdapter({
-            spaceProvider: testSpaceProvider,
-            configProvider: mockConfigProvider,
-            manifestPort: mockManifestPort,
-            gmailPort: mockGmailPort,
-            sourceParser: mockSourceParser,
-          });
-
-          await adapter.processUiEvent({
-            actionName: 'onFileSourceChange',
-            hostApp: 'GMAIL',
-            gmail: { messageId: 'msg-drive-1', threadId: 'th-drive-1' },
-            formData: {
-              SelectFileSource: 'Email Attachments',
-              SelectDocumentSpaceType: 'proposals',
-            },
-            parameters: {
-              previousDriveUrl: 'https://drive.google.com/file/d/drive-file-xyz/view',
-            },
-          });
-
-          expect(mockSourceParser.inferRouting).toHaveBeenCalledTimes(1);
-          expect(mockSourceParser.inferRouting).toHaveBeenCalledWith(
-            expect.objectContaining({
-              items: [
-                { id: 'att-1', name: 'Details.pdf', mimeType: 'application/pdf' },
-              ],
-              email: expect.objectContaining({ id: 'msg-drive-1' }),
-            })
-          );
-        });
-
-        it('skips inferRouting on regular onFormChange edits and non-DriveURL transitions (Criterion 5)', async () => {
-          const mockSourceParser: UiProcessSourceParserPort = {
-            inferRouting: vi.fn(),
-          };
-
-          const mockGmailPort: UiProcessGmailPort = {
-            getMessageAttachments: vi.fn(),
-            getThreadMessages: vi.fn().mockResolvedValue(gmailThread),
-          };
-
-          const adapter = new WorkspaceAddonAdapter({
-            spaceProvider: testSpaceProvider,
-            configProvider: mockConfigProvider,
-            manifestPort: mockManifestPort,
-            gmailPort: mockGmailPort,
-            sourceParser: mockSourceParser,
-          });
-
-          // 5a: onFormChange in Email Attachments mode
-          await adapter.processUiEvent({
-            actionName: 'onFormChange',
-            hostApp: 'GMAIL',
-            gmail: { messageId: 'msg-drive-1', threadId: 'th-drive-1' },
-            formData: {
-              SelectFileSource: 'Email Attachments',
-              notes: 'Editing notes in attachment mode',
-            },
-          });
-          expect(mockSourceParser.inferRouting).not.toHaveBeenCalled();
-
-          // 5b: onFormChange in Google Drive URL mode when URL did not transition
-          const driveUrl = 'https://drive.google.com/file/d/drive-file-xyz/view';
-          await adapter.processUiEvent({
-            actionName: 'onFormChange',
-            hostApp: 'GMAIL',
-            gmail: { messageId: 'msg-drive-1', threadId: 'th-drive-1' },
-            formData: {
-              SelectFileSource: 'Google Drive URL',
-              InputDriveURL: driveUrl,
-              notes: 'Editing notes after URL was already set',
-            },
-            parameters: {
-              previousDriveUrl: driveUrl,
-            },
-          });
-          expect(mockSourceParser.inferRouting).not.toHaveBeenCalled();
-
-          // 5c: onFormChange in Google Drive URL mode when URL is invalid
-          await adapter.processUiEvent({
-            actionName: 'onFormChange',
-            hostApp: 'GMAIL',
-            gmail: { messageId: 'msg-drive-1', threadId: 'th-drive-1' },
-            formData: {
-              SelectFileSource: 'Google Drive URL',
-              InputDriveURL: 'https://not-drive.com/invalid',
-            },
-            parameters: {
-              previousDriveUrl: '',
-            },
-          });
-          expect(mockSourceParser.inferRouting).not.toHaveBeenCalled();
-        });
-
-        it('propagates fallback statusMessages when inferRouting fails unexpectedly during Gmail Drive URL Pass 1', async () => {
-          const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-          const mockSourceParser: UiProcessSourceParserPort = {
-            inferRouting: vi.fn().mockRejectedValue(new Error('Network or permission error during Drive inspection')),
-          };
-
-          const mockGmailPort: UiProcessGmailPort = {
-            getMessageAttachments: vi.fn(),
-            getThreadMessages: vi.fn().mockResolvedValue(gmailThread),
-          };
-
-          const adapter = new WorkspaceAddonAdapter({
-            spaceProvider: testSpaceProvider,
-            configProvider: mockConfigProvider,
-            manifestPort: mockManifestPort,
-            gmailPort: mockGmailPort,
-            sourceParser: mockSourceParser,
-          });
-
-          const driveUrl = 'https://drive.google.com/file/d/drive-file-xyz/view';
-          const response = await adapter.processUiEvent({
-            actionName: 'onFormChange',
-            hostApp: 'GMAIL',
-            gmail: { messageId: 'msg-drive-1', threadId: 'th-drive-1' },
-            formData: {
-              SelectFileSource: 'Google Drive URL',
-              InputDriveURL: driveUrl,
-            },
-            parameters: {
-              previousDriveUrl: '',
-            },
-          });
-
-          expect(mockSourceParser.inferRouting).toHaveBeenCalledTimes(1);
-          expect(response.type).toBe('render');
-          const renderResult = response as UiProcessRenderResult;
-          expect(renderResult.statusMessages).toContain(DRIVE_ROUTING_FALLBACK_NOTICE);
-          expect(consoleWarnSpy).toHaveBeenCalledWith(
-            'SourceParser Pass 1 inferRouting error in Gmail:',
-            expect.any(Error)
-          );
-          consoleWarnSpy.mockRestore();
-        });
-
-        it('executes Pass 1 Drive URL inference and populates routing when activeMsg is undefined', async () => {
-          const mockSourceParser: UiProcessSourceParserPort = {
-            inferRouting: vi.fn().mockResolvedValue({
-              spaceTypeId: 'projects',
-              spaceIdOrName: 'proj-skyline',
-              documentTypeKey: 'submittal-arch',
-            }),
-          };
-
-          const mockGmailPort: UiProcessGmailPort = {
-            getMessageAttachments: vi.fn(),
-            getThreadMessages: vi.fn().mockResolvedValue([]),
-          };
-
-          const adapter = new WorkspaceAddonAdapter({
-            spaceProvider: testSpaceProvider,
-            configProvider: mockConfigProvider,
-            manifestPort: mockManifestPort,
-            gmailPort: mockGmailPort,
-            sourceParser: mockSourceParser,
-          });
-
-          const driveUrl = 'https://drive.google.com/file/d/drive-file-xyz/view';
-          const response = await adapter.processUiEvent({
-            actionName: 'onFormChange',
-            hostApp: 'GMAIL',
-            formData: {
-              SelectFileSource: 'Google Drive URL',
-              InputDriveURL: driveUrl,
-            },
-            parameters: {
-              previousDriveUrl: '',
-            },
-          });
-
-          expect(mockSourceParser.inferRouting).toHaveBeenCalledTimes(1);
-          expect(mockSourceParser.inferRouting).toHaveBeenCalledWith(
-            expect.objectContaining({
-              items: [{ id: 'drive-file-xyz' }],
-              isDriveUrl: true,
-            })
-          );
-          const callArg = (mockSourceParser.inferRouting as ReturnType<typeof vi.fn>).mock.calls[0][0];
-          expect(callArg.email).toBeUndefined();
-
-          expect(response.type).toBe('render');
-          const renderResult = response as UiProcessRenderResult;
-          expect(renderResult.documentTypeKey).toBe('submittal-arch');
-          expect(renderResult.formData?.SelectDocumentSpace).toBe('Skyline Tower');
-          expect(renderResult.spaceId).toBe('proj-skyline');
-        });
-      });
     });
   });
 
@@ -5016,149 +4358,6 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
         expect(renderResult.formData?.subject).toBeUndefined();
         expect(renderResult.formData?.['subject_communication-project']).toBeUndefined();
         expect(renderResult.formData?.contact).toBeUndefined();
-      });
-
-      it('purges all prior data keys on onFileSourceChange switching back to Email Attachments', async () => {
-        const adapter = new WorkspaceAddonAdapter({
-          spaceProvider: mockSpaceProvider,
-          configProvider: mockConfigProvider,
-          manifestPort: mockManifestPort,
-        });
-
-        const context: UiProcessEventContext = {
-          actionName: 'onFileSourceChange',
-          hostApp: 'GMAIL',
-          formData: {
-            SelectFileSource: 'Email Attachments',
-            SelectDocumentSpaceType: 'projects',
-            SelectDocumentSpace_projects: 'Project Main',
-            spaceId: 'proj1',
-            subject: 'Drive Stale Subject',
-            'subject_communication-project': 'Drive Stale Subject',
-          },
-        };
-
-        const result = await adapter.processUiEvent(context);
-        expect(result.type).toBe('render');
-        const renderResult = result as UiProcessRenderResult;
-        expect(renderResult.formData?.subject).toBeUndefined();
-        expect(renderResult.formData?.['subject_communication-project']).toBeUndefined();
-      });
-
-      it('purges all prior data keys on onFileSourceChange when switching to Google Drive URL with valid link', async () => {
-        const adapter = new WorkspaceAddonAdapter({
-          spaceProvider: mockSpaceProvider,
-          configProvider: mockConfigProvider,
-          manifestPort: mockManifestPort,
-        });
-
-        const context: UiProcessEventContext = {
-          actionName: 'onFileSourceChange',
-          hostApp: 'GMAIL',
-          formData: {
-            SelectFileSource: 'Google Drive URL',
-            InputDriveURL: 'https://drive.google.com/file/d/drive-valid-123/view',
-            SelectDocumentSpaceType: 'projects',
-            SelectDocumentSpace_projects: 'Project Main',
-            spaceId: 'proj1',
-            subject: 'Prior Attachment Subject',
-            'subject_communication-project': 'Prior Attachment Subject',
-          },
-        };
-
-        const result = await adapter.processUiEvent(context);
-        expect(result.type).toBe('render');
-        const renderResult = result as UiProcessRenderResult;
-        expect(renderResult.formData?.subject).toBeUndefined();
-        expect(renderResult.formData?.['subject_communication-project']).toBeUndefined();
-      });
-
-      it('preserves all current DocumentField values when onFileSourceChange switches to Google Drive URL with blank InputDriveURL', async () => {
-        const adapter = new WorkspaceAddonAdapter({
-          spaceProvider: mockSpaceProvider,
-          configProvider: mockConfigProvider,
-          manifestPort: mockManifestPort,
-        });
-
-        const context: UiProcessEventContext = {
-          actionName: 'onFileSourceChange',
-          hostApp: 'GMAIL',
-          formData: {
-            SelectFileSource: 'Google Drive URL',
-            InputDriveURL: '',
-            SelectDocumentSpaceType: 'projects',
-            SelectDocumentSpace_projects: 'Project Main',
-            spaceId: 'proj1',
-            subject: 'Preserved Subject',
-            'contact_communication-project': 'Alice',
-          },
-        };
-
-        const result = await adapter.processUiEvent(context);
-        expect(result.type).toBe('render');
-        const renderResult = result as UiProcessRenderResult;
-        expect(renderResult.formData?.subject).toBe('Preserved Subject');
-        expect(renderResult.formData?.contact).toBe('Alice');
-      });
-
-      it('purges prior data keys on onFormChange when SelectFileSource is Google Drive URL and InputDriveURL transitions to valid link', async () => {
-        const adapter = new WorkspaceAddonAdapter({
-          spaceProvider: mockSpaceProvider,
-          configProvider: mockConfigProvider,
-          manifestPort: mockManifestPort,
-        });
-
-        const context: UiProcessEventContext = {
-          actionName: 'onFormChange',
-          hostApp: 'GMAIL',
-          formData: {
-            SelectFileSource: 'Google Drive URL',
-            InputDriveURL: 'https://drive.google.com/file/d/new-valid-link/view',
-            SelectDocumentSpaceType: 'projects',
-            SelectDocumentSpace_projects: 'Project Main',
-            spaceId: 'proj1',
-            subject: 'Old Form Subject',
-            contact: 'Old Form Contact',
-          },
-          parameters: {
-            previousDriveUrl: 'https://drive.google.com/file/d/old-link/view',
-          },
-        };
-
-        const result = await adapter.processUiEvent(context);
-        expect(result.type).toBe('render');
-        const renderResult = result as UiProcessRenderResult;
-        expect(renderResult.formData?.subject).toBeUndefined();
-        expect(renderResult.formData?.contact).toBeUndefined();
-      });
-
-      it('preserves data keys on onFormChange when InputDriveURL does not transition', async () => {
-        const adapter = new WorkspaceAddonAdapter({
-          spaceProvider: mockSpaceProvider,
-          configProvider: mockConfigProvider,
-          manifestPort: mockManifestPort,
-        });
-
-        const context: UiProcessEventContext = {
-          actionName: 'onFormChange',
-          hostApp: 'GMAIL',
-          formData: {
-            SelectFileSource: 'Google Drive URL',
-            InputDriveURL: 'https://drive.google.com/file/d/same-link/view',
-            SelectDocumentSpaceType: 'projects',
-            SelectDocumentSpace_projects: 'Project Main',
-            spaceId: 'proj1',
-            subject: 'User Editing Subject',
-          },
-          parameters: {
-            previousDriveUrl: 'https://drive.google.com/file/d/same-link/view',
-          },
-        };
-
-        const result = await adapter.processUiEvent(context);
-        expect(result.type).toBe('render');
-        const renderResult = result as UiProcessRenderResult;
-        expect(renderResult.formData?.subject).toBe('User Editing Subject');
       });
     });
 
@@ -5531,7 +4730,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       expect(renderResult.formData?.direction).toBe('IN');
     });
 
-    it('skips sourceParser.extractFields on regular onFormChange, processDocument, and when InputDriveURL is blank', async () => {
+    it('skips sourceParser.extractFields on regular onFormChange and processDocument', async () => {
       const mockSourceParser: UiProcessSourceParserPort = {
         inferRouting: vi.fn().mockResolvedValue({}),
         extractFields: vi.fn().mockResolvedValue({ fields: {} }),
@@ -5544,25 +4743,13 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
         sourceParser: mockSourceParser,
       });
 
-      // 1. Regular onFormChange without drive URL update
+      // Regular onFormChange
       await adapter.processUiEvent({
         actionName: 'onFormChange',
         formData: {
           SelectDocumentSpaceType: 'projects',
           SelectDocumentSpace_projects: 'Project Main',
           description: 'Editing...',
-        },
-      });
-      expect(mockSourceParser.extractFields).not.toHaveBeenCalled();
-
-      // 2. onFileSourceChange to Google Drive URL with blank InputDriveURL
-      await adapter.processUiEvent({
-        actionName: 'onFileSourceChange',
-        hostApp: 'GMAIL',
-        formData: {
-          SelectFileSource: 'Google Drive URL',
-          InputDriveURL: '',
-          SelectDocumentSpaceType: 'projects',
         },
       });
       expect(mockSourceParser.extractFields).not.toHaveBeenCalled();
@@ -5649,133 +4836,6 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       expect(renderResult.formData?.['description_communication-project']).toBe('Prior Comm Edit');
       expect(renderResult.formData?.section).toBe('071200');
     });
-
-    it('passes Drive URL item and isDriveUrl: true in pass2Context on manual type-switch in Google Drive URL mode (Spec #7)', async () => {
-      const mockSourceParser: UiProcessSourceParserPort = {
-        inferRouting: vi.fn().mockResolvedValue({}),
-        extractFields: vi.fn().mockResolvedValue({
-          fields: {
-            description: 'From Drive File',
-          },
-        }),
-      };
-
-      const adapter = new WorkspaceAddonAdapter({
-        spaceProvider: mockSpaceProvider,
-        configProvider: mockConfigProvider,
-        manifestPort: mockManifestPort,
-        sourceParser: mockSourceParser,
-      });
-
-      await adapter.processUiEvent({
-        actionName: 'onDocumentTypeChange',
-        hostApp: 'GMAIL',
-        gmail: { messageId: 'msg-1' },
-        formData: {
-          SelectDocumentSpaceType: 'projects',
-          SelectDocumentSpace_projects: 'Project Main',
-          SelectDocumentType_projects: 'communication-project',
-          SelectFileSource: 'Google Drive URL',
-          InputDriveURL: 'https://drive.google.com/file/d/drive-file-999/view',
-        },
-      });
-
-      expect(mockSourceParser.extractFields).toHaveBeenCalledTimes(1);
-      const callArg = (mockSourceParser.extractFields as ReturnType<typeof vi.fn>).mock.calls[0][0];
-      expect(callArg.context.items).toEqual([{ id: 'drive-file-999' }]);
-      expect(callArg.context.isDriveUrl).toBe(true);
-    });
-
-    it('runs Pass 2 with isDriveUrl: true and items: [] on manual type-switch when SelectFileSource is Google Drive URL with blank InputDriveURL, while onFileSourceChange skips Pass 2', async () => {
-      const mockSourceParser: UiProcessSourceParserPort = {
-        inferRouting: vi.fn().mockResolvedValue({}),
-        extractFields: vi.fn().mockResolvedValue({
-          fields: {
-            date: '261118',
-            direction: 'IN',
-            description: 'From Email Subject',
-          },
-        }),
-      };
-
-      const mockGmailPort: UiProcessGmailPort = {
-        getMessageAttachments: vi.fn().mockResolvedValue([
-          { attachmentId: 'att-1', title: 'ShouldNotLeak.pdf', mimeType: 'application/pdf' },
-        ]),
-        getThreadMessages: vi.fn().mockResolvedValue([
-          {
-            id: 'msg-1',
-            subject: 'Project Update',
-            attachments: [
-              { attachmentId: 'att-1', title: 'ShouldNotLeak.pdf', mimeType: 'application/pdf' },
-            ],
-          },
-        ]),
-      };
-
-      const adapter = new WorkspaceAddonAdapter({
-        spaceProvider: mockSpaceProvider,
-        configProvider: mockConfigProvider,
-        manifestPort: mockManifestPort,
-        gmailPort: mockGmailPort,
-        sourceParser: mockSourceParser,
-      });
-
-      // 1. onFileSourceChange to Google Drive URL with blank InputDriveURL -> skips Pass 2 and preserves fields
-      const fileSourceSwitchResult = (await adapter.processUiEvent({
-        actionName: 'onFileSourceChange',
-        hostApp: 'GMAIL',
-        gmail: { messageId: 'msg-1', threadId: 'th-1' },
-        formData: {
-          SelectFileSource: 'Google Drive URL',
-          InputDriveURL: '',
-          SelectDocumentSpaceType: 'projects',
-          SelectDocumentSpace_projects: 'Project Main',
-          SelectDocumentType_projects: 'communication-project',
-          description: 'Existing User Value',
-        },
-      })) as UiProcessRenderResult;
-      expect(mockSourceParser.extractFields).not.toHaveBeenCalled();
-      expect(fileSourceSwitchResult.formData?.description).toBe('Existing User Value');
-
-      // 2. onDocumentTypeChange with blank InputDriveURL -> runs Pass 2 with isDriveUrl: true, items: []
-      const docTypeSwitchResult = (await adapter.processUiEvent({
-        actionName: 'onDocumentTypeChange',
-        hostApp: 'GMAIL',
-        gmail: { messageId: 'msg-1', threadId: 'th-1' },
-        formData: {
-          SelectFileSource: 'Google Drive URL',
-          InputDriveURL: '',
-          SelectDocumentSpaceType: 'projects',
-          SelectDocumentSpace_projects: 'Project Main',
-          SelectDocumentType_projects: 'communication-project',
-        },
-      })) as UiProcessRenderResult;
-
-      expect(mockSourceParser.extractFields).toHaveBeenCalledTimes(1);
-      const docCallArg = (mockSourceParser.extractFields as ReturnType<typeof vi.fn>).mock.calls[0][0];
-      expect(docCallArg.context.items).toEqual([]);
-      expect(docCallArg.context.isDriveUrl).toBe(true);
-      expect(docCallArg.context.email?.subject).toBe('Project Update');
-      expect(docTypeSwitchResult.formData?.description).toBe('From Email Subject');
-
-      // 3. onSpaceTypeChange with blank InputDriveURL -> runs Pass 2 with isDriveUrl: true, items: []
-      await adapter.processUiEvent({
-        actionName: 'onSpaceTypeChange',
-        hostApp: 'GMAIL',
-        gmail: { messageId: 'msg-1', threadId: 'th-1' },
-        formData: {
-          SelectFileSource: 'Google Drive URL',
-          InputDriveURL: '',
-          SelectDocumentSpaceType: 'projects',
-        },
-      });
-
-      expect(mockSourceParser.extractFields).toHaveBeenCalledTimes(2);
-      const spaceCallArg = (mockSourceParser.extractFields as ReturnType<typeof vi.fn>).mock.calls[1][0];
-      expect(spaceCallArg.context.items).toEqual([]);
-      expect(spaceCallArg.context.isDriveUrl).toBe(true);
-    });
   });
 
   describe('Ticket #309: Drive SelectFiles filtering, type-switch edit preservation & single-banner suppression', () => {
@@ -5811,7 +4871,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
 
       const partialCall = (mockSourceParser.extractFields as ReturnType<typeof vi.fn>).mock.calls[0][0];
       expect(partialCall.context.items).toEqual([
-        { id: 'file-2', name: 'Submittal.pdf', mimeType: 'application/pdf' },
+        { id: 'file-2', name: 'Submittal.pdf', mimeType: 'application/pdf', origin: 'drive' },
       ]);
 
       // 2. Omitted SelectFiles on onSpaceTypeChange (all checkboxes unchecked) -> items: []
@@ -5852,8 +4912,8 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
 
       const refreshCall = (mockSourceParser.extractFields as ReturnType<typeof vi.fn>).mock.calls[3][0];
       expect(refreshCall.context.items).toEqual([
-        { id: 'file-1', name: 'Cover_Notes.pdf', mimeType: 'application/pdf' },
-        { id: 'file-2', name: 'Submittal.pdf', mimeType: 'application/pdf' },
+        { id: 'file-1', name: 'Cover_Notes.pdf', mimeType: 'application/pdf', origin: 'drive' },
+        { id: 'file-2', name: 'Submittal.pdf', mimeType: 'application/pdf', origin: 'drive' },
       ]);
     });
 
@@ -5885,21 +4945,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
 
       expect(initialResult.statusMessages).toEqual([DRIVE_ROUTING_FALLBACK_NOTICE]);
 
-      // 2. Gmail Google Drive URL onFormChange where both Pass 1 and Pass 2 fail -> only 1 banner
-      const gmailDriveUrlResult = (await adapter.processUiEvent({
-        actionName: 'onFormChange',
-        hostApp: 'GMAIL',
-        gmail: { messageId: 'msg-1' },
-        parameters: { action: 'onFormChange', previousDriveUrl: '' },
-        formData: {
-          SelectFileSource: 'Google Drive URL',
-          InputDriveURL: 'https://drive.google.com/file/d/forbidden-item/view',
-        },
-      })) as UiProcessRenderResult;
-
-      expect(gmailDriveUrlResult.statusMessages).toEqual([DRIVE_ROUTING_FALLBACK_NOTICE]);
-
-      // 3. Manual onDocumentTypeChange (Pass 1 does not run) -> Pass 2 notice surfaces standalone
+      // 2. Manual onDocumentTypeChange (Pass 1 does not run) -> Pass 2 notice surfaces standalone
       const docSwitchResult = (await adapter.processUiEvent({
         actionName: 'onDocumentTypeChange',
         selectedItems: [{ id: 'broken-drive-item', title: 'Broken.pdf' }],
@@ -6381,7 +5427,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       expect(roundTrip.formData?.SelectDocumentLog).toBe('log-2');
     });
 
-    it('clears SelectDocumentLog on onSpaceTypeChange, refresh, onFileSourceChange, onEmailMessageChange, Gmail Pass 1 Drive URL reset (even same space), and space change/clear', async () => {
+    it('clears SelectDocumentLog on onSpaceTypeChange, refresh, onEmailMessageChange, and space change/clear', async () => {
       const twoSpaceProvider: UiProcessSpaceProviderPort = {
         getAllTypes: () => [
           {
@@ -6466,29 +5512,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       })) as UiProcessRenderResult;
       expect(refreshRes.formData).not.toHaveProperty('SelectDocumentLog');
 
-      // 3. onFileSourceChange clears SelectDocumentLog even when switching to empty Google Drive URL
-      const fileSourceRes = (await adapter.processUiEvent({
-        hostApp: 'GMAIL',
-        gmail: { messageId: 'msg-1', threadId: 'th-1' },
-        actionName: 'onFileSourceChange',
-        parameters: {
-          action: 'onFileSourceChange',
-          previousSpaceId: 'proj1',
-          previousSelectedLogId: 'log-2',
-          previousDriveUrl: '',
-        },
-        formData: {
-          SelectDocumentSpaceType: 'projects',
-          SelectDocumentSpace_projects: 'Project Main',
-          SelectDocumentType_projects: 'invoice-project',
-          SelectFileSource: 'Google Drive URL',
-          InputDriveURL: '',
-          SelectDocumentLog: 'log-2',
-        },
-      })) as UiProcessRenderResult;
-      expect(fileSourceRes.formData).not.toHaveProperty('SelectDocumentLog');
-
-      // 4. onEmailMessageChange clears SelectDocumentLog
+      // 3. onEmailMessageChange clears SelectDocumentLog
       const emailChangeRes = (await adapter.processUiEvent({
         hostApp: 'GMAIL',
         gmail: { messageId: 'msg-1', threadId: 'th-1' },
@@ -6509,30 +5533,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       })) as UiProcessRenderResult;
       expect(emailChangeRes.formData).not.toHaveProperty('SelectDocumentLog');
 
-      // 5. Gmail Pass 1 Drive URL change clears SelectDocumentLog EVEN WHEN Pass 1 infers same space proj1
-      const driveUrlPass1Res = (await adapter.processUiEvent({
-        hostApp: 'GMAIL',
-        gmail: { messageId: 'msg-1', threadId: 'th-1' },
-        actionName: 'onFormChange',
-        parameters: {
-          action: 'onFormChange',
-          previousSpaceId: 'proj1',
-          previousSelectedLogId: 'log-2',
-          previousDriveUrl: '',
-        },
-        formData: {
-          SelectDocumentSpaceType: 'projects',
-          SelectDocumentSpace_projects: 'Project Main',
-          SelectDocumentType_projects: 'invoice-project',
-          SelectFileSource: 'Google Drive URL',
-          InputDriveURL: 'https://drive.google.com/file/d/new-file-123/view',
-          SelectDocumentLog: 'log-2',
-        },
-      })) as UiProcessRenderResult;
-      expect(driveUrlPass1Res.spaceId).toBe('proj1');
-      expect(driveUrlPass1Res.formData).not.toHaveProperty('SelectDocumentLog');
-
-      // 6. Space switch (proj1 -> proj2) clears SelectDocumentLog
+      // 4. Space switch (proj1 -> proj2) clears SelectDocumentLog
       const spaceSwitchRes = (await adapter.processUiEvent({
         actionName: 'onFormChange',
         parameters: {
@@ -6987,8 +5988,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           SelectDocumentSpace_projects: 'Project Main',
           SelectDocumentType_projects: 'invoice-project',
           SelectEmailMessage: 'msg-2',
-          SelectFileSource: 'Email Attachments',
-          SelectAttachments: ['att-2a'],
+          SelectFiles: ['att-2a'],
           'title_invoice-project': 'Gmail Invoice',
         },
       })) as UiProcessRenderResult;
@@ -7215,7 +6215,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       expect((res as UiProcessRenderResult).notification).toBeUndefined();
       expect(mockDocumentRunner.processDocument).toHaveBeenCalledWith(
         expect.objectContaining({
-          sourceFiles: [{ id: 'file-2', name: 'Two.pdf', mimeType: 'application/pdf' }],
+          sourceFiles: [{ id: 'file-2', origin: 'drive', name: 'Two.pdf', mimeType: 'application/pdf' }],
         }),
         'onSubmit'
       );
@@ -7264,11 +6264,10 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
         gmail: { messageId: 'msg-1' },
         selectedItems: [{ id: 'att-1', title: 'Submittal.pdf', mimeType: 'application/pdf' }],
         formData: {
-          SelectFileSource: 'Email Attachments',
           SelectDocumentSpaceType: 'projects',
           SelectDocumentSpace_projects: 'Project Main',
           SelectDocumentType_projects: 'submittal-arch',
-          SelectAttachments: ['att-1'],
+          SelectFiles: ['att-1'],
           SaveEmailToPdf: true,
         },
       })) as UiProcessRenderResult;
@@ -7279,7 +6278,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       expect(mockDocumentRunner.processDocument).not.toHaveBeenCalled();
     });
 
-    it('rejects Gmail Drive URL + SaveEmailToPdf (= 2 SourceFiles) on maxSourceFiles: 1, while allowing SaveEmailToPdf alone (= 1)', async () => {
+    it('allows SaveEmailToPdf alone (= 1 SourceFile) on maxSourceFiles: 1', async () => {
       const mockDocumentRunner = { processDocument: vi.fn().mockResolvedValue({ success: true }) };
       const adapter = new WorkspaceAddonAdapter({
         spaceProvider: submittalSpaceProvider,
@@ -7288,30 +6287,11 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
         documentRunner: mockDocumentRunner,
       });
 
-      const twoFilesRes = (await adapter.processUiEvent({
-        actionName: 'processDocument',
-        hostApp: 'GMAIL',
-        gmail: { messageId: 'msg-1' },
-        formData: {
-          SelectFileSource: 'Google Drive URL',
-          InputDriveURL: 'https://drive.google.com/file/d/drive-file-1/view',
-          SelectDocumentSpaceType: 'projects',
-          SelectDocumentSpace_projects: 'Project Main',
-          SelectDocumentType_projects: 'submittal-arch',
-          SaveEmailToPdf: true,
-        },
-      })) as UiProcessRenderResult;
-
-      expect(twoFilesRes.type).toBe('render');
-      expect(twoFilesRes.validationErrors?.[0]).toMatch(/only 1 file|at most 1/i);
-      expect(mockDocumentRunner.processDocument).not.toHaveBeenCalled();
-
       const savePdfOnlyRes = await adapter.processUiEvent({
         actionName: 'processDocument',
         hostApp: 'GMAIL',
         gmail: { messageId: 'msg-1' },
         formData: {
-          SelectFileSource: 'Email Attachments',
           SelectDocumentSpaceType: 'projects',
           SelectDocumentSpace_projects: 'Project Main',
           SelectDocumentType_projects: 'submittal-arch',
@@ -7344,11 +6324,10 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           { id: 'att-2', title: 'B.pdf', mimeType: 'application/pdf' },
         ],
         formData: {
-          SelectFileSource: 'Email Attachments',
           SelectDocumentSpaceType: 'projects',
           SelectDocumentSpace_projects: 'Project Main',
           SelectDocumentType_projects: 'communication-project',
-          SelectAttachments: ['att-1', 'att-2'],
+          SelectFiles: ['att-1', 'att-2'],
           SaveEmailToPdf: true,
         },
       });
@@ -7362,9 +6341,9 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       expect(mockDocumentRunner.processDocument).toHaveBeenCalledWith(
         expect.objectContaining({
           sourceFiles: expect.arrayContaining([
-            expect.objectContaining({ id: 'att-1' }),
-            expect.objectContaining({ id: 'att-2' }),
-            expect.objectContaining({ id: 'email-pdf-msg-comm' }),
+            expect.objectContaining({ id: 'att-1', origin: 'gmail-attachment' }),
+            expect.objectContaining({ id: 'att-2', origin: 'gmail-attachment' }),
+            expect.objectContaining({ id: 'email-pdf-msg-comm', origin: 'email-pdf' }),
           ]),
         }),
         'onSubmit'
@@ -7629,6 +6608,444 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       expect(zeroEffectFail.isUpdateCard).toBe(true);
       expect(zeroEffectFail.validationErrors).toEqual(['Validation failed before Step 1']);
       expect(zeroEffectFail.statusMessages).toEqual(['Preflight notice']);
+    });
+  });
+
+  describe('Gmail Homepage vs Gmail contextual & per-render maxSourceFiles/folder warnings (#511)', () => {
+    const submittalSpaceProvider: UiProcessSpaceProviderPort = {
+      getAllTypes: vi.fn().mockReturnValue([
+        {
+          id: 'projects',
+          displayName: 'Projects',
+          spaceSchema: {
+            allowedDocumentTypes: ['submittal-arch', 'communication-project'],
+            defaultDocumentType: 'submittal-arch',
+          },
+        },
+      ]),
+      getCollection: vi.fn().mockResolvedValue({
+        spaces: [{ id: 'proj1', name: 'Project Main', typeId: 'projects', abstractStorageId: 'proj1' }],
+      }),
+    };
+
+    const maxFilesManifestPort = (maxSourceFiles: number | undefined): UiProcessManifestPort => ({
+      ...mockManifestPort,
+      getDocumentTypeSchemas: vi.fn().mockResolvedValue({
+        ...(maxSourceFiles !== undefined ? { maxSourceFiles } : {}),
+        docSchema: { fields: [] },
+        uiSchema: { layout: [] },
+      }),
+    });
+
+    it('Gmail Homepage omits SaveEmailToPdf, uses generic empty-files error, and runs Pass 1 inferRouting when drive items exist', async () => {
+      const mockSourceParser: UiProcessSourceParserPort = {
+        inferRouting: vi.fn().mockResolvedValue({
+          spaceTypeId: 'projects',
+          spaceIdOrName: 'proj1',
+          documentTypeKey: 'submittal-arch',
+        }),
+      };
+
+      const adapter = new WorkspaceAddonAdapter({
+        spaceProvider: submittalSpaceProvider,
+        configProvider: mockConfigProvider,
+        manifestPort: maxFilesManifestPort(1),
+        sourceParser: mockSourceParser,
+      });
+
+      // 1. Initial load on Gmail Homepage with Drive selectedItems -> Pass 1 runs, viewId is drive-document-process-card, SaveEmailToPdf omitted
+      const initialRes = (await adapter.processUiEvent({
+        hostApp: 'GMAIL',
+        selectedItems: [{ id: 'drive-1', title: 'Spec.pdf', mimeType: 'application/pdf' }],
+      })) as UiProcessRenderResult;
+
+      expect(mockSourceParser.inferRouting).toHaveBeenCalledWith({
+        items: [{ id: 'drive-1', name: 'Spec.pdf', mimeType: 'application/pdf', origin: 'drive' }],
+      });
+      expect(initialRes.viewId).toBe('drive-document-process-card');
+      expect(initialRes.formData?.SaveEmailToPdf).toBeUndefined();
+
+      // 2. processDocument with 0 files on Gmail Homepage -> generic empty-files error (no Save Email to PDF mention)
+      const emptySubmitRes = (await adapter.processUiEvent({
+        actionName: 'processDocument',
+        hostApp: 'GMAIL',
+        formData: {
+          SelectDocumentSpaceType: 'projects',
+          SelectDocumentSpace_projects: 'Project Main',
+          SelectDocumentType_projects: 'submittal-arch',
+        },
+      })) as UiProcessRenderResult;
+
+      expect(emptySubmitRes.validationErrors).toEqual([
+        'Please select at least one file to process.',
+      ]);
+    });
+
+    it('surfaces non-blocking maxSourceFiles and folder warnings on every card render when validationErrors is empty, and omits them when validationErrors is present', async () => {
+      const adapter = new WorkspaceAddonAdapter({
+        spaceProvider: submittalSpaceProvider,
+        configProvider: mockConfigProvider,
+        manifestPort: maxFilesManifestPort(1),
+      });
+
+      // 1. Initial load with 2 files + folder -> warns on initial render
+      const initialRes = (await adapter.processUiEvent({
+        hostApp: 'DRIVE',
+        selectedItems: [
+          { id: 'f1', title: 'A.pdf', mimeType: 'application/pdf' },
+          { id: 'f2', title: 'Folder', mimeType: 'application/vnd.google-apps.folder' },
+        ],
+      })) as UiProcessRenderResult;
+
+      expect(initialRes.validationErrors).toBeUndefined();
+      expect(initialRes.statusMessages).toEqual([
+        'Note: This document type allows at most 1 file (2 currently selected). Please uncheck extra files before submitting.',
+        'Note: Folders cannot be submitted for this document type. Please select a single file instead.',
+      ]);
+
+      // 2. onFormChange in Gmail contextual with 1 checked attachment + SaveEmailToPdf: true (= 2) -> warns with Gmail hint
+      const gmailFormChangeRes = (await adapter.processUiEvent({
+        actionName: 'onFormChange',
+        hostApp: 'GMAIL',
+        gmail: { messageId: 'msg-1' },
+        selectedItems: [{ id: 'att-1', title: 'A.pdf', mimeType: 'application/pdf' }],
+        formData: {
+          SelectDocumentSpaceType: 'projects',
+          SelectDocumentSpace_projects: 'Project Main',
+          SelectDocumentType_projects: 'submittal-arch',
+          SelectFiles: ['att-1'],
+          SaveEmailToPdf: true,
+        },
+      })) as UiProcessRenderResult;
+
+      expect(gmailFormChangeRes.validationErrors).toBeUndefined();
+      expect(gmailFormChangeRes.statusMessages).toEqual([
+        'Note: This document type allows at most 1 file (2 currently selected). Please uncheck extra files or disable Save Email to PDF before submitting.',
+      ]);
+
+      // 3. When validationErrors is non-empty (e.g., processDocument blocking error), non-blocking warnings are NOT appended
+      const blockedRes = (await adapter.processUiEvent({
+        actionName: 'processDocument',
+        hostApp: 'DRIVE',
+        selectedItems: [
+          { id: 'f1', title: 'A.pdf', mimeType: 'application/pdf' },
+          { id: 'f2', title: 'B.pdf', mimeType: 'application/pdf' },
+        ],
+        formData: {
+          SelectDocumentSpaceType: 'projects',
+          SelectDocumentSpace_projects: 'Project Main',
+          SelectDocumentType_projects: 'submittal-arch',
+          SelectFiles: ['f1', 'f2'],
+        },
+      })) as UiProcessRenderResult;
+
+      expect(blockedRes.validationErrors).toEqual([
+        'This document type allows only 1 file (2 selected). Please select at most 1 file and try again.',
+      ]);
+      expect(blockedRes.statusMessages).toBeUndefined();
+    });
+
+    it('computes pickerLaunch.contextKey strictly from raw root trigger and keeps it invariant across SelectEmailMessage switches (#512)', async () => {
+      const spaceProvider: UiProcessSpaceProviderPort = {
+        getAllTypes: vi.fn().mockReturnValue([
+          { id: 'projects', name: 'Projects', spaceSchema: { allowedDocumentTypes: ['submittal-arch'] } },
+        ]),
+        getCollection: vi.fn().mockResolvedValue({
+          spaces: [{ id: 'proj-1', name: 'Project Main' }],
+        }),
+      };
+      const configProvider: UiProcessConfigProviderPort = {
+        getWorkspaceConfig: vi.fn().mockResolvedValue({
+          defaultDocumentSpaceType: 'projects',
+          defaultDocumentType: 'submittal-arch',
+        }),
+      };
+      const manifestPort: UiProcessManifestPort = {
+        initialize: vi.fn(),
+        resolveDocumentTypeKey: vi.fn().mockResolvedValue('submittal-arch'),
+        getDocumentTypeSchemas: vi.fn().mockResolvedValue({ maxSourceFiles: 1 }),
+        getAllDocumentTypes: vi.fn().mockResolvedValue([]),
+      };
+      const gmailPort: UiProcessGmailPort = {
+        getMessageAttachments: vi.fn().mockResolvedValue([]),
+        getThreadMessages: vi.fn().mockResolvedValue([
+          { messageId: 'msg-root-1', subject: 'Root', sender: 'a@b.com', date: '2026-01-01', attachments: [] },
+          { messageId: 'msg-switched-2', subject: 'Reply', sender: 'b@b.com', date: '2026-01-02', attachments: [] },
+        ]),
+      };
+
+      const adapter = new WorkspaceAddonAdapter({
+        spaceProvider,
+        configProvider,
+        manifestPort,
+        gmailPort,
+      });
+
+      const switchedRes = (await adapter.processUiEvent({
+        actionName: 'onEmailMessageChange',
+        hostApp: 'GMAIL',
+        gmail: { messageId: 'msg-root-1', threadId: 'th-1' },
+        formData: {
+          SelectEmailMessage: 'msg-switched-2',
+          SelectDocumentSpaceType: 'projects',
+          SelectDocumentSpace_projects: 'Project Main',
+          SelectDocumentType_projects: 'submittal-arch',
+        },
+        parameters: { previousMessageId: 'msg-root-1' },
+      })) as UiProcessRenderResult;
+
+      expect(switchedRes.pickerLaunch).toEqual({
+        contextKey: 'gmail:message:msg-root-1',
+        host: 'gmail',
+      });
+    });
+  });
+
+  describe('Picker handoff consumption & parameters.pickedFiles persistence (#513)', () => {
+    function buildAdapterWithHandoff(overrides?: {
+      consumeHandoff?: ReturnType<typeof vi.fn<import('../ports').PickerHandoffPort['consumeHandoff']>>;
+      processDocument?: ReturnType<typeof vi.fn<import('../ports').UiProcessDocumentRunnerPort['processDocument']>>;
+      getThreadMessages?: ReturnType<typeof vi.fn<NonNullable<UiProcessGmailPort['getThreadMessages']>>>;
+    }) {
+      const spaceProvider: UiProcessSpaceProviderPort = {
+        getAllTypes: () => [
+          {
+            id: 'projects',
+            displayName: 'Projects',
+            spaceSchema: { allowedDocumentTypes: ['submittal-arch'], defaultDocumentType: 'submittal-arch' },
+          },
+        ],
+        getCollection: vi.fn().mockResolvedValue({
+          spaces: [{ id: 'proj-1', name: 'Project Main', typeId: 'projects', abstractStorageId: 'proj-1' }],
+        }),
+      };
+      const configProvider: UiProcessConfigProviderPort = {
+        getWorkspaceConfig: vi.fn().mockResolvedValue({
+          defaultDocumentSpaceType: 'projects',
+          defaultDocumentType: 'submittal-arch',
+        }),
+      };
+      const manifestPort: UiProcessManifestPort = {
+        initialize: vi.fn(),
+        resolveDocumentTypeKey: vi.fn().mockResolvedValue('submittal-arch'),
+        getDocumentTypeSchemas: vi.fn().mockResolvedValue({ maxSourceFiles: 5 }),
+        getAllDocumentTypes: vi.fn().mockResolvedValue([]),
+      };
+      const pickerHandoffPort = {
+        consumeHandoff: overrides?.consumeHandoff ?? vi.fn().mockResolvedValue({}),
+      };
+      const documentRunner = {
+        processDocument:
+          overrides?.processDocument ??
+          vi.fn().mockResolvedValue({ success: true }),
+      };
+      const gmailPort: UiProcessGmailPort = {
+        getMessageAttachments: vi.fn().mockResolvedValue([]),
+        getThreadMessages:
+          overrides?.getThreadMessages ??
+          vi.fn().mockResolvedValue([
+            {
+              id: 'msg-1',
+              subject: 'Submittal 1',
+              from: 'a@b.com',
+              date: '2026-01-01',
+              attachments: [
+                { id: 'att-1', title: 'Msg1.pdf', mimeType: 'application/pdf' },
+              ],
+            },
+            {
+              id: 'msg-2',
+              subject: 'Submittal 2',
+              from: 'b@b.com',
+              date: '2026-01-02',
+              attachments: [
+                { id: 'att-2', title: 'Msg2.pdf', mimeType: 'application/pdf' },
+              ],
+            },
+          ]),
+      };
+
+      const adapter = new WorkspaceAddonAdapter({
+        spaceProvider,
+        configProvider,
+        manifestPort,
+        gmailPort,
+        documentRunner,
+        pickerHandoffPort,
+      });
+
+      return { adapter, pickerHandoffPort, documentRunner };
+    }
+
+    it('consumes handoff on root trigger (including invokedFunction), merges picked pre-checked ahead of unchecked host items, and emits pickedFiles', async () => {
+      const pickedFiles = [
+        { id: 'up-1', name: 'Upload.pdf', mimeType: 'application/pdf', origin: 'uploaded' as const },
+        { id: 'drv-1', name: 'PickedDup.pdf', mimeType: 'application/pdf', origin: 'drive' as const },
+      ];
+      const consumeHandoff = vi.fn().mockResolvedValue({ files: pickedFiles });
+      const { adapter } = buildAdapterWithHandoff({ consumeHandoff });
+
+      const res = (await adapter.processUiEvent({
+        actionName: 'onDriveItemsSelected',
+        hostApp: 'DRIVE',
+        selectedItems: [
+          { id: 'drv-1', title: 'HostDup.pdf', mimeType: 'application/pdf' },
+          { id: 'drv-2', title: 'HostOnly.pdf', mimeType: 'application/pdf' },
+        ],
+      })) as UiProcessRenderResult;
+
+      expect(consumeHandoff).toHaveBeenCalledWith({ contextKey: 'drive:items:drv-1,drv-2' });
+      expect(res.pickedFiles).toEqual(pickedFiles);
+      expect(res.selectionState?.files).toEqual([
+        { text: 'Upload.pdf', value: 'up-1', selected: true },
+        { text: 'PickedDup.pdf', value: 'drv-1', selected: true },
+        { text: 'HostOnly.pdf', value: 'drv-2', selected: false },
+      ]);
+    });
+
+    it('does not consume handoff on in-card actions, refresh, startOver, or when parameters.pickedFiles is present, and clears pickedFiles on refresh/startOver', async () => {
+      const pickedFiles = [
+        { id: 'up-1', name: 'Upload.pdf', mimeType: 'application/pdf', origin: 'uploaded' as const },
+      ];
+      const consumeHandoff = vi.fn().mockResolvedValue({ files: pickedFiles });
+      const { adapter } = buildAdapterWithHandoff({ consumeHandoff });
+
+      const inCard = (await adapter.processUiEvent({
+        actionName: 'onFormChange',
+        hostApp: 'DRIVE',
+        selectedItems: [{ id: 'drv-2', title: 'HostOnly.pdf', mimeType: 'application/pdf' }],
+        parameters: { pickedFiles: JSON.stringify(pickedFiles) },
+        formData: { SelectFiles: ['up-1'] },
+      })) as UiProcessRenderResult;
+      expect(consumeHandoff).not.toHaveBeenCalled();
+      expect(inCard.pickedFiles).toEqual(pickedFiles);
+
+      const refreshed = (await adapter.processUiEvent({
+        actionName: 'refresh',
+        hostApp: 'DRIVE',
+        selectedItems: [{ id: 'drv-2', title: 'HostOnly.pdf', mimeType: 'application/pdf' }],
+        parameters: { pickedFiles: JSON.stringify(pickedFiles) },
+      })) as UiProcessRenderResult;
+      expect(consumeHandoff).not.toHaveBeenCalled();
+      expect(refreshed.pickedFiles).toBeUndefined();
+      expect(refreshed.selectionState?.files).toEqual([
+        { text: 'HostOnly.pdf', value: 'drv-2', selected: true },
+      ]);
+
+      const startedOver = (await adapter.processUiEvent({
+        actionName: 'startOver',
+        hostApp: 'DRIVE',
+        selectedItems: [{ id: 'drv-2', title: 'HostOnly.pdf', mimeType: 'application/pdf' }],
+      })) as UiProcessRenderResult;
+      expect(consumeHandoff).not.toHaveBeenCalled();
+      expect(startedOver.pickedFiles).toBeUndefined();
+    });
+
+    it('preserves pickedFiles across onEmailMessageChange (keeping new attachments unchecked) and submits mixed-origin sourceFiles on processDocument', async () => {
+      const pickedFiles = [
+        { id: 'up-1', name: 'Upload.pdf', mimeType: 'application/pdf', origin: 'uploaded' as const },
+        { id: 'drv-1', name: 'DrivePick.pdf', mimeType: 'application/pdf', origin: 'drive' as const },
+      ];
+      const processDocument = vi.fn().mockResolvedValue({ success: true });
+      const { adapter, pickerHandoffPort } = buildAdapterWithHandoff({ processDocument });
+
+      const switched = (await adapter.processUiEvent({
+        actionName: 'onEmailMessageChange',
+        hostApp: 'GMAIL',
+        gmail: { messageId: 'msg-1', threadId: 'th-1' },
+        parameters: {
+          previousMessageId: 'msg-1',
+          pickedFiles: JSON.stringify(pickedFiles),
+        },
+        formData: {
+          SelectEmailMessage: 'msg-2',
+          SelectFiles: ['up-1', 'drv-1'],
+          SelectDocumentSpaceType: 'projects',
+          SelectDocumentSpace_projects: 'Project Main',
+          SelectDocumentType_projects: 'submittal-arch',
+        },
+      })) as UiProcessRenderResult;
+
+      expect(pickerHandoffPort.consumeHandoff).not.toHaveBeenCalled();
+      expect(switched.pickedFiles).toEqual(pickedFiles);
+      expect(switched.selectionState?.files).toEqual([
+        { text: 'Upload.pdf', value: 'up-1', selected: true },
+        { text: 'DrivePick.pdf', value: 'drv-1', selected: true },
+        { text: 'Msg2.pdf', value: 'att-2', selected: false },
+      ]);
+
+      await adapter.processUiEvent({
+        actionName: 'processDocument',
+        hostApp: 'GMAIL',
+        gmail: { messageId: 'msg-1', threadId: 'th-1' },
+        parameters: {
+          previousMessageId: 'msg-2',
+          pickedFiles: JSON.stringify(pickedFiles),
+        },
+        formData: {
+          SelectEmailMessage: 'msg-2',
+          SelectFiles: ['up-1', 'drv-1', 'att-2'],
+          SaveEmailToPdf: 'true',
+          SelectDocumentSpaceType: 'projects',
+          SelectDocumentSpace_projects: 'Project Main',
+          SelectDocumentType_projects: 'submittal-arch',
+        },
+      });
+
+      expect(processDocument).toHaveBeenCalledTimes(1);
+      const [docPayload] = processDocument.mock.calls[0];
+      expect(docPayload.sourceFiles).toEqual([
+        { id: 'up-1', name: 'Upload.pdf', mimeType: 'application/pdf', origin: 'uploaded' },
+        { id: 'drv-1', name: 'DrivePick.pdf', mimeType: 'application/pdf', origin: 'drive' },
+        { id: 'att-2', name: 'Msg2.pdf', mimeType: 'application/pdf', origin: 'gmail-attachment' },
+        { id: 'email-pdf-msg-2', mimeType: 'application/pdf', origin: 'email-pdf' },
+      ]);
+    });
+
+    it('truncates oversized handoff pickedFiles with non-blocking status warning and fails open on malformed parameters.pickedFiles (#514)', async () => {
+      const oversizedPicked = Array.from({ length: 30 }, (_, idx) => ({
+        id: `pick-${idx}`,
+        name: `Picked-${idx}.pdf`,
+        mimeType: 'application/pdf',
+        origin: 'uploaded' as const,
+      }));
+      const consumeHandoff = vi.fn().mockResolvedValue({ files: oversizedPicked });
+      const { adapter } = buildAdapterWithHandoff({ consumeHandoff });
+
+      const cappedRes = await adapter.processUiEvent({
+        hostApp: 'DRIVE',
+        selectedItems: [{ id: 'drv-1', title: 'Host.pdf', mimeType: 'application/pdf' }],
+      });
+
+      expect(cappedRes.pickedFiles).toHaveLength(25);
+      expect(cappedRes.statusMessages).toContain(
+        'Only the first subset of picked files was kept to stay within Workspace Add-on payload limits.'
+      );
+
+      // Malformed JSON
+      const badJsonRes = await adapter.processUiEvent({
+        hostApp: 'DRIVE',
+        selectedItems: [{ id: 'drv-1', title: 'Host.pdf', mimeType: 'application/pdf' }],
+        parameters: { action: 'onFormChange', pickedFiles: '{not-valid-json' },
+      });
+      expect(badJsonRes.pickedFiles).toBeUndefined();
+      expect(badJsonRes.statusMessages).toContain(
+        'Could not restore previously picked files — please select them again if needed.'
+      );
+
+      // Schema-invalid array
+      const badSchemaRes = await adapter.processUiEvent({
+        hostApp: 'DRIVE',
+        selectedItems: [{ id: 'drv-1', title: 'Host.pdf', mimeType: 'application/pdf' }],
+        parameters: {
+          action: 'onFormChange',
+          pickedFiles: JSON.stringify([{ id: 'x', origin: 'invalid-origin' }]),
+        },
+      });
+      expect(badSchemaRes.pickedFiles).toBeUndefined();
+      expect(badSchemaRes.statusMessages).toContain(
+        'Could not restore previously picked files — please select them again if needed.'
+      );
     });
   });
 });

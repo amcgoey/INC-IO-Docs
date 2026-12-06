@@ -1285,7 +1285,7 @@ describe('App integration tests', () => {
           url: '/documents?eventName=onSubmit',
           payload: {
             ...basePayload,
-            sourceFiles: [{ id: 'file-1' }, { id: 'file-2' }],
+            sourceFiles: [{ id: 'file-1', origin: 'drive' }, { id: 'file-2', origin: 'drive' }],
           },
         });
         expect(multiRes.statusCode).toBe(400);
@@ -1313,7 +1313,7 @@ describe('App integration tests', () => {
           url: '/documents?eventName=onSubmit',
           payload: {
             ...basePayload,
-            sourceFiles: [{ id: 'folder-submittal' }],
+            sourceFiles: [{ id: 'folder-submittal', origin: 'drive' }],
           },
         });
         expect(folderRes.statusCode).toBe(400);
@@ -1326,7 +1326,7 @@ describe('App integration tests', () => {
           url: '/documents?eventName=onSubmit',
           payload: {
             ...basePayload,
-            sourceFiles: [{ id: 'shortcut-to-folder' }],
+            sourceFiles: [{ id: 'shortcut-to-folder', origin: 'drive' }],
           },
         });
         expect(shortcutFolderRes.statusCode).toBe(400);
@@ -1339,14 +1339,14 @@ describe('App integration tests', () => {
           url: '/documents?eventName=onSubmit',
           payload: {
             ...basePayload,
-            sourceFiles: [{ id: 'shortcut-to-pdf' }],
+            sourceFiles: [{ id: 'shortcut-to-pdf', origin: 'drive' }],
           },
         });
         expect(shortcutFileRes.statusCode).toBe(200);
         const shortcutFileBody = JSON.parse(shortcutFileRes.payload);
         expect(shortcutFileBody.success).toBe(true);
         expect(shortcutFileBody.data.sourceFiles).toEqual([
-          { id: 'real-submittal-pdf', name: 'Submittal.pdf', mimeType: 'application/pdf' },
+          { id: 'real-submittal-pdf', name: 'Submittal.pdf', mimeType: 'application/pdf', origin: 'drive' },
         ]);
         expect(mockDispatcher.dispatch).toHaveBeenCalled();
       } finally {
@@ -1945,7 +1945,8 @@ describe('App integration tests', () => {
       expect(res.statusCode).toBe(200);
       const body = JSON.parse(res.payload);
       expect(body.action.navigations[0].pushCard.header.title).toBe('INC-IO Engine');
-      expect(body.action.navigations[0].pushCard.sections[0].header).toBe('Document Type');
+      expect(body.action.navigations[0].pushCard.sections[0].header).toBe('File Selection');
+      expect(body.action.navigations[0].pushCard.sections[1].header).toBe('Document Type');
     });
 
   });
@@ -2034,6 +2035,8 @@ describe('App integration tests', () => {
         documentSchemaRegistry: mockManifestRegistry,
         activityEngine: mockActivityEngine,
         documentSpaceService: failingSpaceService,
+        pickerUrl: 'https://picker.example.com',
+        pickerEnv: 'prod',
       });
 
       await expect(appInstance.initialize()).resolves.toBeUndefined();
@@ -2049,6 +2052,8 @@ describe('App integration tests', () => {
         documentSchemaRegistry: mockManifestRegistry,
         activityEngine: mockActivityEngine,
         documentSpaceService: failingSpaceService,
+        pickerUrl: 'https://picker.example.com',
+        pickerEnv: 'prod',
       });
 
       await expect(appInstance.initialize()).rejects.toThrow(
@@ -2066,8 +2071,167 @@ describe('App integration tests', () => {
           documentSchemaRegistry: mockManifestRegistry,
           activityEngine: mockActivityEngine,
           documentSpaceService: failingSpaceService,
+          pickerUrl: 'https://picker.example.com',
+          pickerEnv: 'prod',
         })
       ).toThrow(/WORKSPACE_ADDON_OAUTH_CLIENT_ID/);
+    });
+  });
+
+  describe('PICKER_URL and PICKER_ENV startup validation and AppOptions injection (#512)', () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it('fails fast in NODE_ENV=production when PICKER_URL or PICKER_ENV is missing', () => {
+      vi.stubEnv('NODE_ENV', 'production');
+      vi.stubEnv('WORKSPACE_ADDON_OAUTH_CLIENT_ID', 'test-oauth-client-id');
+      vi.stubEnv('PICKER_URL', '');
+      vi.stubEnv('PICKER_ENV', '');
+
+      expect(() =>
+        createApp({
+          skipSpaceValidation: true,
+          documentSchemaRegistry: mockManifestRegistry,
+          activityEngine: mockActivityEngine,
+        })
+      ).toThrow(/PICKER_URL.*PICKER_ENV/);
+    });
+
+    it('fails fast in any environment when PICKER_URL or PICKER_ENV is partially set or malformed', () => {
+      vi.stubEnv('NODE_ENV', 'test');
+
+      expect(() =>
+        createApp({
+          skipSpaceValidation: true,
+          documentSchemaRegistry: mockManifestRegistry,
+          activityEngine: mockActivityEngine,
+          pickerUrl: 'https://picker.example.com',
+        })
+      ).toThrow(/PICKER_URL.*PICKER_ENV/);
+
+      expect(() =>
+        createApp({
+          skipSpaceValidation: true,
+          documentSchemaRegistry: mockManifestRegistry,
+          activityEngine: mockActivityEngine,
+          pickerEnv: 'dev',
+        })
+      ).toThrow(/PICKER_URL.*PICKER_ENV/);
+
+      expect(() =>
+        createApp({
+          skipSpaceValidation: true,
+          documentSchemaRegistry: mockManifestRegistry,
+          activityEngine: mockActivityEngine,
+          pickerUrl: 'http://insecure.example.com',
+          pickerEnv: 'dev',
+        })
+      ).toThrow(/https:\/\//);
+
+      expect(() =>
+        createApp({
+          skipSpaceValidation: true,
+          documentSchemaRegistry: mockManifestRegistry,
+          activityEngine: mockActivityEngine,
+          pickerUrl: 'https://picker.example.com',
+          pickerEnv: 'staging',
+        })
+      ).toThrow(/PICKER_ENV/);
+    });
+
+    it('gracefully disables Picker in non-production when both PICKER_URL and PICKER_ENV are unset, and injects normalized config via AppOptions without mutating process.env', async () => {
+      vi.stubEnv('NODE_ENV', 'test');
+      vi.stubEnv('PICKER_URL', '');
+      vi.stubEnv('PICKER_ENV', '');
+
+      const pickerTestManifestProvider = {
+        getRawManifest: vi.fn().mockResolvedValue({
+          documentTypes: ['./types/submittal-arch.json'],
+          workspace: {
+            defaultDocumentSpaceType: 'projects',
+            defaultDocumentType: 'submittal-arch',
+          },
+          documentSpaceTypes: [
+            {
+              id: 'projects',
+              name: 'Projects',
+              allowedDocumentTypes: ['submittal-arch'],
+            },
+          ],
+        }),
+        readParsedSchema: vi.fn().mockResolvedValue({
+          key: 'submittal-arch',
+          name: 'Submittal',
+          documentSchema: { fields: [{ key: 'title', name: 'Title', type: 'string' }] },
+          documentUiSchema: { layout: ['title'], fields: { title: { label: 'Title' } } },
+        }),
+        getDriveConfig: vi.fn().mockResolvedValue(undefined),
+        getWorkspaceConfig: vi.fn().mockResolvedValue({
+          defaultDocumentSpaceType: 'projects',
+          defaultDocumentType: 'submittal-arch',
+        }),
+        getSheetsConfig: vi.fn().mockResolvedValue(undefined),
+      } as unknown as CompositeManifestProvider;
+
+      const mockDocSpaceService = {
+        initialize: vi.fn().mockResolvedValue(undefined),
+        getAllTypes: vi.fn().mockReturnValue([
+          {
+            id: 'projects',
+            displayName: 'Projects',
+            spaceSchema: { allowedDocumentTypes: ['submittal-arch'] },
+          },
+        ]),
+        getCollection: vi.fn().mockResolvedValue({ spaces: [] }),
+        validateEndToEnd: vi.fn().mockResolvedValue([]),
+      } as unknown as AppInstance['documentSpaceService'];
+
+      const appDisabled = createApp({
+        skipSpaceValidation: true,
+        manifestProvider: pickerTestManifestProvider,
+        documentSpaceService: mockDocSpaceService,
+        activityEngine: mockActivityEngine,
+        authVerifier: { verifyToken: vi.fn().mockResolvedValue({ isValid: true }) },
+      });
+      await appDisabled.initialize();
+
+      const disabledRes = await appDisabled.server.inject({
+        method: 'POST',
+        url: '/workspace/homepage',
+        headers: { authorization: 'Bearer valid' },
+        payload: { hostApp: 'DRIVE' },
+      });
+      expect(disabledRes.statusCode).toBe(200);
+      expect(disabledRes.payload).toContain('File Selection');
+      expect(disabledRes.payload).not.toContain('Browse / Upload Files');
+
+      const appEnabled = createApp({
+        skipSpaceValidation: true,
+        manifestProvider: pickerTestManifestProvider,
+        documentSpaceService: mockDocSpaceService,
+        activityEngine: mockActivityEngine,
+        authVerifier: { verifyToken: vi.fn().mockResolvedValue({ isValid: true }) },
+        pickerUrl: 'https://picker.example.com///',
+        pickerEnv: 'dev',
+      });
+      await appEnabled.initialize();
+
+      const enabledRes = await appEnabled.server.inject({
+        method: 'POST',
+        url: '/workspace/homepage',
+        headers: { authorization: 'Bearer valid' },
+        payload: {
+          hostApp: 'DRIVE',
+          userEmail: 'alice@example.com',
+        },
+      });
+      expect(enabledRes.statusCode).toBe(200);
+      expect(enabledRes.payload).toContain('Browse / Upload Files');
+      expect(enabledRes.payload).toContain(
+        'https://picker.example.com/?contextKey=drive%3Ahomepage&host=drive&loginHint=alice%40example.com'
+      );
+      expect(process.env.PICKER_URL).toBe('');
     });
   });
 

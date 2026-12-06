@@ -184,367 +184,54 @@ describe('File Selection Block', () => {
     });
   });
 
-  describe('fileSourceDropdown and widget swapping', () => {
-    const sampleSources = [
-      { text: 'Email Attachments', value: 'Email Attachments', selected: true },
-      { text: 'Google Drive URL', value: 'Google Drive URL', selected: false },
-    ];
-
-    it('renders file source DROPDOWN at the top when fileSourceDropdown and fileSources are provided', () => {
-      const section = buildFileSelectionSection(
-        {
-          spaceTypes: [],
-          spaces: [],
-          documentTypes: [],
-          files: sampleFiles,
-          fileSources: sampleSources,
-        },
-        {
-          fileSourceDropdown: {
-            name: 'SelectFileSource',
-            label: 'File Source',
-            onChangeAction: { action: 'onFileSourceChange' },
-          },
-        }
-      );
-
-      expect(Value.Check(UiViewSectionSchema, section)).toBe(true);
-      expect(section.widgets).toHaveLength(2);
-
-      const dropdown = section.widgets[0].selectionInput;
-      expect(dropdown).toBeDefined();
-      expect(dropdown?.name).toBe('SelectFileSource');
-      expect(dropdown?.label).toBe('File Source');
-      expect(dropdown?.type).toBe('DROPDOWN');
-      expect(dropdown?.items).toEqual(sampleSources);
-      expect(dropdown?.onChangeAction).toEqual({ action: 'onFileSourceChange' });
-
-      // Second widget is the files checkbox list
-      expect(section.widgets[1].selectionInput?.name).toBe('SelectFiles');
-      expect(section.widgets[1].selectionInput?.type).toBe('CHECK_BOX');
-    });
-
-    it('renders textInput when formData.SelectFileSource === Google Drive URL', () => {
-      const section = buildFileSelectionSection(
-        {
-          spaceTypes: [],
-          spaces: [],
-          documentTypes: [],
-          files: sampleFiles,
-          fileSources: sampleSources,
-        },
-        {
-          formData: {
-            SelectFileSource: 'Google Drive URL',
-            InputDriveURL: 'https://drive.google.com/open?id=xyz',
-          },
-          fileSourceDropdown: {
-            name: 'SelectFileSource',
-            label: 'File Source',
-          },
-          urlInput: {
-            name: 'InputDriveURL',
-            label: 'Google Drive URL',
-            hintText: 'Enter Google Drive file or folder URL',
-            activeOnSourceValue: 'Google Drive URL',
-          },
-          toggleInput: {
-            name: 'SaveEmailToPdf',
-            text: 'Save Email to PDF',
-            value: 'true',
-          },
-        }
-      );
-
-      expect(Value.Check(UiViewSectionSchema, section)).toBe(true);
-      expect(section.widgets).toHaveLength(3);
-
-      // Widget 0: Dropdown
-      expect(section.widgets[0].selectionInput?.name).toBe('SelectFileSource');
-
-      // Widget 1: textInput for Drive URL
-      const textInput = section.widgets[1].textInput;
-      expect(textInput).toBeDefined();
-      expect(textInput?.name).toBe('InputDriveURL');
-      expect(textInput?.label).toBe('Google Drive URL');
-      expect(textInput?.hintText).toBe('Enter Google Drive file or folder URL');
-      expect(textInput?.value).toBe('https://drive.google.com/open?id=xyz');
-
-      // Widget 2: SWITCH toggle at bottom
-      expect(section.widgets[2].selectionInput?.name).toBe('SaveEmailToPdf');
-      expect(section.widgets[2].selectionInput?.type).toBe('SWITCH');
-    });
-
-    it('renders empty string in textInput when formData has no url value', () => {
-      const section = buildFileSelectionSection(
-        {
-          spaceTypes: [],
-          spaces: [],
-          documentTypes: [],
-          files: sampleFiles,
-          fileSources: sampleSources,
-        },
-        {
-          formData: {
-            SelectFileSource: 'Google Drive URL',
-          },
-          fileSourceDropdown: {
-            name: 'SelectFileSource',
-          },
-          urlInput: {
-            name: 'InputDriveURL',
-            label: 'Google Drive URL',
-            hintText: 'Enter URL',
-            activeOnSourceValue: 'Google Drive URL',
-          },
-        }
-      );
-
-      expect(section.widgets[1].textInput?.value).toBe('');
-    });
-
-    it('swaps back to checkbox list when SelectFileSource is Email Attachments and toggle stays at bottom', () => {
-      const section = buildFileSelectionSection(
-        {
-          spaceTypes: [],
-          spaces: [],
-          documentTypes: [],
-          files: sampleFiles,
-          fileSources: sampleSources,
-        },
-        {
-          formData: {
-            SelectFileSource: 'Email Attachments',
-          },
-          fileSourceDropdown: {
-            name: 'SelectFileSource',
-            label: 'File Source',
-          },
-          urlInput: {
-            name: 'InputDriveURL',
-            label: 'Google Drive URL',
-            hintText: 'Enter URL',
-            activeOnSourceValue: 'Google Drive URL',
-          },
-          toggleInput: {
-            name: 'SaveEmailToPdf',
-            text: 'Save Email to PDF',
-            value: 'true',
-          },
-        }
-      );
-
-      expect(Value.Check(UiViewSectionSchema, section)).toBe(true);
-      expect(section.widgets).toHaveLength(3);
-
-      // Widget 0: Dropdown
-      expect(section.widgets[0].selectionInput?.name).toBe('SelectFileSource');
-
-      // Widget 1: CHECK_BOX for attachments
-      expect(section.widgets[1].selectionInput?.name).toBe('SelectFiles');
-      expect(section.widgets[1].selectionInput?.type).toBe('CHECK_BOX');
-      expect(section.widgets[1].selectionInput?.items).toEqual(sampleFiles);
-
-      // Widget 2: SWITCH toggle
-      expect(section.widgets[2].selectionInput?.name).toBe('SaveEmailToPdf');
-      expect(section.widgets[2].selectionInput?.type).toBe('SWITCH');
-    });
-
-    it('swaps back to textParagraph when SelectFileSource is Email Attachments and files are empty', () => {
-      const section = buildFileSelectionSection(
-        {
-          spaceTypes: [],
-          spaces: [],
-          documentTypes: [],
-          files: [],
-          fileSources: sampleSources,
-        },
-        {
-          emptyText: 'No attachments found.',
-          formData: {
-            SelectFileSource: 'Email Attachments',
-          },
-          fileSourceDropdown: {
-            name: 'SelectFileSource',
-          },
-          urlInput: {
-            name: 'InputDriveURL',
-            label: 'Google Drive URL',
-            hintText: 'Enter URL',
-            activeOnSourceValue: 'Google Drive URL',
-          },
-          toggleInput: {
-            name: 'SaveEmailToPdf',
-            text: 'Save Email to PDF',
-            value: 'true',
-          },
-        }
-      );
-
-      expect(Value.Check(UiViewSectionSchema, section)).toBe(true);
-      expect(section.widgets).toHaveLength(3);
-
-      // Widget 0: Dropdown
-      expect(section.widgets[0].selectionInput?.name).toBe('SelectFileSource');
-
-      // Widget 1: textParagraph
-      expect(section.widgets[1].textParagraph?.text).toBe('No attachments found.');
-
-      // Widget 2: SWITCH toggle
-      expect(section.widgets[2].selectionInput?.name).toBe('SaveEmailToPdf');
-    });
-
-    it('renders itemDropdown at widget index 0 above SelectFileSource in both Email Attachments and Google Drive URL modes', () => {
+  describe('itemDropdown option', () => {
+    it('renders itemDropdown above SelectFiles and toggleInput when threadMessages are provided', () => {
       const threadMessages: SelectionItem[] = [
-        { text: '(1) Alice | 261019', value: 'msg-1', selected: true },
+        { text: '(1) Alice | 261020', value: 'msg-1', selected: true },
         { text: '(2) Bob | 261019', value: 'msg-2', selected: false },
       ];
 
-      // Email Attachments mode
-      const emailSection = buildFileSelectionSection(
-        {
-          spaceTypes: [],
-          spaces: [],
-          documentTypes: [],
-          files: sampleFiles,
-          fileSources: sampleSources,
-          threadMessages,
-        },
-        {
-          formData: {
-            SelectEmailMessage: 'msg-1',
-            SelectFileSource: 'Email Attachments',
-          },
-          itemDropdown: {
-            name: 'SelectEmailMessage',
-            label: 'Email',
-          },
-          fileSourceDropdown: {
-            name: 'SelectFileSource',
-            label: 'File Source',
-          },
-          urlInput: {
-            name: 'InputDriveURL',
-            label: 'Google Drive URL',
-            hintText: 'Enter URL',
-            activeOnSourceValue: 'Google Drive URL',
-          },
-          toggleInput: {
-            name: 'SaveEmailToPdf',
-            text: 'Save Email to PDF',
-            value: 'true',
-          },
-        }
-      );
-
-      expect(Value.Check(UiViewSectionSchema, emailSection)).toBe(true);
-      expect(emailSection.widgets).toHaveLength(4);
-      // Widget 0: itemDropdown
-      expect(emailSection.widgets[0].selectionInput?.name).toBe('SelectEmailMessage');
-      expect(emailSection.widgets[0].selectionInput?.label).toBe('Email');
-      expect(emailSection.widgets[0].selectionInput?.type).toBe('DROPDOWN');
-      expect(emailSection.widgets[0].selectionInput?.items).toEqual(threadMessages);
-      // Widget 1: fileSourceDropdown
-      expect(emailSection.widgets[1].selectionInput?.name).toBe('SelectFileSource');
-      // Widget 2: CHECK_BOX
-      expect(emailSection.widgets[2].selectionInput?.name).toBe('SelectFiles');
-      // Widget 3: SWITCH
-      expect(emailSection.widgets[3].selectionInput?.name).toBe('SaveEmailToPdf');
-
-      // Google Drive URL mode
-      const driveSection = buildFileSelectionSection(
-        {
-          spaceTypes: [],
-          spaces: [],
-          documentTypes: [],
-          files: sampleFiles,
-          fileSources: sampleSources,
-          threadMessages,
-        },
-        {
-          formData: {
-            SelectEmailMessage: 'msg-1',
-            SelectFileSource: 'Google Drive URL',
-            InputDriveURL: 'https://drive.google.com/file/d/123/view',
-          },
-          itemDropdown: {
-            name: 'SelectEmailMessage',
-            label: 'Email',
-            items: threadMessages,
-          },
-          fileSourceDropdown: {
-            name: 'SelectFileSource',
-            label: 'File Source',
-          },
-          urlInput: {
-            name: 'InputDriveURL',
-            label: 'Google Drive URL',
-            hintText: 'Enter URL',
-            activeOnSourceValue: 'Google Drive URL',
-          },
-          toggleInput: {
-            name: 'SaveEmailToPdf',
-            text: 'Save Email to PDF',
-            value: 'true',
-          },
-        }
-      );
-
-      expect(Value.Check(UiViewSectionSchema, driveSection)).toBe(true);
-      expect(driveSection.widgets).toHaveLength(4);
-      // Widget 0: itemDropdown
-      expect(driveSection.widgets[0].selectionInput?.name).toBe('SelectEmailMessage');
-      expect(driveSection.widgets[0].selectionInput?.label).toBe('Email');
-      expect(driveSection.widgets[0].selectionInput?.type).toBe('DROPDOWN');
-      // Widget 1: fileSourceDropdown
-      expect(driveSection.widgets[1].selectionInput?.name).toBe('SelectFileSource');
-      // Widget 2: textInput (InputDriveURL)
-      expect(driveSection.widgets[2].textInput?.name).toBe('InputDriveURL');
-      // Widget 3: SWITCH
-      expect(driveSection.widgets[3].selectionInput?.name).toBe('SaveEmailToPdf');
-    });
-
-    it('attaches onChangeAction to textInput when urlInput.onChangeAction is provided (Ticket #294)', () => {
       const section = buildFileSelectionSection(
         {
           spaceTypes: [],
           spaces: [],
           documentTypes: [],
           files: sampleFiles,
-          fileSources: sampleSources,
+          threadMessages,
         },
         {
+          collapsible: false,
           formData: {
-            SelectFileSource: 'Google Drive URL',
-            InputDriveURL: 'https://drive.google.com/open?id=xyz',
+            SelectEmailMessage: 'msg-1',
           },
-          fileSourceDropdown: {
-            name: 'SelectFileSource',
-            label: 'File Source',
+          itemDropdown: {
+            name: 'SelectEmailMessage',
+            label: 'Email',
+            onChangeAction: { action: 'onEmailMessageChange' },
           },
-          urlInput: {
-            name: 'InputDriveURL',
-            label: 'Google Drive URL',
-            hintText: 'Enter URL',
-            activeOnSourceValue: 'Google Drive URL',
-            onChangeAction: {
-              action: 'onFormChange',
-              parameters: {
-                previousDriveUrl: 'https://drive.google.com/open?id=xyz',
-              },
-            },
+          toggleInput: {
+            name: 'SaveEmailToPdf',
+            text: 'Save Email to PDF',
+            value: 'true',
           },
         }
       );
 
       expect(Value.Check(UiViewSectionSchema, section)).toBe(true);
-      const textInput = section.widgets[1].textInput;
-      expect(textInput?.onChangeAction).toEqual({
-        action: 'onFormChange',
-        parameters: {
-          previousDriveUrl: 'https://drive.google.com/open?id=xyz',
-        },
+      expect(section.collapsible).toBe(false);
+      expect(section.widgets).toHaveLength(3);
+      // Widget 0: itemDropdown
+      expect(section.widgets[0].selectionInput?.name).toBe('SelectEmailMessage');
+      expect(section.widgets[0].selectionInput?.label).toBe('Email');
+      expect(section.widgets[0].selectionInput?.type).toBe('DROPDOWN');
+      expect(section.widgets[0].selectionInput?.items).toEqual(threadMessages);
+      expect(section.widgets[0].selectionInput?.onChangeAction).toEqual({
+        action: 'onEmailMessageChange',
       });
+      // Widget 1: CHECK_BOX
+      expect(section.widgets[1].selectionInput?.name).toBe('SelectFiles');
+      // Widget 2: SWITCH
+      expect(section.widgets[2].selectionInput?.name).toBe('SaveEmailToPdf');
     });
 
     it('omits itemDropdown when itemDropdown option is not provided or items are empty', () => {
@@ -554,19 +241,68 @@ describe('File Selection Block', () => {
           spaces: [],
           documentTypes: [],
           files: sampleFiles,
-          fileSources: sampleSources,
+          threadMessages: [],
         },
         {
-          fileSourceDropdown: {
-            name: 'SelectFileSource',
-            label: 'File Source',
+          itemDropdown: {
+            name: 'SelectEmailMessage',
+            label: 'Email',
           },
         }
       );
 
-      expect(section.widgets).toHaveLength(2);
-      expect(section.widgets[0].selectionInput?.name).toBe('SelectFileSource');
-      expect(section.widgets[1].selectionInput?.name).toBe('SelectFiles');
+      expect(section.widgets).toHaveLength(1);
+      expect(section.widgets[0].selectionInput?.name).toBe('SelectFiles');
+    });
+
+    it('renders Browse / Upload Files pickerLaunch button and inline reload warning before SaveEmailToPdf when pickerLaunch is provided, and omits both when absent', () => {
+      const withPicker = buildFileSelectionSection(
+        {
+          spaceTypes: [],
+          spaces: [],
+          documentTypes: [],
+          files: sampleFiles,
+          threadMessages: [{ text: '(1) Alice | 261019', value: 'msg-1', selected: true }],
+        },
+        {
+          collapsible: false,
+          formData: { SelectEmailMessage: 'msg-1' },
+          itemDropdown: {
+            name: 'SelectEmailMessage',
+            label: 'Email',
+            onChangeAction: { action: 'onEmailMessageChange' },
+          },
+          pickerLaunch: {
+            contextKey: 'gmail:message:msg-1',
+            host: 'gmail',
+          },
+          toggleInput: {
+            name: 'SaveEmailToPdf',
+            text: 'Save Email to PDF',
+            value: 'true',
+          },
+        }
+      );
+
+      expect(Value.Check(UiViewSectionSchema, withPicker)).toBe(true);
+      expect(withPicker.widgets).toHaveLength(5);
+      expect(withPicker.widgets[0].selectionInput?.name).toBe('SelectEmailMessage');
+      expect(withPicker.widgets[1].selectionInput?.name).toBe('SelectFiles');
+      expect(withPicker.widgets[2].buttonList?.buttons).toEqual([
+        {
+          text: 'Browse / Upload Files',
+          onClick: {
+            pickerLaunch: {
+              contextKey: 'gmail:message:msg-1',
+              host: 'gmail',
+            },
+          },
+        },
+      ]);
+      expect(withPicker.widgets[3].textParagraph?.text).toBe(
+        'Selecting files reloads this card and resets unsaved edits.'
+      );
+      expect(withPicker.widgets[4].selectionInput?.name).toBe('SaveEmailToPdf');
     });
   });
 });

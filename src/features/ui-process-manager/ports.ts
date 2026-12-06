@@ -10,15 +10,11 @@ import {
   ProcessUiStateEventSchema,
   type ProcessUiStateEvent,
   SELECT_FILES_KEY,
-  SELECT_FILE_SOURCE_KEY,
-  SELECT_ATTACHMENTS_KEY,
-  INPUT_DRIVE_URL_KEY,
   SAVE_EMAIL_TO_PDF_KEY,
   SELECT_EMAIL_MESSAGE_KEY,
   SELECT_DOCUMENT_LOG_KEY,
   EPHEMERAL_UI_SELECTION_KEYS,
   isSelectionKey,
-  parseGoogleDriveUrl,
   extractSelectFilesSet,
   formatThreadEmailOptionLabel,
   IN_CARD_ACTIONS,
@@ -28,6 +24,8 @@ import {
   type UiProcessGmailAttachmentDescriptor,
   UiProcessGmailMessageDescriptorSchema,
   type UiProcessGmailMessageDescriptor,
+  PickedFileEntrySchema,
+  type PickedFileEntry,
 } from './domain';
 
 export {
@@ -46,15 +44,11 @@ export {
   ProcessUiStateEventSchema,
   type ProcessUiStateEvent,
   SELECT_FILES_KEY,
-  SELECT_FILE_SOURCE_KEY,
-  SELECT_ATTACHMENTS_KEY,
-  INPUT_DRIVE_URL_KEY,
   SAVE_EMAIL_TO_PDF_KEY,
   SELECT_EMAIL_MESSAGE_KEY,
   SELECT_DOCUMENT_LOG_KEY,
   EPHEMERAL_UI_SELECTION_KEYS,
   isSelectionKey,
-  parseGoogleDriveUrl,
   extractSelectFilesSet,
   formatThreadEmailOptionLabel,
   IN_CARD_ACTIONS,
@@ -128,6 +122,14 @@ export type UiProcessDocumentExecutionOutcome = Static<
   typeof UiProcessDocumentExecutionOutcomeSchema
 >;
 
+export const UiProcessPickerLaunchSchema = Type.Object(
+  {
+    contextKey: Type.String({ minLength: 1 }),
+    host: Type.Union([Type.Literal('drive'), Type.Literal('gmail')]),
+  },
+  { additionalProperties: false }
+);
+
 export const UiProcessResultSchema = Type.Object({
   type: Type.Literal('render'),
   viewId: Type.String({ minLength: 1 }),
@@ -142,6 +144,10 @@ export const UiProcessResultSchema = Type.Object({
   isUpdateCard: Type.Optional(Type.Union([Type.Boolean(), Type.Undefined()])),
   popToRoot: Type.Optional(Type.Union([Type.Boolean(), Type.Undefined()])),
   notification: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+  pickerLaunch: Type.Optional(Type.Union([UiProcessPickerLaunchSchema, Type.Undefined()])),
+  pickedFiles: Type.Optional(
+    Type.Union([Type.Array(PickedFileEntrySchema), Type.Undefined()])
+  ),
   executionOutcome: Type.Optional(
     Type.Union([UiProcessDocumentExecutionOutcomeSchema, Type.Undefined()])
   ),
@@ -209,6 +215,12 @@ export const UiProcessSourceFileDtoSchema = Type.Object({
   name: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
   mimeType: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
   content: Type.Optional(Type.Union([Type.Uint8Array(), Type.Undefined()])),
+  origin: Type.Union([
+    Type.Literal('drive'),
+    Type.Literal('uploaded'),
+    Type.Literal('gmail-attachment'),
+    Type.Literal('email-pdf'),
+  ]),
 });
 export type UiProcessSourceFileDto = Static<typeof UiProcessSourceFileDtoSchema>;
 
@@ -315,6 +327,12 @@ export const UiProcessSourceContextItemSchema = Type.Object({
   id: Type.String({ minLength: 1 }),
   name: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
   mimeType: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+  origin: Type.Union([
+    Type.Literal('drive'),
+    Type.Literal('uploaded'),
+    Type.Literal('gmail-attachment'),
+    Type.Literal('email-pdf'),
+  ]),
 });
 export type UiProcessSourceContextItem = Static<typeof UiProcessSourceContextItemSchema>;
 
@@ -350,7 +368,6 @@ export const UiProcessSourceContextSchema = Type.Object({
   items: Type.Optional(Type.Union([Type.Array(UiProcessSourceContextItemSchema), Type.Undefined()])),
   candidateSpaces: Type.Optional(Type.Union([Type.Array(UiProcessCandidateSpaceDescriptorSchema), Type.Undefined()])),
   email: Type.Optional(Type.Union([UiProcessSourceEmailDescriptorSchema, Type.Undefined()])),
-  isDriveUrl: Type.Optional(Type.Union([Type.Boolean(), Type.Undefined()])),
 });
 export type UiProcessSourceContext = Static<typeof UiProcessSourceContextSchema>;
 
@@ -381,6 +398,19 @@ export interface UiProcessLockedFieldsPort {
     selectedLogId?: string | undefined;
     formData: Readonly<Record<string, unknown>>;
   }): Promise<Record<string, string>>;
+}
+
+export interface PickerHandoffConsumeResult {
+  files?: PickedFileEntry[] | undefined;
+  warning?: string | undefined;
+  consumedHandoffId?: string | undefined;
+}
+
+export interface PickerHandoffPort {
+  consumeHandoff(params: {
+    contextKey: string;
+    nowMs?: number | undefined;
+  }): Promise<PickerHandoffConsumeResult>;
 }
 
 // --- Driving Port ---

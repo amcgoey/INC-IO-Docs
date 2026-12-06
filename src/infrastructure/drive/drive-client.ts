@@ -1274,6 +1274,142 @@ export class GoogleDriveClient {
       this.wrapApiError('trash', error);
     }
   }
+
+  /**
+   * Lists non-trashed Picker handoff JSON files in the user's My Drive ordered newest-first.
+   */
+  async listHandoffFiles(
+    env: 'dev' | 'prod',
+    options?: DriveOperationOptions
+  ): Promise<
+    Array<{
+      id: string;
+      name: string;
+      createdTime?: string | undefined;
+      size?: number | undefined;
+    }>
+  > {
+    const drive = this.getDrive(options?.auth);
+    const signal = options?.signal;
+    const escapedEnv = escapeDriveQuery(env);
+    const q = `trashed = false and appProperties has { key='incIoRole' and value='picker-handoff' } and appProperties has { key='incIoEnv' and value='${escapedEnv}' }`;
+
+    try {
+      throwIfAborted(signal);
+      const res = await this.executeWithRetry(
+        () =>
+          drive.files.list(
+            {
+              q,
+              spaces: 'drive',
+              corpora: 'user',
+              orderBy: 'createdTime desc',
+              pageSize: 5,
+              fields: 'files(id,name,createdTime,size)',
+            },
+            ...(signal ? [{ signal }] : [])
+          ),
+        signal
+      );
+
+      const files = res.data.files ?? [];
+      return files
+        .filter((file): file is typeof file & { id: string; name: string } =>
+          Boolean(file.id && file.name)
+        )
+        .map((file) => {
+          const parsedSize =
+            typeof file.size === 'string' || typeof file.size === 'number'
+              ? Number(file.size)
+              : NaN;
+          return {
+            id: file.id,
+            name: file.name,
+            ...(file.createdTime ? { createdTime: file.createdTime } : {}),
+            ...(Number.isFinite(parsedSize) ? { size: parsedSize } : {}),
+          };
+        });
+    } catch (error) {
+      this.wrapApiError('listHandoffFiles', error);
+    }
+  }
+
+  /**
+   * Discovers the canonical My Drive Picker staging folder for the given environment.
+   */
+  async findPickerStagingFolderId(
+    env: 'dev' | 'prod',
+    options?: DriveOperationOptions
+  ): Promise<string | undefined> {
+    const drive = this.getDrive(options?.auth);
+    const signal = options?.signal;
+    const escapedEnv = escapeDriveQuery(env);
+    const q = `mimeType = 'application/vnd.google-apps.folder' and trashed = false and 'root' in parents and appProperties has { key='incIoRole' and value='picker-staging' } and appProperties has { key='incIoEnv' and value='${escapedEnv}' }`;
+
+    try {
+      throwIfAborted(signal);
+      const res = await this.executeWithRetry(
+        () =>
+          drive.files.list(
+            {
+              q,
+              spaces: 'drive',
+              corpora: 'user',
+              orderBy: 'createdTime asc',
+              pageSize: 10,
+              fields: 'files(id,name,createdTime)',
+            },
+            ...(signal ? [{ signal }] : [])
+          ),
+        signal
+      );
+
+      const first = res.data.files?.[0];
+      return typeof first?.id === 'string' && first.id.length > 0 ? first.id : undefined;
+    } catch (error) {
+      this.wrapApiError('findPickerStagingFolderId', error);
+    }
+  }
+
+  /**
+   * Lists up to 10 non-trashed children of `stagingFolderId` created before `createdBeforeIso`.
+   */
+  async listStaleStagingChildren(
+    stagingFolderId: string,
+    createdBeforeIso: string,
+    options?: DriveOperationOptions
+  ): Promise<string[]> {
+    const drive = this.getDrive(options?.auth);
+    const signal = options?.signal;
+    const escapedFolderId = escapeDriveQuery(stagingFolderId);
+    const escapedCutoff = escapeDriveQuery(createdBeforeIso);
+    const q = `'${escapedFolderId}' in parents and trashed = false and createdTime < '${escapedCutoff}'`;
+
+    try {
+      throwIfAborted(signal);
+      const res = await this.executeWithRetry(
+        () =>
+          drive.files.list(
+            {
+              q,
+              spaces: 'drive',
+              corpora: 'user',
+              pageSize: 10,
+              fields: 'files(id)',
+            },
+            ...(signal ? [{ signal }] : [])
+          ),
+        signal
+      );
+
+      return (res.data.files ?? [])
+        .map((file) => (typeof file.id === 'string' ? file.id : ''))
+        .filter((id) => id.length > 0)
+        .slice(0, 10);
+    } catch (error) {
+      this.wrapApiError('listStaleStagingChildren', error);
+    }
+  }
 }
 
 

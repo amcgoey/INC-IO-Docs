@@ -970,7 +970,11 @@ describe('DocumentLog Tracer Bullet Integration (Issue #339)', () => {
     driveState: MockDriveState;
     sheetsState: MockSheetsState;
     primaryTargetId?: string;
-    sourceFiles?: Array<{ id: string; name?: string }>;
+    sourceFiles?: Array<{
+      id: string;
+      name?: string;
+      origin?: 'drive' | 'uploaded' | 'gmail-attachment' | 'email-pdf';
+    }>;
     selectedLogId?: string;
     manifestProviderOverride?: RawManifestProviderPort;
     optionTablePortOverride?: DocumentOptionTablePort;
@@ -1027,7 +1031,14 @@ describe('DocumentLog Tracer Bullet Integration (Issue #339)', () => {
     const driveActivityHandler = new DriveActivityHandler(driveServiceObj, {
       configProvider: manifestProvider,
       ...(params.primaryTargetId !== undefined ? { primaryTargetId: params.primaryTargetId } : {}),
-      ...(params.sourceFiles !== undefined ? { sourceFiles: params.sourceFiles } : {}),
+      ...(params.sourceFiles !== undefined
+        ? {
+            sourceFiles: params.sourceFiles.map((f) => ({
+              ...f,
+              origin: f.origin ?? 'drive',
+            })),
+          }
+        : {}),
     });
 
     const templateRegistry = new EnvTemplateRegistryAdapter({
@@ -1068,7 +1079,6 @@ describe('DocumentLog Tracer Bullet Integration (Issue #339)', () => {
       createDocumentDynamicValidationAdapter(lookupOptions),
       undefined,
       params.selectedLogId,
-      undefined,
       undefined,
       params.optionTablePortOverride ?? createDocumentOptionTableAdapter(lookupOptions),
       templateRegistry
@@ -1374,7 +1384,6 @@ describe('DocumentLog Tracer Bullet Integration (Issue #339)', () => {
         undefined,
         undefined,
         undefined,
-        undefined,
         createStaticCsiDivisionsOptionTablePort()
       );
       await service.initialize();
@@ -1516,7 +1525,6 @@ describe('DocumentLog Tracer Bullet Integration (Issue #339)', () => {
       undefined,
       undefined,
       undefined,
-      undefined,
       createStaticCsiDivisionsOptionTablePort()
     );
     await service.initialize();
@@ -1649,7 +1657,7 @@ describe('DocumentLog Tracer Bullet Integration (Issue #339)', () => {
 
     const service = await factory({
       selectedLogId: 'explicit-selected-log-777',
-      sourceFiles: [{ id: 'selected-log-file-1', name: 'Submittal.pdf' }],
+      sourceFiles: [{ id: 'selected-log-file-1', name: 'Submittal.pdf', origin: 'drive' }],
     });
 
     const result = await service.processDocument(
@@ -3748,7 +3756,6 @@ describe('Resilient READ_LOG Hydration & Workflow Integration (Issue #348)', () 
       undefined,
       undefined,
       'harborview-log-1',
-      undefined,
       undefined,
       createStaticCsiDivisionsOptionTablePort()
     );

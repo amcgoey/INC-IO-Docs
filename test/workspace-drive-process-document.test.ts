@@ -196,6 +196,7 @@ describe('Driving Adapter: POST /workspace/action (processDocument)', () => {
       nock('https://www.googleapis.com')
         .get(`/drive/v3/files/${fileId}`)
         .query(true)
+        .times(2)
         .reply(200, {
           id: fileId,
           name: fileName,
@@ -318,6 +319,7 @@ describe('Driving Adapter: POST /workspace/action (processDocument)', () => {
       nock('https://www.googleapis.com')
         .get(`/drive/v3/files/${fileId}`)
         .query(true)
+        .times(2)
         .reply(200, {
           id: fileId,
           name: fileName,
@@ -439,6 +441,7 @@ describe('Driving Adapter: POST /workspace/action (processDocument)', () => {
       nock('https://www.googleapis.com')
         .get(`/drive/v3/files/${fileId}`)
         .query(true)
+        .times(2)
         .reply(200, {
           id: fileId,
           name: fileName,
@@ -588,6 +591,7 @@ describe('Driving Adapter: POST /workspace/action (processDocument)', () => {
       nock('https://www.googleapis.com')
         .get(`/drive/v3/files/${fileId}`)
         .query(true)
+        .times(2)
         .reply(200, {
           id: fileId,
           name: fileName,
@@ -740,6 +744,7 @@ describe('Driving Adapter: POST /workspace/action (processDocument)', () => {
       nock('https://www.googleapis.com')
         .get(`/drive/v3/files/${fileId}`)
         .query(true)
+        .times(2)
         .reply(200, {
           id: fileId,
           name: fileName,
@@ -933,6 +938,12 @@ describe('Driving Adapter: POST /workspace/action (processDocument)', () => {
         contactName: 'Acme Corp',
       });
 
+      // 1b. DocumentService.resolveDriveSourceFile resolves source file metadata
+      nock('https://www.googleapis.com')
+        .get(`/drive/v3/files/${fileId}`)
+        .query(true)
+        .reply(200, { id: fileId, name: fileName, mimeType: 'application/pdf' });
+
       // 2. resolveFolderPath fails on segment 'Communication'
       nock('https://www.googleapis.com')
         .get('/drive/v3/files')
@@ -991,6 +1002,12 @@ describe('Driving Adapter: POST /workspace/action (processDocument)', () => {
       const fileName = 'Doc.pdf';
       const rootSharedDriveId = 'shared-drive-proj-root';
       const adminFolderId = 'folder-admin-1';
+
+      // 0. DocumentService.resolveDriveSourceFile resolves source file metadata
+      nock('https://www.googleapis.com')
+        .get(`/drive/v3/files/${fileId}`)
+        .query(true)
+        .reply(200, { id: fileId, name: fileName, mimeType: 'application/pdf' });
       const commFolderId = 'folder-comm-1';
       const contactFolderId = 'folder-acme-corp';
 
@@ -1102,8 +1119,11 @@ describe('Driving Adapter: POST /workspace/action (processDocument)', () => {
         .query((q) => typeof q.q === 'string' && q.q.includes(contactFolderId) && q.q.includes("name = '260920 IN - Meeting Notes'"))
         .reply(200, { files: [{ id: subfolderId, name: '260920 IN - Meeting Notes' }] });
 
-      // 5. move fails on files.get with 403 Forbidden
+      // 5. resolveDriveSourceFile succeeds, then move fails on files.get with 403 Forbidden
       nock('https://www.googleapis.com')
+        .get(`/drive/v3/files/${fileId}`)
+        .query(true)
+        .reply(200, { id: fileId, name: fileName, mimeType: 'application/pdf' })
         .get(`/drive/v3/files/${fileId}`)
         .query(true)
         .reply(403, {
@@ -1216,6 +1236,7 @@ describe('Driving Adapter: POST /workspace/action (processDocument)', () => {
       nock('https://www.googleapis.com')
         .get(`/drive/v3/files/${file1Id}`)
         .query(true)
+        .times(2)
         .reply(200, {
           id: file1Id,
           name: file1Name,
@@ -1239,6 +1260,7 @@ describe('Driving Adapter: POST /workspace/action (processDocument)', () => {
       nock('https://www.googleapis.com')
         .get(`/drive/v3/files/${file2Id}`)
         .query(true)
+        .times(2)
         .reply(200, {
           id: file2Id,
           name: file2Name,
@@ -1372,6 +1394,7 @@ describe('Driving Adapter: POST /workspace/action (processDocument)', () => {
       nock('https://www.googleapis.com')
         .get(`/drive/v3/files/${file2Id}`)
         .query(true)
+        .times(2)
         .reply(200, {
           id: file2Id,
           name: file2Name,
@@ -1493,6 +1516,7 @@ describe('Driving Adapter: POST /workspace/action (processDocument)', () => {
       nock('https://www.googleapis.com')
         .get(`/drive/v3/files/${file1Id}`)
         .query(true)
+        .times(2)
         .reply(200, {
           id: file1Id,
           name: file1Name,
@@ -1512,8 +1536,11 @@ describe('Driving Adapter: POST /workspace/action (processDocument)', () => {
           webViewLink: `https://drive.google.com/file/d/${file1Id}/view`,
         });
 
-      // 6. move file 2 fails with 403 Forbidden on files.get
+      // 6. resolveDriveSourceFile succeeds for file 2 and file 3, then move file 2 fails with 403 Forbidden on files.get
       nock('https://www.googleapis.com')
+        .get(`/drive/v3/files/${file2Id}`)
+        .query(true)
+        .reply(200, { id: file2Id, name: file2Name, mimeType: 'application/pdf' })
         .get(`/drive/v3/files/${file2Id}`)
         .query(true)
         .reply(403, {
@@ -1523,7 +1550,12 @@ describe('Driving Adapter: POST /workspace/action (processDocument)', () => {
           },
         });
 
-      // file 3 is never called!
+      nock('https://www.googleapis.com')
+        .get(`/drive/v3/files/${file3Id}`)
+        .query(true)
+        .reply(200, { id: file3Id, name: file3Name, mimeType: 'application/pdf' });
+
+      // file 3 move is never called!
 
       const response = await app.server.inject({
         method: 'POST',
@@ -1633,6 +1665,7 @@ describe('Driving Adapter: POST /workspace/action (processDocument)', () => {
       nock('https://www.googleapis.com')
         .get(`/drive/v3/files/${file1Id}`)
         .query(true)
+        .times(2)
         .reply(200, {
           id: file1Id,
           name: file1Name,
@@ -1645,6 +1678,7 @@ describe('Driving Adapter: POST /workspace/action (processDocument)', () => {
       nock('https://www.googleapis.com')
         .get(`/drive/v3/files/${file2Id}`)
         .query(true)
+        .times(2)
         .reply(200, {
           id: file2Id,
           name: file2Name,
@@ -1783,6 +1817,7 @@ describe('Driving Adapter: POST /workspace/action (processDocument)', () => {
       nock('https://www.googleapis.com')
         .get(`/drive/v3/files/${fileId}`)
         .query(true)
+        .times(2)
         .reply(200, {
           id: fileId,
           name: fileName,

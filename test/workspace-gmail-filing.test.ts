@@ -19,479 +19,6 @@ import { replyWithRawBody } from './utils/nock-reply-helper';
 
 describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailToPdf & Inline)', () => {
   const ctx = setupWorkspaceGmailIntegrationSuite();
-  describe('Google Drive URL filing (SelectFileSource = "Google Drive URL")', () => {
-    const rootSharedDriveId = 'shared-drive-proj-root';
-    const adminFolderId = 'folder-admin-1';
-    const commFolderId = 'folder-comm-1';
-    const contactFolderId = 'folder-acme-corp';
-    const newSubfolderId = 'folder-meeting-subfolder';
-
-    function mockFolderResolution() {
-      mockDynamicValidationProject({
-        sharedDriveId: rootSharedDriveId,
-        adminFolderId,
-        commFolderId,
-        contactFolderId,
-        contactName: 'Acme Corp',
-      });
-
-      nock('https://www.googleapis.com')
-        .get('/drive/v3/files')
-        .query((q) => typeof q.q === 'string' && q.q.includes(rootSharedDriveId) && q.q.includes("name = '1 Admin'"))
-        .reply(200, {
-          files: [{ id: adminFolderId, name: '1 Admin', mimeType: 'application/vnd.google-apps.folder' }],
-        });
-
-      nock('https://www.googleapis.com')
-        .get('/drive/v3/files')
-        .query((q) => typeof q.q === 'string' && q.q.includes(adminFolderId) && q.q.includes("name = 'Communication'"))
-        .reply(200, {
-          files: [{ id: commFolderId, name: 'Communication', mimeType: 'application/vnd.google-apps.folder' }],
-        });
-
-      nock('https://www.googleapis.com')
-        .get('/drive/v3/files')
-        .query((q) => typeof q.q === 'string' && q.q.includes(commFolderId) && q.q.includes("name = 'Acme Corp'"))
-        .reply(200, {
-          files: [{ id: contactFolderId, name: 'Acme Corp', mimeType: 'application/vnd.google-apps.folder' }],
-        });
-
-      nock('https://www.googleapis.com')
-        .get('/drive/v3/files')
-        .query((q) => typeof q.q === 'string' && q.q.includes(contactFolderId) && q.q.includes("name = '260920 IN - Meeting Notes'"))
-        .reply(200, { files: [] });
-
-      nock('https://www.googleapis.com')
-        .post('/drive/v3/files')
-        .query(true)
-        .reply(200, {
-          id: newSubfolderId,
-          name: '260920 IN - Meeting Notes',
-          parents: [contactFolderId],
-          mimeType: 'application/vnd.google-apps.folder',
-        });
-    }
-
-    it('moves file into <contact>/<commFolderName> when SelectFileSource is Google Drive URL with valid file URL', async () => {
-      mockFolderResolution();
-
-      const fileId = '1file-drive-url-123';
-      nock('https://www.googleapis.com')
-        .get(`/drive/v3/files/${fileId}`)
-        .query(true)
-        .reply(200, {
-          id: fileId,
-          name: 'Project_Contract.pdf',
-          parents: ['initial-parent-folder'],
-          mimeType: 'application/pdf',
-          webViewLink: `https://drive.google.com/file/d/${fileId}/view`,
-        });
-
-      nock('https://www.googleapis.com')
-        .patch(`/drive/v3/files/${fileId}`)
-        .query(true)
-        .reply(200, {
-          id: fileId,
-          name: 'Project_Contract.pdf',
-          parents: [newSubfolderId],
-          mimeType: 'application/pdf',
-          webViewLink: `https://drive.google.com/file/d/${fileId}/view`,
-        });
-
-      const response = await ctx.app.server.inject({
-        method: 'POST',
-        url: '/workspace/action',
-        headers: {
-          authorization: 'Bearer valid-jwt-token',
-        },
-        payload: {
-          authorizationEventObject: {
-            userOAuthToken: 'ya29.valid-oauth-token',
-          },
-          hostApp: 'GMAIL',
-          gmail: {
-            messageId: 'msg-without-attachments',
-            threadId: 'th-test-live',
-            accessToken: 'ya29.live-token',
-          },
-          commonEventObject: {
-            hostApp: 'GMAIL',
-            parameters: {
-              action: 'processDocument',
-            },
-            formInputs: {
-              SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
-              [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
-              [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Google Drive URL'] } },
-              InputDriveURL: { stringInputs: { value: [`https://drive.google.com/file/d/${fileId}/view?usp=sharing`] } },
-              [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
-              [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },
-              [getDocumentInfoWidgetName('direction', 'communication-project')]: { stringInputs: { value: ['IN'] } },
-              [getDocumentInfoWidgetName('description', 'communication-project')]: { stringInputs: { value: ['Meeting Notes'] } },
-            },
-          },
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = JSON.parse(response.payload) as GoogleWorkspaceActionResponse;
-      expect(Value.Check(GoogleWorkspaceActionResponseSchema, body)).toBe(true);
-      expect(body.action?.notification).toBeUndefined();
-      expect(body.action?.navigations?.[0]?.pushCard?.header?.title).toBe('Communication Project Filed');
-      expect(nock.isDone()).toBe(true);
-    });
-
-    it('moves folder into <contact>/<commFolderName> when SelectFileSource is Google Drive URL with valid folder URL', async () => {
-      mockFolderResolution();
-
-      const folderId = '1folder-drive-url-456';
-      nock('https://www.googleapis.com')
-        .get(`/drive/v3/files/${folderId}`)
-        .query(true)
-        .reply(200, {
-          id: folderId,
-          name: 'Client_Assets',
-          parents: ['initial-parent-folder'],
-          mimeType: 'application/vnd.google-apps.folder',
-          webViewLink: `https://drive.google.com/drive/folders/${folderId}`,
-        });
-
-      nock('https://www.googleapis.com')
-        .patch(`/drive/v3/files/${folderId}`)
-        .query(true)
-        .reply(200, {
-          id: folderId,
-          name: 'Client_Assets',
-          parents: [newSubfolderId],
-          mimeType: 'application/vnd.google-apps.folder',
-          webViewLink: `https://drive.google.com/drive/folders/${folderId}`,
-        });
-
-      const response = await ctx.app.server.inject({
-        method: 'POST',
-        url: '/workspace/action',
-        headers: {
-          authorization: 'Bearer valid-jwt-token',
-        },
-        payload: {
-          authorizationEventObject: {
-            userOAuthToken: 'ya29.valid-oauth-token',
-          },
-          hostApp: 'GMAIL',
-          gmail: {
-            messageId: 'msg-without-attachments',
-            threadId: 'th-test-live',
-            accessToken: 'ya29.live-token',
-          },
-          commonEventObject: {
-            hostApp: 'GMAIL',
-            parameters: {
-              action: 'processDocument',
-            },
-            formInputs: {
-              SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
-              [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
-              [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Google Drive URL'] } },
-              InputDriveURL: { stringInputs: { value: [`https://drive.google.com/drive/folders/${folderId}?usp=drive_link`] } },
-              [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
-              [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },
-              [getDocumentInfoWidgetName('direction', 'communication-project')]: { stringInputs: { value: ['IN'] } },
-              [getDocumentInfoWidgetName('description', 'communication-project')]: { stringInputs: { value: ['Meeting Notes'] } },
-            },
-          },
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = JSON.parse(response.payload) as GoogleWorkspaceActionResponse;
-      expect(Value.Check(GoogleWorkspaceActionResponseSchema, body)).toBe(true);
-      expect(body.action?.notification).toBeUndefined();
-      expect(body.action?.navigations?.[0]?.pushCard?.header?.title).toBe('Communication Project Filed');
-      expect(nock.isDone()).toBe(true);
-    });
-
-    it('parses multi-account /u/1/folders/<id> URL and moves folder into destination hierarchy', async () => {
-      mockFolderResolution();
-
-      const folderId = '1folder-multi-account-789';
-      nock('https://www.googleapis.com')
-        .get(`/drive/v3/files/${folderId}`)
-        .query(true)
-        .reply(200, {
-          id: folderId,
-          name: 'MultiAccount_Assets',
-          parents: ['initial-parent-folder'],
-          mimeType: 'application/vnd.google-apps.folder',
-          webViewLink: `https://drive.google.com/drive/folders/${folderId}`,
-        });
-
-      nock('https://www.googleapis.com')
-        .patch(`/drive/v3/files/${folderId}`)
-        .query(true)
-        .reply(200, {
-          id: folderId,
-          name: 'MultiAccount_Assets',
-          parents: [newSubfolderId],
-          mimeType: 'application/vnd.google-apps.folder',
-          webViewLink: `https://drive.google.com/drive/folders/${folderId}`,
-        });
-
-      const response = await ctx.app.server.inject({
-        method: 'POST',
-        url: '/workspace/action',
-        headers: {
-          authorization: 'Bearer valid-jwt-token',
-        },
-        payload: {
-          authorizationEventObject: {
-            userOAuthToken: 'ya29.valid-oauth-token',
-          },
-          hostApp: 'GMAIL',
-          gmail: {
-            messageId: 'msg-without-attachments',
-            threadId: 'th-test-live',
-            accessToken: 'ya29.live-token',
-          },
-          commonEventObject: {
-            hostApp: 'GMAIL',
-            parameters: {
-              action: 'processDocument',
-            },
-            formInputs: {
-              SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
-              [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
-              [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Google Drive URL'] } },
-              InputDriveURL: { stringInputs: { value: [`https://drive.google.com/drive/u/1/folders/${folderId}`] } },
-              [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
-              [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },
-              [getDocumentInfoWidgetName('direction', 'communication-project')]: { stringInputs: { value: ['IN'] } },
-              [getDocumentInfoWidgetName('description', 'communication-project')]: { stringInputs: { value: ['Meeting Notes'] } },
-            },
-          },
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = JSON.parse(response.payload) as GoogleWorkspaceActionResponse;
-      expect(Value.Check(GoogleWorkspaceActionResponseSchema, body)).toBe(true);
-      expect(body.action?.notification).toBeUndefined();
-      expect(body.action?.navigations?.[0]?.pushCard?.header?.title).toBe('Communication Project Filed');
-      expect(nock.isDone()).toBe(true);
-    });
-
-    it('aborts with "Invalid Google Drive URL. Please enter a valid Google Drive file or folder link." preserving inputs when URL is malformed', async () => {
-      const response = await ctx.app.server.inject({
-        method: 'POST',
-        url: '/workspace/action',
-        headers: {
-          authorization: 'Bearer valid-jwt-token',
-        },
-        payload: {
-          authorizationEventObject: {
-            userOAuthToken: 'ya29.valid-oauth-token',
-          },
-          hostApp: 'GMAIL',
-          gmail: {
-            messageId: 'msg-without-attachments',
-            threadId: 'th-test-live',
-            accessToken: 'ya29.live-token',
-          },
-          commonEventObject: {
-            hostApp: 'GMAIL',
-            parameters: {
-              action: 'processDocument',
-            },
-            formInputs: {
-              SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
-              [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
-              [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Google Drive URL'] } },
-              InputDriveURL: { stringInputs: { value: ['https://dropbox.com/s/invalid-link'] } },
-              [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
-              [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },
-              [getDocumentInfoWidgetName('direction', 'communication-project')]: { stringInputs: { value: ['IN'] } },
-              [getDocumentInfoWidgetName('description', 'communication-project')]: { stringInputs: { value: ['Meeting Notes'] } },
-            },
-          },
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = JSON.parse(response.payload) as GoogleWorkspaceActionResponse;
-      const updateCard = body.action?.navigations?.[0]?.updateCard;
-      expect(updateCard).toBeDefined();
-
-      const errorSection = updateCard!.sections.find((s) =>
-        s.widgets?.some((w) =>
-          w.textParagraph?.text?.includes(
-            'Invalid Google Drive URL. Please enter a valid Google Drive file or folder link.'
-          )
-        )
-      );
-      expect(errorSection).toBeDefined();
-
-      // Verify form inputs preserved
-      const infoSection = updateCard!.sections.find((s) => s.header === 'Document Data');
-      expect(infoSection).toBeDefined();
-      const contactWidget = infoSection!.widgets.find(
-        (w) => w.textInput?.name === getDocumentInfoWidgetName('contact', 'communication-project')
-      );
-      expect(contactWidget?.textInput?.value).toBe('Acme Corp');
-
-      const fileSection = updateCard!.sections.find((s) => s.header === 'File Selection');
-      expect(fileSection).toBeDefined();
-      const driveUrlWidget = fileSection!.widgets.find((w) => w.textInput?.name === 'InputDriveURL');
-      expect(driveUrlWidget?.textInput?.value).toBe('https://dropbox.com/s/invalid-link');
-    });
-
-    it('aborts with "The specified Google Drive file or folder was not found." preserving inputs when Drive returns 404', async () => {
-      mockFolderResolution();
-
-      const missingFileId = 'missing-file-404';
-      nock('https://www.googleapis.com')
-        .get(`/drive/v3/files/${missingFileId}`)
-        .query(true)
-        .reply(404, {
-          error: {
-            code: 404,
-            message: `File not found: ${missingFileId}`,
-          },
-        });
-
-      const response = await ctx.app.server.inject({
-        method: 'POST',
-        url: '/workspace/action',
-        headers: {
-          authorization: 'Bearer valid-jwt-token',
-        },
-        payload: {
-          authorizationEventObject: {
-            userOAuthToken: 'ya29.valid-oauth-token',
-          },
-          hostApp: 'GMAIL',
-          gmail: {
-            messageId: 'msg-without-attachments',
-            threadId: 'th-test-live',
-            accessToken: 'ya29.live-token',
-          },
-          commonEventObject: {
-            hostApp: 'GMAIL',
-            parameters: {
-              action: 'processDocument',
-            },
-            formInputs: {
-              SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
-              [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
-              [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Google Drive URL'] } },
-              InputDriveURL: { stringInputs: { value: [`https://drive.google.com/file/d/${missingFileId}/view`] } },
-              [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
-              [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },
-              [getDocumentInfoWidgetName('direction', 'communication-project')]: { stringInputs: { value: ['IN'] } },
-              [getDocumentInfoWidgetName('description', 'communication-project')]: { stringInputs: { value: ['Meeting Notes'] } },
-            },
-          },
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = JSON.parse(response.payload) as GoogleWorkspaceActionResponse;
-      const updateCard = body.action?.navigations?.[0]?.updateCard;
-      expect(updateCard).toBeDefined();
-
-      const errorSection = updateCard!.sections.find((s) =>
-        s.widgets?.some((w) =>
-          w.textParagraph?.text?.includes('The specified Google Drive file or folder was not found.')
-        )
-      );
-      expect(errorSection).toBeDefined();
-
-      // Form inputs preserved
-      const infoSection = updateCard!.sections.find((s) => s.header === 'Document Data');
-      expect(infoSection).toBeDefined();
-      const contactWidget = infoSection!.widgets.find(
-        (w) => w.textInput?.name === getDocumentInfoWidgetName('contact', 'communication-project')
-      );
-      expect(contactWidget?.textInput?.value).toBe('Acme Corp');
-    });
-
-    it('aborts with "Access denied. You do not have permission to access this Google Drive file or folder." preserving inputs when Drive returns 403', async () => {
-      mockFolderResolution();
-
-      const forbiddenFileId = 'forbidden-file-403';
-      nock('https://www.googleapis.com')
-        .get(`/drive/v3/files/${forbiddenFileId}`)
-        .query(true)
-        .reply(403, {
-          error: {
-            code: 403,
-            message: 'User does not have sufficient permissions to access file',
-          },
-        });
-
-      const response = await ctx.app.server.inject({
-        method: 'POST',
-        url: '/workspace/action',
-        headers: {
-          authorization: 'Bearer valid-jwt-token',
-        },
-        payload: {
-          authorizationEventObject: {
-            userOAuthToken: 'ya29.valid-oauth-token',
-          },
-          hostApp: 'GMAIL',
-          gmail: {
-            messageId: 'msg-without-attachments',
-            threadId: 'th-test-live',
-            accessToken: 'ya29.live-token',
-          },
-          commonEventObject: {
-            hostApp: 'GMAIL',
-            parameters: {
-              action: 'processDocument',
-            },
-            formInputs: {
-              SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
-              [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
-              [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Google Drive URL'] } },
-              InputDriveURL: { stringInputs: { value: [`https://drive.google.com/file/d/${forbiddenFileId}/view`] } },
-              [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
-              [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },
-              [getDocumentInfoWidgetName('direction', 'communication-project')]: { stringInputs: { value: ['IN'] } },
-              [getDocumentInfoWidgetName('description', 'communication-project')]: { stringInputs: { value: ['Meeting Notes'] } },
-            },
-          },
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = JSON.parse(response.payload) as GoogleWorkspaceActionResponse;
-      const updateCard = body.action?.navigations?.[0]?.updateCard;
-      expect(updateCard).toBeDefined();
-
-      const errorSection = updateCard!.sections.find((s) =>
-        s.widgets?.some((w) =>
-          w.textParagraph?.text?.includes(
-            'Access denied. You do not have permission to access this Google Drive file or folder.'
-          )
-        )
-      );
-      expect(errorSection).toBeDefined();
-
-      // Form inputs preserved
-      const infoSection = updateCard!.sections.find((s) => s.header === 'Document Data');
-      expect(infoSection).toBeDefined();
-      const contactWidget = infoSection!.widgets.find(
-        (w) => w.textInput?.name === getDocumentInfoWidgetName('contact', 'communication-project')
-      );
-      expect(contactWidget?.textInput?.value).toBe('Acme Corp');
-    });
-  });
-
   describe('Email Attachment Filing & Deferred Hydration (Ticket #200)', () => {
     const rootSharedDriveId = 'shared-drive-proj-root';
     const adminFolderId = 'folder-admin-1';
@@ -587,8 +114,7 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
               SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
               [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
               [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-              SelectAttachments: { stringInputs: { value: ['att-1'] } },
+              SelectFiles: { stringInputs: { value: ['att-1'] } },
               [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
               [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },
               [getDocumentInfoWidgetName('direction', 'communication-project')]: { stringInputs: { value: ['IN'] } },
@@ -640,8 +166,7 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
               SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
               [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
               [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-              SelectAttachments: { stringInputs: { value: ['att-1'] } },
+              SelectFiles: { stringInputs: { value: ['att-1'] } },
               // Missing required fields (contact, date, direction, description)!
             },
           },
@@ -785,8 +310,7 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
               SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
               [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
               [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-              SelectAttachments: { stringInputs: { value: [] } },
+              SelectFiles: { stringInputs: { value: [] } },
               SaveEmailToPdf: { stringInputs: { value: ['true'] } },
               [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
               [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },
@@ -863,8 +387,7 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
               SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
               [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
               [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-              SelectAttachments: { stringInputs: { value: [] } },
+              SelectFiles: { stringInputs: { value: [] } },
               SaveEmailToPdf: { stringInputs: { value: ['true'] } },
               [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
               [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },
@@ -883,7 +406,7 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
       expect(nock.isDone()).toBe(true);
     });
 
-    it('files communication-project with checked SelectAttachments AND SaveEmailToPdf = true, saving both into the same folder', async () => {
+    it('files communication-project with checked SelectFiles AND SaveEmailToPdf = true, saving both into the same folder', async () => {
       mockFolderResolution();
 
       const messageId = 'msg-combo-att-pdf';
@@ -955,8 +478,7 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
               SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
               [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
               [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-              SelectAttachments: { stringInputs: { value: ['att-1'] } },
+              SelectFiles: { stringInputs: { value: ['att-1'] } },
               SaveEmailToPdf: { stringInputs: { value: ['true'] } },
               [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
               [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },
@@ -979,102 +501,6 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
         'att-1',
         { auth: 'ya29.valid-oauth-token' }
       );
-      expect(nock.isDone()).toBe(true);
-    });
-
-    it('files communication-project with SelectFileSource = Google Drive URL AND SaveEmailToPdf = true, moving the Drive file and saving the Email PDF into the same folder', async () => {
-      mockFolderResolution();
-
-      const messageId = 'msg-drive-combo';
-      const driveFileId = '1drive-combo-file-789';
-
-      ctx.mockGmailClient.getMessage = vi.fn().mockImplementation(async (msgId: string) => {
-        return {
-          id: msgId,
-          messageId: msgId,
-          subject: 'Drive Reference Thread',
-          attachments: [],
-          inlineImages: [],
-        };
-      });
-
-      // 1. Move referenced Drive file
-      nock('https://www.googleapis.com')
-        .get(`/drive/v3/files/${driveFileId}`)
-        .query(true)
-        .reply(200, {
-          id: driveFileId,
-          name: 'SharedPresentation.pdf',
-          parents: ['initial-parent-folder'],
-          mimeType: 'application/pdf',
-          webViewLink: `https://drive.google.com/file/d/${driveFileId}/view`,
-        });
-
-      nock('https://www.googleapis.com')
-        .patch(`/drive/v3/files/${driveFileId}`)
-        .query(true)
-        .reply(200, {
-          id: driveFileId,
-          name: 'SharedPresentation.pdf',
-          parents: [newSubfolderId],
-          mimeType: 'application/pdf',
-          webViewLink: `https://drive.google.com/file/d/${driveFileId}/view`,
-        });
-
-      // 2. Upload Email PDF via saveBuffer
-      nock('https://www.googleapis.com')
-        .post('/upload/drive/v3/files')
-        .query(true)
-        .reply(200, {
-          id: 'drive-saved-email-pdf',
-          name: 'Email - Drive Reference Thread.pdf',
-          mimeType: 'application/pdf',
-          parents: [newSubfolderId],
-          webViewLink: 'https://drive.google.com/file/d/drive-saved-email-pdf/view',
-        });
-
-      const response = await ctx.app.server.inject({
-        method: 'POST',
-        url: '/workspace/action',
-        headers: {
-          authorization: 'Bearer valid-jwt-token',
-        },
-        payload: {
-          authorizationEventObject: {
-            userOAuthToken: 'ya29.valid-oauth-token',
-          },
-          hostApp: 'GMAIL',
-          gmail: {
-            messageId,
-            threadId: 'th-drive-combo',
-            accessToken: 'ya29.live-token',
-          },
-          commonEventObject: {
-            hostApp: 'GMAIL',
-            parameters: {
-              action: 'processDocument',
-            },
-            formInputs: {
-              SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
-              [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
-              [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Google Drive URL'] } },
-              InputDriveURL: { stringInputs: { value: [`https://drive.google.com/file/d/${driveFileId}/view`] } },
-              SaveEmailToPdf: { stringInputs: { value: ['true'] } },
-              [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
-              [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },
-              [getDocumentInfoWidgetName('direction', 'communication-project')]: { stringInputs: { value: ['IN'] } },
-              [getDocumentInfoWidgetName('description', 'communication-project')]: { stringInputs: { value: ['Meeting Notes'] } },
-            },
-          },
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = JSON.parse(response.payload) as GoogleWorkspaceActionResponse;
-      expect(Value.Check(GoogleWorkspaceActionResponseSchema, body)).toBe(true);
-      expect(body.action?.notification).toBeUndefined();
-      expect(body.action?.navigations?.[0]?.pushCard?.header?.title).toBe('Communication Project Filed');
       expect(nock.isDone()).toBe(true);
     });
 
@@ -1107,8 +533,7 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
               SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
               [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
               [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-              SelectAttachments: { stringInputs: { value: [] } },
+              SelectFiles: { stringInputs: { value: [] } },
               SaveEmailToPdf: { stringInputs: { value: ['true'] } },
               // Missing required fields (contact, date, direction, description)!
             },
@@ -1239,8 +664,8 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
       )!;
 
       // Value mapped to stable partId 'part-0.1' and defaulted to selected: true
-      expect(fileSec1.widgets[2].selectionInput?.name).toBe('SelectAttachments');
-      expect(fileSec1.widgets[2].selectionInput?.items).toEqual([
+      expect(fileSec1.widgets[1].selectionInput?.name).toBe('SelectFiles');
+      expect(fileSec1.widgets[1].selectionInput?.items).toEqual([
         { text: 'AuditReport.pdf', value: 'part-0.1', selected: true },
       ]);
       expect(fetchCount).toBe(1);
@@ -1265,8 +690,7 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
               SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
               [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
               [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-              SelectAttachments: { stringInputs: { value: ['part-0.1'] } },
+              SelectFiles: { stringInputs: { value: ['part-0.1'] } },
               SaveEmailToPdf: { stringInputs: { value: ['true'] } },
             },
           },
@@ -1279,12 +703,12 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
       const fileSec2 = updateCard.sections.find((s) => s.header === 'File Selection')!;
 
       // Attachment remains selected even though token rotated to att-token-v2!
-      expect(fileSec2.widgets[2].selectionInput?.items).toEqual([
+      expect(fileSec2.widgets[1].selectionInput?.items).toEqual([
         { text: 'AuditReport.pdf', value: 'part-0.1', selected: true },
       ]);
       // SaveEmailToPdf remains true
-      expect(fileSec2.widgets[3].selectionInput?.name).toBe('SaveEmailToPdf');
-      expect(fileSec2.widgets[3].selectionInput?.items?.[0]).toEqual({
+      expect(fileSec2.widgets[2].selectionInput?.name).toBe('SaveEmailToPdf');
+      expect(fileSec2.widgets[2].selectionInput?.items?.[0]).toEqual({
         text: 'Save Email to PDF',
         value: 'true',
         selected: true,
@@ -1333,8 +757,7 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
               SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
               [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
               [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-              SelectAttachments: { stringInputs: { value: ['part-0.1'] } },
+              SelectFiles: { stringInputs: { value: ['part-0.1'] } },
               SaveEmailToPdf: { stringInputs: { value: ['true'] } },
               [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
               [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },
@@ -1437,8 +860,7 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
               SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
               [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
               [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-              SelectAttachments: { stringInputs: { value: ['part-0.1', 'part-0.2'] } },
+              SelectFiles: { stringInputs: { value: ['part-0.1', 'part-0.2'] } },
               SaveEmailToPdf: { stringInputs: { value: ['false'] } },
               [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
               [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },
@@ -1457,109 +879,6 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
 
       expect(ctx.mockGmailClient.getAttachment).toHaveBeenCalledWith(messageId, 'fresh-token-inv-1', expect.anything());
       expect(ctx.mockGmailClient.getAttachment).toHaveBeenCalledWith(messageId, 'fresh-token-inv-2', expect.anything());
-      expect(nock.isDone()).toBe(true);
-    });
-
-    it('moves Drive item and saves Email PDF without downloading or substituting email attachment when Drive URL has identical filename', async () => {
-      mockFolderResolution('Signed Contract');
-
-      const messageId = 'msg-colliding-name';
-      const driveFileId = 'drive-colliding-123';
-      const collidingFilename = 'Contract.pdf';
-
-      ctx.mockGmailClient.getMessage = vi.fn().mockImplementation(async (msgId: string) => ({
-        id: msgId,
-        messageId: msgId,
-        subject: 'Contract Signing',
-        attachments: [
-          {
-            partId: 'part-email-contract',
-            attachmentId: 'att-email-contract-token',
-            filename: collidingFilename,
-            mimeType: 'application/pdf',
-            size: 1024,
-          },
-        ],
-        inlineImages: [],
-      }));
-
-      // getAttachment must NOT be called for the email attachment!
-      ctx.mockGmailClient.getAttachment = vi.fn();
-
-      // Mock Drive move call for drive-colliding-123
-      nock('https://www.googleapis.com')
-        .get(`/drive/v3/files/${driveFileId}`)
-        .query(true)
-        .reply(200, {
-          id: driveFileId,
-          name: collidingFilename,
-          mimeType: 'application/pdf',
-          parents: ['root-or-other-folder'],
-          webViewLink: `https://drive.google.com/file/d/${driveFileId}/view`,
-        });
-
-      nock('https://www.googleapis.com')
-        .patch(`/drive/v3/files/${driveFileId}`)
-        .query(true)
-        .reply(200, {
-          id: driveFileId,
-          name: collidingFilename,
-          mimeType: 'application/pdf',
-          parents: [newSubfolderId],
-          webViewLink: `https://drive.google.com/file/d/${driveFileId}/view`,
-        });
-
-      // Mock Drive saveBuffer call for the Email PDF
-      nock('https://www.googleapis.com')
-        .post('/upload/drive/v3/files')
-        .query(true)
-        .reply(200, {
-          id: 'drive-contract-email-pdf',
-          name: 'Email - Contract Signing.pdf',
-          mimeType: 'application/pdf',
-          parents: [newSubfolderId],
-          webViewLink: 'https://drive.google.com/file/d/drive-contract-email-pdf/view',
-        });
-
-      const response = await ctx.app.server.inject({
-        method: 'POST',
-        url: '/workspace/action',
-        headers: { authorization: 'Bearer valid-jwt-token' },
-        payload: {
-          hostApp: 'GMAIL',
-          authorizationEventObject: { userOAuthToken: 'ya29.valid-oauth-token' },
-          gmail: {
-            messageId,
-            threadId: 'th-colliding',
-            accessToken: 'ya29.live-token',
-          },
-          commonEventObject: {
-            hostApp: 'GMAIL',
-            parameters: { action: 'processDocument' },
-            formInputs: {
-              SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
-              [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
-              [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Google Drive URL'] } },
-              InputDriveURL: { stringInputs: { value: [`https://drive.google.com/file/d/${driveFileId}/view`] } },
-              SaveEmailToPdf: { stringInputs: { value: ['true'] } },
-              [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
-              [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },
-              [getDocumentInfoWidgetName('direction', 'communication-project')]: { stringInputs: { value: ['IN'] } },
-              [getDocumentInfoWidgetName('description', 'communication-project')]: { stringInputs: { value: ['Signed Contract'] } },
-            },
-          },
-        },
-      });
-
-      expect(response.statusCode).toBe(200);
-      const body = JSON.parse(response.payload) as GoogleWorkspaceActionResponse;
-      expect(Value.Check(GoogleWorkspaceActionResponseSchema, body)).toBe(true);
-      expect(body.action?.notification).toBeUndefined();
-      expect(body.action?.navigations?.[0]?.pushCard?.header?.title).toBe('Communication Project Filed');
-
-      // Crucial: getAttachment should NOT have been called for the email attachment!
-      expect(ctx.mockGmailClient.getAttachment).not.toHaveBeenCalled();
       expect(nock.isDone()).toBe(true);
     });
 
@@ -1593,8 +912,7 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
               SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
               [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
               [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-              SelectAttachments: { stringInputs: { value: ['att-part-1'] } },
+              SelectFiles: { stringInputs: { value: ['att-part-1'] } },
               [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
               [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },
               [getDocumentInfoWidgetName('direction', 'communication-project')]: { stringInputs: { value: ['IN'] } },
@@ -1663,8 +981,7 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
                 SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
                 [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
                 [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-                SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-                SaveEmailToPdf: { stringInputs: { value: ['true'] } },
+                  SaveEmailToPdf: { stringInputs: { value: ['true'] } },
                 [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
                 [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },
                 [getDocumentInfoWidgetName('direction', 'communication-project')]: { stringInputs: { value: ['IN'] } },
@@ -1799,7 +1116,7 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
       expect(fileSection).toBeDefined();
 
       const attachmentCheckboxWidget = fileSection?.widgets.find(
-        (w) => w.selectionInput?.name === 'SelectAttachments'
+        (w) => w.selectionInput?.name === 'SelectFiles'
       );
       expect(attachmentCheckboxWidget).toBeDefined();
       expect(attachmentCheckboxWidget?.selectionInput?.items).toContainEqual({
@@ -1877,8 +1194,7 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
               SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
               [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
               [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-              SelectAttachments: { stringInputs: { value: ['part-inline-0.1'] } },
+              SelectFiles: { stringInputs: { value: ['part-inline-0.1'] } },
               SaveEmailToPdf: { stringInputs: { value: ['false'] } },
               [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
               [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },

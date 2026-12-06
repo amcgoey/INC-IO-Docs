@@ -137,7 +137,6 @@ describe('Document domain', () => {
       validationMessageFormatter,
       selectedLogId,
       undefined,
-      undefined,
       optionTablePort,
       templateRegistry
     );
@@ -196,7 +195,7 @@ describe('Document domain', () => {
     const docWithSourceFiles = {
       type: 'submittal-arch',
       data: { number: '123' },
-      sourceFiles: [{ id: 'file-1', name: 'Submittal.pdf', mimeType: 'application/pdf' }],
+      sourceFiles: [{ id: 'file-1', origin: 'drive', name: 'Submittal.pdf', mimeType: 'application/pdf' }],
     };
     expect(Value.Check(DocumentModel, docWithSourceFiles)).toBe(true);
     expect(
@@ -300,34 +299,51 @@ describe('Document domain', () => {
       id: 'file-123',
       name: 'Report.pdf',
       mimeType: 'application/pdf',
+      origin: 'drive',
     };
     expect(Value.Check(SourceFileSchema, fullSourceFile)).toBe(true);
 
     const minimalSourceFile: SourceFile = {
       id: 'file-456',
+      origin: 'uploaded',
     };
     expect(Value.Check(SourceFileSchema, minimalSourceFile)).toBe(true);
 
+    const missingOrigin = {
+      id: 'file-456',
+    };
+    expect(Value.Check(SourceFileSchema, missingOrigin)).toBe(false);
+
+    const invalidOrigin = {
+      id: 'file-456',
+      origin: 's3',
+    };
+    expect(Value.Check(SourceFileSchema, invalidOrigin)).toBe(false);
+
     const missingId = {
       name: 'Report.pdf',
+      origin: 'drive',
     };
     expect(Value.Check(SourceFileSchema, missingId)).toBe(false);
 
     const invalidIdType = {
       id: 12345,
       name: 'Report.pdf',
+      origin: 'drive',
     };
     expect(Value.Check(SourceFileSchema, invalidIdType)).toBe(false);
 
     const invalidNameType = {
       id: 'file-123',
       name: 999,
+      origin: 'drive',
     };
     expect(Value.Check(SourceFileSchema, invalidNameType)).toBe(false);
 
     const invalidMimeType = {
       id: 'file-123',
       mimeType: true,
+      origin: 'drive',
     };
     expect(Value.Check(SourceFileSchema, invalidMimeType)).toBe(false);
 
@@ -336,12 +352,14 @@ describe('Document domain', () => {
       name: 'Invoice.pdf',
       mimeType: 'application/pdf',
       content: new Uint8Array([1, 2, 3]),
+      origin: 'gmail-attachment',
     };
     expect(Value.Check(SourceFileSchema, binarySourceFile)).toBe(true);
 
     const invalidContentSourceFile = {
       id: 'att-123',
       content: 'not a Uint8Array',
+      origin: 'gmail-attachment',
     };
     expect(Value.Check(SourceFileSchema, invalidContentSourceFile)).toBe(false);
   });
@@ -692,7 +710,7 @@ describe('Document domain', () => {
       id: 'doc-1',
       type: 'submittal',
       data: { title: 'Spec 01' },
-      sourceFiles: [{ id: 'file-1', content: new Uint8Array([1, 2, 3]) }],
+      sourceFiles: [{ id: 'file-1', origin: 'drive', content: new Uint8Array([1, 2, 3]) }],
     });
     expect(firstRes.success).toBe(true);
     expect(compileSpy).toHaveBeenCalledTimes(1);
@@ -9112,7 +9130,7 @@ describe('Document domain', () => {
         {
           type: 'submittal-arch',
           data: { title: 'Waterproofing' },
-          sourceFiles: [{ id: 'f1' }, { id: 'f2' }],
+          sourceFiles: [{ id: 'f1', origin: 'drive' }, { id: 'f2', origin: 'drive' }],
         },
         'onSubmit'
       );
@@ -9149,7 +9167,7 @@ describe('Document domain', () => {
         {
           type: 'submittal-arch',
           data: { title: 'Waterproofing' },
-          sourceFiles: [{ id: 'folder-inline', mimeType: 'application/vnd.google-apps.folder' }],
+          sourceFiles: [{ id: 'folder-inline', origin: 'drive', mimeType: 'application/vnd.google-apps.folder' }],
         },
         'onSubmit'
       );
@@ -9164,7 +9182,7 @@ describe('Document domain', () => {
         {
           type: 'submittal-arch',
           data: { title: 'Waterproofing' },
-          sourceFiles: [{ id: 'folder-remote' }],
+          sourceFiles: [{ id: 'folder-remote', origin: 'drive' }],
         },
         'onSubmit'
       );
@@ -9226,7 +9244,7 @@ describe('Document domain', () => {
         {
           type: 'submittal-arch',
           data: { title: 'Waterproofing' },
-          sourceFiles: [{ id: 'shortcut-to-folder' }],
+          sourceFiles: [{ id: 'shortcut-to-folder', origin: 'drive' }],
         },
         'onSubmit'
       );
@@ -9240,7 +9258,7 @@ describe('Document domain', () => {
         {
           type: 'submittal-arch',
           data: { title: 'Waterproofing' },
-          sourceFiles: [{ id: 'shortcut-to-pdf' }],
+          sourceFiles: [{ id: 'shortcut-to-pdf', origin: 'drive' }],
         },
         'onSubmit'
       );
@@ -9250,7 +9268,7 @@ describe('Document domain', () => {
         document: { sourceFiles?: SourceFile[] };
       };
       expect(dispatchedContext.document.sourceFiles).toEqual([
-        { id: 'target-pdf-1', name: 'Spec.pdf', mimeType: 'application/pdf' },
+        { id: 'target-pdf-1', name: 'Spec.pdf', mimeType: 'application/pdf', origin: 'drive' },
       ]);
 
       // Unguarded Communication type allows multiple files and folders
@@ -9259,8 +9277,8 @@ describe('Document domain', () => {
           type: 'communication-project',
           data: { title: 'Comm' },
           sourceFiles: [
-            { id: 'f1', mimeType: 'application/pdf' },
-            { id: 'folder-1', mimeType: 'application/vnd.google-apps.folder' },
+            { id: 'f1', origin: 'drive', mimeType: 'application/pdf' },
+            { id: 'folder-1', origin: 'drive', mimeType: 'application/vnd.google-apps.folder' },
           ],
         },
         'onSubmit'
@@ -9452,7 +9470,6 @@ describe('Document domain', () => {
         undefined,
         undefined,
         driveService,
-        false,
         optionTablePort
       );
       await service.initialize();
@@ -9466,7 +9483,7 @@ describe('Document domain', () => {
             name: '123 Main',
             abstractStorageId: 'drive-root-1',
           },
-          sourceFiles: [{ id: 'arch-file-375' }],
+          sourceFiles: [{ id: 'arch-file-375', origin: 'drive' }],
           data: {
             status: 'Open',
             section: '081100',
@@ -9574,7 +9591,6 @@ describe('Document domain', () => {
         undefined,
         driveService,
         undefined,
-        undefined,
         mockSubmittalTemplateRegistry
       );
       await service.initialize();
@@ -9588,7 +9604,7 @@ describe('Document domain', () => {
             name: '123 Main',
             abstractStorageId: 'drive-root-1',
           },
-          sourceFiles: [{ id: 'ffe-doc-375' }],
+          sourceFiles: [{ id: 'ffe-doc-375', origin: 'drive' }],
           data: {
             status: 'Open',
             specTag: 'ac102',
@@ -9793,7 +9809,6 @@ describe('Document domain', () => {
         undefined,
         undefined,
         driveService,
-        false,
         optionTablePort,
         templateRegistry
       );
@@ -9808,7 +9823,7 @@ describe('Document domain', () => {
             name: '123 Main',
             abstractStorageId: 'drive-root-1',
           },
-          sourceFiles: [{ id: 'arch-rec-1' }],
+          sourceFiles: [{ id: 'arch-rec-1', origin: 'drive' }],
           data: {
             status: 'Open',
             section: '071200',
@@ -9939,7 +9954,6 @@ describe('Document domain', () => {
         undefined,
         driveService,
         undefined,
-        undefined,
         mockSubmittalTemplateRegistry
       );
       await service.initialize();
@@ -9953,7 +9967,7 @@ describe('Document domain', () => {
             name: '123 Main',
             abstractStorageId: 'drive-root-1',
           },
-          sourceFiles: [{ id: 'ffe-rec-1' }],
+          sourceFiles: [{ id: 'ffe-rec-1', origin: 'drive' }],
           data: {
             status: 'Open',
             specTag: 'CG104',
@@ -10317,7 +10331,6 @@ describe('Document domain', () => {
         undefined,
         driveService,
         undefined,
-        undefined,
         mockSubmittalTemplateRegistry
       );
       await service.initialize();
@@ -10325,7 +10338,7 @@ describe('Document domain', () => {
       const res = await service.processDocument(
         {
           type: 'submittal-insert-data',
-          sourceFiles: [{ id: 'pdf-1', name: 'Submittal.pdf', mimeType: 'application/pdf' }],
+          sourceFiles: [{ id: 'pdf-1', origin: 'drive', name: 'Submittal.pdf', mimeType: 'application/pdf' }],
           data: {
             section: '071200',
             number: '001',
@@ -10450,7 +10463,6 @@ describe('Document domain', () => {
         undefined,
         driveService,
         undefined,
-        undefined,
         mockSubmittalTemplateRegistry
       );
       await service.initialize();
@@ -10461,7 +10473,7 @@ describe('Document domain', () => {
       const res1 = await service.processDocument(
         {
           type: 'submittal-write-eval',
-          sourceFiles: [{ id: 'pdf-2', name: 'Target.pdf', mimeType: 'application/pdf' }],
+          sourceFiles: [{ id: 'pdf-2', origin: 'drive', name: 'Target.pdf', mimeType: 'application/pdf' }],
           data: {
             section: '071200',
             number: '001',
@@ -10481,7 +10493,7 @@ describe('Document domain', () => {
       const res2 = await service.processDocument(
         {
           type: 'submittal-write-eval',
-          sourceFiles: [{ id: 'pdf-2', name: 'Target.pdf', mimeType: 'application/pdf' }],
+          sourceFiles: [{ id: 'pdf-2', origin: 'drive', name: 'Target.pdf', mimeType: 'application/pdf' }],
           data: {
             section: '071200',
             number: '002',
@@ -10571,7 +10583,6 @@ describe('Document domain', () => {
         undefined,
         driveService,
         undefined,
-        undefined,
         mockSubmittalTemplateRegistry
       );
       await service.initialize();
@@ -10580,7 +10591,7 @@ describe('Document domain', () => {
       const emptyRes = await service.processDocument(
         {
           type: 'submittal-skip-empty',
-          sourceFiles: [{ id: 'pdf-3', name: 'Target3.pdf', mimeType: 'application/pdf' }],
+          sourceFiles: [{ id: 'pdf-3', origin: 'drive', name: 'Target3.pdf', mimeType: 'application/pdf' }],
           data: {},
         },
         'onSubmit'
@@ -10593,7 +10604,7 @@ describe('Document domain', () => {
       const populatedRes = await service.processDocument(
         {
           type: 'submittal-skip-empty',
-          sourceFiles: [{ id: 'pdf-3', name: 'Target3.pdf', mimeType: 'application/pdf' }],
+          sourceFiles: [{ id: 'pdf-3', origin: 'drive', name: 'Target3.pdf', mimeType: 'application/pdf' }],
           data: { section: '071200', number: '005', date: '261104' },
         },
         'onSubmit'
@@ -10659,7 +10670,6 @@ describe('Document domain', () => {
         undefined,
         driveService,
         undefined,
-        undefined,
         mockSubmittalTemplateRegistry
       );
       await service.initialize();
@@ -10669,7 +10679,7 @@ describe('Document domain', () => {
           type: 'submittal-unsupported-mime',
           sourceFiles: [
             {
-              id: 'gdoc-target',
+              id: 'gdoc-target', origin: 'drive',
               name: 'Submittal Doc',
               mimeType: 'application/vnd.google-apps.document',
             },
@@ -10889,7 +10899,6 @@ describe('Document domain', () => {
         undefined,
         undefined,
         undefined,
-        undefined,
         templateRegistry
       );
       await service.initialize();
@@ -11072,9 +11081,8 @@ describe('Document domain', () => {
             }),
           },
           undefined,
-          undefined,
+        undefined,
           driveService,
-          false,
           undefined,
           templateRegistry
         );
@@ -11098,7 +11106,7 @@ describe('Document domain', () => {
           name: '123 Main',
           abstractStorageId: 'drive-root-1',
         },
-        sourceFiles: [{ id: 'ffe-orig-1' }],
+        sourceFiles: [{ id: 'ffe-orig-1', origin: 'drive' }],
         data: {
           status: 'Open',
           specTag: 'CG104',
@@ -11425,9 +11433,8 @@ describe('Document domain', () => {
             }),
           },
           undefined,
-          undefined,
+        undefined,
           driveService,
-          false,
           {
             resolveOptionTables: vi.fn().mockResolvedValue({
               csiDivisions: {
@@ -11449,7 +11456,7 @@ describe('Document domain', () => {
               name: 'Harborview',
               abstractStorageId: 'drive-root-1',
             },
-            sourceFiles: [{ id: 'arch-orig-1', name: targetName, mimeType: targetMime }],
+            sourceFiles: [{ id: 'arch-orig-1', origin: 'drive', name: targetName, mimeType: targetMime }],
             data: {
               status: 'Open',
               section: '081100',
@@ -11608,6 +11615,192 @@ describe('Document domain', () => {
         findPrimaryFiledFile([placeholderWithFolderMime, placeholderWithUndefinedMime, filedPdf])
       ).toEqual(filedPdf);
       expect(findPrimaryFiledFile([movedFolder, filedPdf])).toEqual(movedFolder);
+    });
+  });
+
+  describe('Origin-based sourceFile resolution across all DocumentTypes (#509)', () => {
+    it('resolves Drive shortcuts and preserves origin even when maxSourceFiles is undefined (Communication types)', async () => {
+      const dispatch = vi.fn().mockResolvedValue({ success: true, files: [] });
+      const commType: DocumentType = {
+        key: 'communication-project',
+        name: 'Project Communication',
+        allowEmptySourceFiles: true,
+        documentSchema: {
+          fields: [{ key: 'subject', name: 'Subject', type: 'string', required: true }],
+        },
+        documentWorkflowConfig: {
+          workflows: [
+            {
+              name: 'CommWorkflow',
+              activitySequence: [{ id: 'step1', type: 'MOVE_FILE', payload: {} }],
+            },
+          ],
+        },
+        documentUiSchema: {
+          events: {
+            onSubmit: { catchAllWorkflow: 'CommWorkflow' },
+          },
+        },
+      };
+      const registry = createCustomRegistry([commType]);
+      const compiled = createMockCompiledRegistry(registry);
+      await compiled.initialize();
+
+      const getFile = vi
+        .fn()
+        .mockResolvedValueOnce({
+          id: 'shortcut-1',
+          name: 'Shortcut',
+          mimeType: 'application/vnd.google-apps.shortcut',
+          shortcutDetails: {
+            targetId: 'target-folder-1',
+            targetMimeType: 'application/vnd.google-apps.folder',
+          },
+        })
+        .mockResolvedValueOnce({
+          id: 'target-folder-1',
+          name: 'Submittal Folder',
+          mimeType: 'application/vnd.google-apps.folder',
+        });
+
+      const driveService = {
+        getFile,
+      } as unknown as DriveServicePort;
+
+      const service = new DocumentService(
+        { dispatch },
+        registry,
+        defaultEvaluator,
+        compiled,
+        undefined,
+        undefined,
+        undefined,
+        driveService
+      );
+      await service.initialize();
+
+      const result = await service.processDocument(
+        {
+          type: 'communication-project',
+          data: { subject: 'Weekly Update' },
+          sourceFiles: [
+            { id: 'shortcut-1', origin: 'drive', name: 'Shortcut' },
+            { id: 'att-1', origin: 'gmail-attachment', name: 'Notes.pdf' },
+            { id: 'email-pdf-msg-1', origin: 'email-pdf' },
+          ],
+        },
+        'onSubmit'
+      );
+
+      expect(result.success).toBe(true);
+      expect(getFile).toHaveBeenCalledTimes(2);
+      expect(dispatch).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          document: expect.objectContaining({
+            sourceFiles: [
+              {
+                id: 'target-folder-1',
+                origin: 'drive',
+                name: 'Submittal Folder',
+                mimeType: 'application/vnd.google-apps.folder',
+              },
+              { id: 'att-1', origin: 'gmail-attachment', name: 'Notes.pdf' },
+              { id: 'email-pdf-msg-1', origin: 'email-pdf' },
+            ],
+          }),
+        })
+      );
+    });
+
+    it('fails fast with file-specific deleted/trashed or access-denied errors when driveService.getFile fails', async () => {
+      const dispatch = vi.fn();
+      const commType: DocumentType = {
+        key: 'communication-project',
+        name: 'Project Communication',
+        allowEmptySourceFiles: true,
+        documentSchema: {
+          fields: [{ key: 'subject', name: 'Subject', type: 'string', required: true }],
+        },
+        documentWorkflowConfig: {
+          workflows: [
+            {
+              name: 'CommWorkflow',
+              activitySequence: [{ id: 'step1', type: 'MOVE_FILE', payload: {} }],
+            },
+          ],
+        },
+        documentUiSchema: {
+          events: {
+            onSubmit: { catchAllWorkflow: 'CommWorkflow' },
+          },
+        },
+      };
+      const registry = createCustomRegistry([commType]);
+      const compiled = createMockCompiledRegistry(registry);
+      await compiled.initialize();
+
+      const notFoundErr = new Error('404 File not found');
+      notFoundErr.name = 'FileNotFoundError';
+      const driveService404 = {
+        getFile: vi.fn().mockRejectedValue(notFoundErr),
+      } as unknown as DriveServicePort;
+
+      const service404 = new DocumentService(
+        { dispatch },
+        registry,
+        defaultEvaluator,
+        compiled,
+        undefined,
+        undefined,
+        undefined,
+        driveService404
+      );
+      await service404.initialize();
+
+      const res404 = await service404.processDocument(
+        {
+          type: 'communication-project',
+          data: { subject: 'Test' },
+          sourceFiles: [{ id: 'drive-404', origin: 'drive', name: 'MissingReport.pdf' }],
+        },
+        'onSubmit'
+      );
+      expect(res404.success).toBe(false);
+      if (!res404.success) {
+        expect(res404.errors?.[0]).toContain('"MissingReport.pdf" (drive-404)');
+        expect(res404.errors?.[0]).toMatch(/deleted or trashed/i);
+      }
+      expect(dispatch).not.toHaveBeenCalled();
+
+      const driveService403 = {
+        getFile: vi.fn().mockRejectedValue(new Error('403 Forbidden: insufficient permissions')),
+      } as unknown as DriveServicePort;
+      const service403 = new DocumentService(
+        { dispatch },
+        registry,
+        defaultEvaluator,
+        compiled,
+        undefined,
+        undefined,
+        undefined,
+        driveService403
+      );
+      await service403.initialize();
+
+      const res403 = await service403.processDocument(
+        {
+          type: 'communication-project',
+          data: { subject: 'Test' },
+          sourceFiles: [{ id: 'uploaded-403', origin: 'uploaded' }],
+        },
+        'onSubmit'
+      );
+      expect(res403.success).toBe(false);
+      if (!res403.success) {
+        expect(res403.errors?.[0]).toContain('uploaded-403');
+        expect(res403.errors?.[0]).toMatch(/insufficient permissions/i);
+      }
     });
   });
 });

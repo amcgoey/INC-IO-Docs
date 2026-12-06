@@ -56,6 +56,7 @@ import type { WorkspaceConfigProviderPort } from '../infrastructure/workspace-ad
 import type { DriveSourceContextClientPort } from '../features/source-parser/ports';
 import type { CacheTelemetryLoggerPort } from '../infrastructure/cache/cache-telemetry';
 import { createAppCacheWiring } from './cache.wiring';
+import { resolvePickerConfig, type PickerConfig } from './ui-process-manager.wiring';
 
 export type CompositeManifestProvider =
   AppConfigurationProviderPort &
@@ -91,6 +92,9 @@ export interface AppOptions {
   docsClient?: GoogleDocsClient | undefined;
   lookupTimeoutMs?: number | undefined;
   cacheTelemetryLogger?: CacheTelemetryLoggerPort | undefined;
+  pickerUrl?: string | undefined;
+  pickerEnv?: string | undefined;
+  pickerConfig?: PickerConfig | undefined;
 }
 
 export interface AppInstance {
@@ -110,6 +114,15 @@ export interface AppInstance {
 TypeSystemPolicy.ExactOptionalPropertyTypes = true;
 
 export function createApp(options?: AppOptions): AppInstance {
+  const pickerConfig = resolvePickerConfig(
+    {
+      ...(options?.pickerConfig !== undefined ? { pickerConfig: options.pickerConfig } : {}),
+      ...(options?.pickerUrl !== undefined ? { pickerUrl: options.pickerUrl } : {}),
+      ...(options?.pickerEnv !== undefined ? { pickerEnv: options.pickerEnv } : {}),
+    },
+    { requireInProduction: true }
+  );
+
   const server = createHttpServer(options?.logger !== undefined ? { logger: options.logger } : {});
   const templateEvaluator = options?.templateEvaluator ?? new HandlebarsAdapter();
 
@@ -328,6 +341,7 @@ export function createApp(options?: AppOptions): AppInstance {
     cacheTelemetryLogger: cacheWiring.telemetryLogger,
     getCacheSession: cacheWiring.getSession,
     ...(options?.lookupTimeoutMs !== undefined ? { lookupTimeoutMs: options.lookupTimeoutMs } : {}),
+    ...(pickerConfig !== undefined ? { pickerConfig } : {}),
   });
 
   const initialize = async () => {

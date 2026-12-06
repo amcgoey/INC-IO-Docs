@@ -438,7 +438,7 @@ describe('ui-process-manager.wiring (CQRS Loop)', () => {
           contact: 'Alice Corp',
           date: '260920',
         },
-        sourceFiles: [{ id: 'file-123' }],
+        sourceFiles: [{ id: 'file-123', origin: 'drive' }],
       },
       'onSubmit'
     );
@@ -1491,6 +1491,7 @@ describe('ui-process-manager.wiring (CQRS Loop)', () => {
               id: 'file-2',
               name: 'Second.png',
               mimeType: 'image/png',
+              origin: 'drive',
             },
           ],
         },
@@ -1531,7 +1532,7 @@ describe('ui-process-manager.wiring (CQRS Loop)', () => {
           SelectDocumentSpaceType: 'projects',
           SelectDocumentSpace: 'Project Alpha',
           SelectDocumentType: 'communication-project',
-          SelectAttachments: ['att-1'],
+          SelectFiles: ['att-1'],
           contact: 'Acme Corp',
         },
       };
@@ -1547,6 +1548,7 @@ describe('ui-process-manager.wiring (CQRS Loop)', () => {
           id: 'att-1',
           name: 'Invoice.pdf',
           mimeType: 'application/pdf',
+          origin: 'gmail-attachment',
         },
       ]);
     });
@@ -1594,8 +1596,7 @@ describe('ui-process-manager.wiring (CQRS Loop)', () => {
         },
         formData: {
           SelectEmailMessage: 'msg-thread-2',
-          SelectFileSource: 'Email Attachments',
-          SelectAttachments: ['att-2'],
+          SelectFiles: ['att-2'],
           SelectDocumentSpaceType: 'projects',
           SelectDocumentSpace: 'Project Alpha',
           SelectDocumentType: 'communication-project',
@@ -3091,6 +3092,157 @@ describe('ui-process-manager.wiring (CQRS Loop)', () => {
       expect((schemas.uiSchema as { evaluationOrder?: string[] }).evaluationOrder).toEqual(['title']);
       expect(getRawManifest).toHaveBeenCalledTimes(1);
       expect(readParsedSchema).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('CQRS Picker openLink injection and loginHint (#512)', () => {
+    it('omits pickerLaunch before generateView when pickerConfig is absent', async () => {
+      const mockOrchestrator: UiProcessOrchestratorPort = {
+        processUiEvent: vi.fn().mockResolvedValue({
+          type: 'render',
+          viewId: 'workspace-addon-main',
+          pickerLaunch: { contextKey: 'drive:homepage', host: 'drive' },
+        }),
+      };
+      const generateView = vi.fn().mockResolvedValue({
+        id: 'workspace-addon-main',
+        sections: [{ widgets: [{ textParagraph: { text: 'ok' } }] }],
+      });
+
+      const wrapper = createUiProcessRequestWrapper(mockOrchestrator, {
+        generateView,
+      } as unknown as SchemaDrivenUiService);
+
+      await wrapper.processUiEvent({ hostApp: 'DRIVE' });
+
+      expect(generateView).toHaveBeenCalledTimes(1);
+      const req = generateView.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect('pickerLaunch' in req).toBe(false);
+    });
+
+    it('forwards pickerLaunch when pickerConfig is present and rewrites pickerLaunch to openLink (OVERLAY + RELOAD) with encoded loginHint', async () => {
+      const mockOrchestrator: UiProcessOrchestratorPort = {
+        processUiEvent: vi.fn().mockResolvedValue({
+          type: 'render',
+          viewId: 'workspace-addon-main',
+          pickerLaunch: { contextKey: 'drive:items:id-1,id-2', host: 'drive' },
+        }),
+      };
+      const generateView = vi.fn().mockResolvedValue({
+        id: 'workspace-addon-main',
+        sections: [
+          {
+            header: 'File Selection',
+            collapsible: false,
+            widgets: [
+              { textParagraph: { text: 'No files selected.' } },
+              {
+                buttonList: {
+                  buttons: [
+                    {
+                      text: 'Browse / Upload Files',
+                      onClick: {
+                        pickerLaunch: { contextKey: 'drive:items:id-1,id-2', host: 'drive' },
+                      },
+                    },
+                  ],
+                },
+              },
+              {
+                textParagraph: {
+                  text: 'Selecting files reloads this card and resets unsaved edits.',
+                },
+              },
+            ],
+          },
+        ],
+      });
+
+      const wrapper = createUiProcessRequestWrapper(
+        mockOrchestrator,
+        { generateView } as unknown as SchemaDrivenUiService,
+        { pickerUrl: 'https://picker.example.com', pickerEnv: 'prod' }
+      );
+
+      const cardResponse = (await wrapper.processUiEvent({
+        hostApp: 'DRIVE',
+        userEmail: 'alice+test@example.com',
+      })) as {
+        action: {
+          navigations: Array<{
+            pushCard: {
+              sections: Array<{
+                widgets: Array<{
+                  buttonList?: {
+                    buttons: Array<{
+                      text: string;
+                      onClick: {
+                        openLink?: { url: string; openAs?: string; onClose?: string };
+                      };
+                    }>;
+                  };
+                }>;
+              }>;
+            };
+          }>;
+        };
+      };
+
+      expect(generateView).toHaveBeenCalledWith(
+        expect.objectContaining({
+          pickerLaunch: { contextKey: 'drive:items:id-1,id-2', host: 'drive' },
+        })
+      );
+
+      const section = cardResponse.action.navigations[0].pushCard.sections[0];
+      expect(section.widgets).toHaveLength(3);
+      const openLink = section.widgets[1].buttonList?.buttons[0].onClick.openLink;
+      expect(openLink).toEqual({
+        url: 'https://picker.example.com/?contextKey=drive%3Aitems%3Aid-1%2Cid-2&host=drive&loginHint=alice%2Btest%40example.com',
+        openAs: 'OVERLAY',
+        onClose: 'RELOAD',
+      });
+    });
+
+    it('omits loginHint from openLink URL when userEmail is absent', async () => {
+      const mapped = mapUiViewToWorkspaceUiView(
+        {
+          id: 'workspace-addon-main',
+          sections: [
+            {
+              widgets: [
+                {
+                  buttonList: {
+                    buttons: [
+                      {
+                        text: 'Browse / Upload Files',
+                        onClick: {
+                          pickerLaunch: { contextKey: 'gmail:message:msg-1', host: 'gmail' },
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          ],
+        },
+        undefined,
+        {
+          pickerConfig: { pickerUrl: 'https://picker.example.com/', pickerEnv: 'dev' },
+        }
+      );
+
+      const firstWidget = mapped.sections[0].widgets[0] as {
+        buttonList?: { buttons: Array<{ onClick?: unknown }> };
+      };
+      expect(firstWidget.buttonList?.buttons[0].onClick).toEqual({
+        openLink: {
+          url: 'https://picker.example.com/?contextKey=gmail%3Amessage%3Amsg-1&host=gmail',
+          openAs: 'OVERLAY',
+          onClose: 'RELOAD',
+        },
+      });
     });
   });
 });

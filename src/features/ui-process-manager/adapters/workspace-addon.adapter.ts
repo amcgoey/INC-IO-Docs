@@ -1,4 +1,8 @@
-import type { DeepReadonly } from '../../../infrastructure/validation/json-schema';
+import { Type } from '@sinclair/typebox';
+import {
+  compileValidator,
+  type DeepReadonly,
+} from '../../../infrastructure/validation/json-schema';
 import type {
   UiProcessOrchestratorPort,
   UiProcessEventContext,
@@ -24,6 +28,7 @@ import type {
   UiProcessSpaceType,
   UiProcessDocumentExecutionOutcome,
   UiProcessRenderResult,
+  PickerHandoffPort,
 } from '../ports';
 import { DOCUMENT_SUCCESS_CARD_VIEW_ID } from '../ports';
 
@@ -40,20 +45,22 @@ import {
   SELECT_DOCUMENT_SPACE_TYPE_KEY,
   SELECT_DOCUMENT_SPACE_PREFIX,
   SELECT_DOCUMENT_TYPE_PREFIX,
-  SELECT_FILE_SOURCE_KEY,
-  SELECT_ATTACHMENTS_KEY,
-  INPUT_DRIVE_URL_KEY,
+  SELECT_FILES_KEY,
   SAVE_EMAIL_TO_PDF_KEY,
   SELECT_EMAIL_MESSAGE_KEY,
   SELECT_DOCUMENT_LOG_KEY,
   DRIVE_ROUTING_FALLBACK_NOTICE,
   DRIVE_METADATA_FALLBACK_NOTICE,
   hasProposalOpportunityMarkers,
+  PickedFileEntrySchema,
+  resolveMergedFileSelection,
   extractSelectFilesSet,
-  resolveCheckedDriveItems,
   resolveAttachmentId,
-  parseGoogleDriveUrl,
   isGmailContext,
+  isGmailContextualContext,
+  computePickerLaunch,
+  capPickedFiles,
+  PICKER_HANDOFF_TRUNCATED_WARNING,
   isInCardAction,
   isResetOrInitialLoad,
   sanitizeFormDataForSourceReset,
@@ -62,7 +69,32 @@ import {
   extractActiveTypeExistingData,
   type UiStateResolutionContext,
   type UiProcessSpaceItem,
+  type PickedFileEntry,
+  type MergedHostFileItem,
 } from '../domain';
+
+const pickedFilesValidator = compileValidator(Type.Array(PickedFileEntrySchema));
+const PICKED_FILES_RESTORE_WARNING =
+  'Could not restore previously picked files — please select them again if needed.';
+
+function parsePickedFilesParameter(raw: string): {
+  files?: PickedFileEntry[] | undefined;
+  warning?: string | undefined;
+} {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (pickedFilesValidator.check(parsed)) {
+      const capped = capPickedFiles(parsed);
+      return {
+        files: capped.files,
+        ...(capped.truncated ? { warning: PICKER_HANDOFF_TRUNCATED_WARNING } : {}),
+      };
+    }
+  } catch {
+    // Fall through to warning
+  }
+  return { warning: PICKED_FILES_RESTORE_WARNING };
+}
 
 function resolveValidatedSpaceDto(
   params: {
@@ -95,73 +127,62 @@ function resolveValidatedSpaceDto(
   };
 }
 
-interface GmailDriveSelection {
-  effectiveFileSource: string | undefined;
-  currentDriveUrl: string;
-  previousDriveUrl: string;
-  parsedCurrentDriveUrl: { id: string; resourceType: 'file' | 'folder' } | undefined;
-}
-
-function resolveGmailDriveSelection(
-  isGmail: boolean,
-  isResetOrInitial: boolean,
-  effectiveContext: UiProcessEventContext
-): GmailDriveSelection {
-  const effectiveFileSource = isGmail
-    ? (isResetOrInitial
-        ? 'Email Attachments'
-        : ((effectiveContext.formData?.[SELECT_FILE_SOURCE_KEY] as string | undefined) ?? 'Email Attachments'))
-    : undefined;
-
-  const currentDriveUrl = isGmail
-    ? ((effectiveContext.formData?.[INPUT_DRIVE_URL_KEY] as string | undefined)?.trim() ??
-       (effectiveContext.parameters?.previousDriveUrl?.trim() ?? ''))
-    : '';
-
-  const previousDriveUrl = isGmail
-    ? (effectiveContext.parameters?.previousDriveUrl?.trim() ?? '')
-    : '';
-
-  const parsedCurrentDriveUrl =
-    isGmail && currentDriveUrl.length > 0 ? parseGoogleDriveUrl(currentDriveUrl) : undefined;
-
-  return {
-    effectiveFileSource,
-    currentDriveUrl,
-    previousDriveUrl,
-    parsedCurrentDriveUrl,
-  };
+function buildHostItemsForSelection(params: {
+  isGmailContextual: boolean;
+  activeMsg?: UiProcessGmailMessageDescriptor | undefined;
+  selectedItems?: UiProcessEventContext['selectedItems'];
+}): MergedHostFileItem[] {
+  if (params.isGmailContextual && params.activeMsg) {
+    return (params.activeMsg.attachments ?? []).map((att) => ({
+      id: resolveAttachmentId(att),
+      name: att.title,
+      mimeType: att.mimeType,
+      origin: 'gmail-attachment' as const,
+    }));
+  }
+  const fallbackOrigin = params.isGmailContextual ? ('gmail-attachment' as const) : ('drive' as const);
+  return (params.selectedItems ?? [])
+    .filter(
+      (item): item is { id: string; title?: string | undefined; mimeType?: string | undefined } =>
+        typeof item?.id === 'string' && item.id.trim().length > 0
+    )
+    .map((item) => ({
+      id: item.id.trim(),
+      name: item.title,
+      mimeType: item.mimeType,
+      origin: fallbackOrigin,
+    }));
 }
 
 function buildSourceContextItems(params: {
-  isGmail: boolean;
-  isDriveUrlMode?: boolean | undefined;
-  driveUrlId?: string | undefined;
+  isGmailContextual: boolean;
   activeMsg?: UiProcessGmailMessageDescriptor | undefined;
   selectedItems?: UiProcessEventContext['selectedItems'];
+  pickedFiles?: readonly PickedFileEntry[] | undefined;
   isResetOrInitial: boolean;
+  isRefresh?: boolean | undefined;
+  isEmailSwitch?: boolean | undefined;
+  consumedHandoff?: boolean | undefined;
   formData?: Record<string, unknown> | undefined;
 }): UiProcessSourceContextItem[] {
-  if (params.driveUrlId !== undefined) {
-    return [{ id: params.driveUrlId }];
-  }
-  if (params.isDriveUrlMode) {
-    return [];
-  }
-  if (params.isGmail) {
-    return (params.activeMsg?.attachments ?? []).map((att) => ({
-      id: resolveAttachmentId(att),
-      name: att.title,
-      ...(att.mimeType !== undefined ? { mimeType: att.mimeType } : {}),
-    }));
-  }
-  return resolveCheckedDriveItems({
+  const hostItems = buildHostItemsForSelection({
+    isGmailContextual: params.isGmailContextual,
+    activeMsg: params.activeMsg,
     selectedItems: params.selectedItems,
+  });
+  const merged = resolveMergedFileSelection({
+    pickedFiles: params.pickedFiles,
+    hostItems,
     formData: params.formData,
     isResetOrInitial: params.isResetOrInitial,
-  }).map((item) => ({
-    id: item.id.trim(),
-    ...(item.title !== undefined ? { name: item.title } : {}),
+    isRefresh: params.isRefresh,
+    isEmailSwitch: params.isEmailSwitch,
+    consumedHandoff: params.consumedHandoff,
+  });
+  return merged.checkedItems.map((item) => ({
+    id: item.id,
+    origin: item.origin,
+    ...(item.name !== undefined ? { name: item.name } : {}),
     ...(item.mimeType !== undefined ? { mimeType: item.mimeType } : {}),
   }));
 }
@@ -194,122 +215,68 @@ function buildSourceEmailDescriptor(
 const GOOGLE_FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder';
 
 function resolveActiveSourceFiles(params: {
-  isGmail: boolean;
-  isDriveUrlSource: boolean;
+  isGmailContextual: boolean;
   selectedMessageId?: string | undefined;
   normalizedContext: UiProcessEventContext;
   currentUiState: ReturnType<typeof evaluateProcessUiState>;
   threadMessages?: UiProcessGmailMessageDescriptor[] | undefined;
-}): {
-  files: UiProcessSourceFileDto[];
-  invalidDriveUrl: boolean;
-} {
+  pickedFiles?: readonly PickedFileEntry[] | undefined;
+  isResetOrInitial: boolean;
+  isRefresh?: boolean | undefined;
+  isEmailSwitch?: boolean | undefined;
+  consumedHandoff?: boolean | undefined;
+}): UiProcessSourceFileDto[] {
   const {
-    isGmail,
-    isDriveUrlSource,
+    isGmailContextual,
     selectedMessageId,
     normalizedContext,
     currentUiState,
     threadMessages,
+    pickedFiles,
+    isResetOrInitial,
+    isRefresh,
+    isEmailSwitch,
+    consumedHandoff,
   } = params;
-  let activeSourceFiles: UiProcessSourceFileDto[] = [];
 
-  if (isDriveUrlSource) {
-    const rawDriveUrl =
-      (normalizedContext.formData?.[INPUT_DRIVE_URL_KEY] ??
-        currentUiState.formData[INPUT_DRIVE_URL_KEY]) as string | undefined;
-    const driveUrl = typeof rawDriveUrl === 'string' ? rawDriveUrl.trim() : '';
-    if (driveUrl.length > 0) {
-      const parsed = parseGoogleDriveUrl(driveUrl);
-      if (!parsed) {
-        return { files: [], invalidDriveUrl: true };
-      }
-      activeSourceFiles.push({ id: parsed.id, name: parsed.id });
-    }
-  } else if (isGmail) {
-    const formAttachmentIds = extractSelectFilesSet(normalizedContext.formData, SELECT_ATTACHMENTS_KEY);
-    const stateCheckedIds = new Set(
-      (currentUiState.selectionState.files ?? [])
-        .filter((f) => f.selected)
-        .map((f) => f.value.trim())
-    );
+  const selectedMsg = isGmailContextual
+    ? threadMessages?.find((m) => m.id === selectedMessageId)
+    : undefined;
+  const hostItems = buildHostItemsForSelection({
+    isGmailContextual,
+    activeMsg: selectedMsg,
+    selectedItems: normalizedContext.selectedItems,
+  });
 
-    let checkedIds = stateCheckedIds;
-    if (checkedIds.size === 0 && formAttachmentIds.size > 0) {
-      checkedIds = formAttachmentIds;
-    }
+  const merged = resolveMergedFileSelection({
+    pickedFiles,
+    hostItems,
+    formData: {
+      ...normalizedContext.formData,
+      ...currentUiState.formData,
+    },
+    isResetOrInitial,
+    isRefresh,
+    isEmailSwitch,
+    consumedHandoff,
+  });
 
-    if (formAttachmentIds.size > 0) {
-      for (const id of formAttachmentIds) {
-        checkedIds.add(id);
-      }
-    }
+  const activeSourceFiles: UiProcessSourceFileDto[] = merged.checkedItems.map((item) => ({
+    id: item.id,
+    origin: item.origin,
+    ...(item.name !== undefined ? { name: item.name } : {}),
+    ...(item.mimeType !== undefined ? { mimeType: item.mimeType } : {}),
+  }));
 
-    const metaMap = new Map<string, { name?: string; mimeType?: string }>();
-    for (const item of normalizedContext.selectedItems ?? []) {
-      if (item?.id) {
-        metaMap.set(item.id.trim(), {
-          ...(item.title !== undefined ? { name: item.title } : {}),
-          ...(item.mimeType !== undefined ? { mimeType: item.mimeType } : {}),
-        });
+  if (isGmailContextual) {
+    const seenChecked = new Set(activeSourceFiles.map((f) => f.id));
+    for (const id of extractSelectFilesSet(normalizedContext.formData, SELECT_FILES_KEY)) {
+      if (!seenChecked.has(id)) {
+        seenChecked.add(id);
+        activeSourceFiles.push({ id, origin: 'gmail-attachment' });
       }
     }
 
-    const selectedMsg = threadMessages?.find((m) => m.id === selectedMessageId);
-    if (selectedMsg?.attachments) {
-      for (const att of selectedMsg.attachments) {
-        const attId = resolveAttachmentId(att);
-        const meta = {
-          ...(att.title !== undefined ? { name: att.title } : {}),
-          ...(att.mimeType !== undefined ? { mimeType: att.mimeType } : {}),
-        };
-        if (attId) metaMap.set(attId, meta);
-        if (att.id && att.id.trim()) metaMap.set(att.id.trim(), meta);
-        if (att.partId && att.partId.trim()) metaMap.set(att.partId.trim(), meta);
-        if (att.attachmentId && att.attachmentId.trim()) metaMap.set(att.attachmentId.trim(), meta);
-      }
-    }
-
-    for (const f of currentUiState.selectionState.files ?? []) {
-      const val = f.value.trim();
-      const existing = metaMap.get(val);
-      if (!existing) {
-        metaMap.set(val, { name: f.text });
-      } else if (!existing.name && f.text) {
-        existing.name = f.text;
-      }
-    }
-
-    activeSourceFiles = Array.from(checkedIds).map((id) => {
-      const meta = metaMap.get(id);
-      return {
-        id,
-        ...(meta?.name !== undefined ? { name: meta.name } : {}),
-        ...(meta?.mimeType !== undefined ? { mimeType: meta.mimeType } : {}),
-      };
-    });
-  } else {
-    const checkedFileIds = new Set(
-      (currentUiState.selectionState.files ?? [])
-        .filter((f) => f.selected)
-        .map((f) => f.value.trim())
-    );
-
-    const validSelectedItems = (normalizedContext.selectedItems ?? []).filter(
-      (item): item is { id: string; title?: string | undefined; mimeType?: string | undefined } =>
-        typeof item?.id === 'string' && item.id.trim().length > 0
-    );
-
-    activeSourceFiles = validSelectedItems
-      .filter((item) => checkedFileIds.has(item.id.trim()))
-      .map((item) => ({
-        id: item.id,
-        ...(item.title !== undefined ? { name: item.title } : {}),
-        ...(item.mimeType !== undefined ? { mimeType: item.mimeType } : {}),
-      }));
-  }
-
-  if (isGmail) {
     const isSaveEmail =
       currentUiState.formData[SAVE_EMAIL_TO_PDF_KEY] === true ||
       currentUiState.formData[SAVE_EMAIL_TO_PDF_KEY] === 'true' ||
@@ -320,11 +287,12 @@ function resolveActiveSourceFiles(params: {
       activeSourceFiles.push({
         id: `email-pdf-${selectedMessageId}`,
         mimeType: 'application/pdf',
+        origin: 'email-pdf',
       });
     }
   }
 
-  return { files: activeSourceFiles, invalidDriveUrl: false };
+  return activeSourceFiles;
 }
 
 function buildMaxSourceFilesMessage(
@@ -364,6 +332,7 @@ export interface WorkspaceAddonAdapterOptions {
   gmailPort?: UiProcessGmailPort | undefined;
   sourceParser?: UiProcessSourceParserPort | undefined;
   lockedFieldsResolver?: UiProcessLockedFieldsPort | undefined;
+  pickerHandoffPort?: PickerHandoffPort | undefined;
   onLogCopied?: ((spaceId: string) => void) | undefined;
 }
 
@@ -488,13 +457,69 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
       };
     }
 
-    const isGmail = isGmailContext(context);
+    const isGmailHost = isGmailContext(context);
+    const isGmailContextual = isGmailContextualContext(context);
+    const pickerLaunch = computePickerLaunch(context);
     let threadMessages: UiProcessGmailMessageDescriptor[] | undefined;
     let activeMsg: UiProcessGmailMessageDescriptor | undefined;
 
+    const isRefresh = actionName === 'refresh';
     const isInCard = isInCardAction(actionName);
 
-    if (isGmail && this.gmailPort) {
+    let pickedFiles: PickedFileEntry[] | undefined;
+    let consumedHandoff = false;
+    const rawPickedFilesParam =
+      !isRefresh && !isStartOver ? context.parameters?.pickedFiles : undefined;
+    if (typeof rawPickedFilesParam === 'string' && rawPickedFilesParam.trim().length > 0) {
+      const parsedPicked = parsePickedFilesParameter(rawPickedFilesParam);
+      if (parsedPicked.files) {
+        pickedFiles = parsedPicked.files;
+      }
+      if (parsedPicked.warning) {
+        effectiveContext = {
+          ...effectiveContext,
+          statusMessages: Array.from(
+            new Set([...(effectiveContext.statusMessages ?? []), parsedPicked.warning])
+          ),
+        };
+      }
+    } else if (
+      !isInCard &&
+      !isRefresh &&
+      !isStartOver &&
+      !context.parameters?.pickedFiles &&
+      this.options.pickerHandoffPort
+    ) {
+      const handoffResult = await this.options.pickerHandoffPort.consumeHandoff({
+        contextKey: pickerLaunch.contextKey,
+      });
+      if (handoffResult.warning) {
+        effectiveContext = {
+          ...effectiveContext,
+          statusMessages: Array.from(
+            new Set([...(effectiveContext.statusMessages ?? []), handoffResult.warning])
+          ),
+        };
+      }
+      if (handoffResult.files && handoffResult.files.length > 0) {
+        const capped = capPickedFiles(handoffResult.files);
+        pickedFiles = capped.files;
+        consumedHandoff = capped.files.length > 0;
+        if (capped.truncated) {
+          effectiveContext = {
+            ...effectiveContext,
+            statusMessages: Array.from(
+              new Set([
+                ...(effectiveContext.statusMessages ?? []),
+                PICKER_HANDOFF_TRUNCATED_WARNING,
+              ])
+            ),
+          };
+        }
+      }
+    }
+
+    if (isGmailContextual && this.gmailPort) {
       const gmailResolution = await this.resolveActiveGmailMessage({
         context,
         effectiveContext,
@@ -510,32 +535,12 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
     const spaceTypes = spaceProvider.getAllTypes();
 
     const isResetOrInitial = isResetOrInitialLoad(effectiveContext);
-    const gmailDriveSelection = resolveGmailDriveSelection(
-      isGmail,
-      isResetOrInitial,
-      effectiveContext
-    );
-    const {
-      effectiveFileSource,
-      currentDriveUrl,
-      previousDriveUrl,
-      parsedCurrentDriveUrl,
-    } = gmailDriveSelection;
 
     const isSourceReset =
       isResetOrInitial ||
       actionName === 'refresh' ||
       actionName === 'startOver' ||
-      (isGmail && (
-        actionName === 'onEmailMessageChange' ||
-        (actionName === 'onFileSourceChange' && (
-          effectiveFileSource !== 'Google Drive URL' || Boolean(parsedCurrentDriveUrl)
-        )) ||
-        (actionName === 'onFormChange' &&
-          effectiveFileSource === 'Google Drive URL' &&
-          Boolean(parsedCurrentDriveUrl) &&
-          currentDriveUrl !== previousDriveUrl)
-      ));
+      (isGmailContextual && actionName === 'onEmailMessageChange');
 
     if (isSourceReset && effectiveContext.formData) {
       effectiveContext = {
@@ -548,17 +553,16 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
       inferred,
       isDrivePass1Event,
       isGmailPass1Event,
-      isGmailDriveUrlPass1Event,
-      isGmailEmailPass1Event,
     } = await this.inferPass1Routing({
-      isGmail,
+      isGmailContextual,
       isResetOrInitial,
       actionName,
       effectiveContext,
-      gmailDriveSelection,
       activeMsg,
       config,
       spaceTypes,
+      pickedFiles,
+      consumedHandoff,
     });
 
     const inferredSpaceType =
@@ -701,9 +705,7 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
       } else if (
         actionName === 'onEmailMessageChange' ||
         actionName === 'refresh' ||
-        actionName === 'startOver' ||
-        isGmailDriveUrlPass1Event ||
-        (isGmailEmailPass1Event && actionName === 'onFileSourceChange')
+        actionName === 'startOver'
       ) {
         if (effectiveContext.formData) {
           const nextFormData = { ...effectiveContext.formData };
@@ -828,16 +830,15 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
 
       const pass2SpaceId = postPass1SpaceResolution.matchedSpace?.id;
 
-      const isGmailDriveUrlMode =
-        isGmail && gmailDriveSelection.effectiveFileSource === 'Google Drive URL';
-
       const pass2CandidateItems = buildSourceContextItems({
-        isGmail,
-        isDriveUrlMode: isGmailDriveUrlMode,
-        driveUrlId: isGmailDriveUrlMode ? gmailDriveSelection.parsedCurrentDriveUrl?.id : undefined,
+        isGmailContextual,
         activeMsg,
         selectedItems: effectiveContext.selectedItems,
+        pickedFiles,
         isResetOrInitial,
+        isRefresh,
+        isEmailSwitch: actionName === 'onEmailMessageChange',
+        consumedHandoff,
         formData: effectiveContext.formData,
       });
 
@@ -846,7 +847,6 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
       const pass2Context: UiProcessSourceContext = {
         items: pass2CandidateItems,
         ...(pass2EmailContext ? { email: pass2EmailContext } : {}),
-        ...(isGmailDriveUrlMode ? { isDriveUrl: true } : {}),
       };
 
       const pass2SelectedLogId =
@@ -950,6 +950,8 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
         spaces,
         threadMessages,
         isResetOrInitial,
+        ...(pickedFiles !== undefined ? { pickedFiles } : {}),
+        ...(consumedHandoff ? { consumedHandoff } : {}),
       });
 
       let lockedFields: Record<string, string> | undefined;
@@ -985,6 +987,56 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
         }
       }
 
+      let statusMessages = state.statusMessages;
+      if (combinedValidationErrors.length === 0 && state.documentTypeKey && manifestPort) {
+        let schemas =
+          state.documentTypeKey === resolvedDocumentTypeKey ? cachedDocTypeSchemas : undefined;
+        if (!schemas) {
+          try {
+            schemas = await manifestPort.getDocumentTypeSchemas(state.documentTypeKey);
+          } catch (e) {
+            console.warn(`Could not fetch schemas for: ${state.documentTypeKey}`, e);
+          }
+        }
+        const maxSourceFiles =
+          typeof schemas?.maxSourceFiles === 'number' ? schemas.maxSourceFiles : undefined;
+        if (maxSourceFiles !== undefined) {
+          const previewMessageId = isGmailContextual
+            ? (state.selectedMessageId ??
+                (state.formData[SELECT_EMAIL_MESSAGE_KEY] as string | undefined) ??
+                (normalizedContext.formData?.[SELECT_EMAIL_MESSAGE_KEY] as string | undefined) ??
+                context.gmail?.messageId ??
+                normalizedContext.gmail?.messageId)
+            : undefined;
+          const selectedFiles = resolveActiveSourceFiles({
+            isGmailContextual,
+            selectedMessageId: previewMessageId,
+            normalizedContext,
+            currentUiState: state,
+            threadMessages,
+            pickedFiles,
+            isResetOrInitial,
+            isRefresh,
+            isEmailSwitch: actionName === 'onEmailMessageChange',
+            consumedHandoff,
+          });
+          const warnings: string[] = [];
+          if (selectedFiles.length > maxSourceFiles) {
+            warnings.push(
+              buildMaxSourceFilesMessage(maxSourceFiles, selectedFiles.length, isGmailContextual, true)
+            );
+          }
+          if (selectedFiles.some((f) => f.mimeType === GOOGLE_FOLDER_MIME_TYPE)) {
+            warnings.push(
+              'Note: Folders cannot be submitted for this document type. Please select a single file instead.'
+            );
+          }
+          if (warnings.length > 0) {
+            statusMessages = Array.from(new Set([...(statusMessages ?? []), ...warnings]));
+          }
+        }
+      }
+
       return {
         type: 'render',
         viewId: state.viewId,
@@ -997,8 +1049,10 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
         ...(options.hiddenFields !== undefined ? { hiddenFields: options.hiddenFields } : {}),
         ...(lockedFields !== undefined ? { lockedFields } : {}),
         ...(state.validationErrors ? { validationErrors: state.validationErrors } : {}),
-        ...(state.statusMessages ? { statusMessages: state.statusMessages } : {}),
+        ...(statusMessages ? { statusMessages } : {}),
         ...(options.notification !== undefined ? { notification: options.notification } : {}),
+        pickerLaunch,
+        ...(pickedFiles !== undefined && pickedFiles.length > 0 ? { pickedFiles } : {}),
       };
     };
 
@@ -1091,38 +1145,29 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
         spaces,
         threadMessages,
         isResetOrInitial,
+        ...(pickedFiles !== undefined ? { pickedFiles } : {}),
+        ...(consumedHandoff ? { consumedHandoff } : {}),
       });
 
-      const isGmail = isGmailContext(normalizedContext);
       const triggerMessageId = context.gmail?.messageId ?? normalizedContext.gmail?.messageId;
-      const selectedMessageId = isGmail
+      const selectedMessageId = isGmailContextual
         ? (currentUiState.selectedMessageId ??
             (currentUiState.formData[SELECT_EMAIL_MESSAGE_KEY] as string | undefined) ??
             (normalizedContext.formData?.[SELECT_EMAIL_MESSAGE_KEY] as string | undefined) ??
             triggerMessageId)
         : undefined;
 
-      const isDriveUrlSource =
-        isGmail &&
-        (normalizedContext.formData?.[SELECT_FILE_SOURCE_KEY] === 'Google Drive URL' ||
-          currentUiState.formData[SELECT_FILE_SOURCE_KEY] === 'Google Drive URL');
-
-      const resolvedSelection = resolveActiveSourceFiles({
-        isGmail,
-        isDriveUrlSource,
+      const activeSourceFiles = resolveActiveSourceFiles({
+        isGmailContextual,
         selectedMessageId,
         normalizedContext,
         currentUiState,
         threadMessages,
+        pickedFiles,
+        isResetOrInitial,
+        isRefresh,
+        consumedHandoff,
       });
-
-      if (resolvedSelection.invalidDriveUrl) {
-        return createErrorRenderResult([
-          'Invalid Google Drive URL. Please enter a valid Google Drive file or folder link.',
-        ]);
-      }
-
-      const activeSourceFiles = resolvedSelection.files;
 
       let allowEmptySourceFiles = false;
       let maxSourceFiles: number | undefined;
@@ -1143,9 +1188,11 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
 
       if (activeSourceFiles.length === 0 && !hasExplicitFileId) {
         if (!allowEmptySourceFiles) {
-          const errorMsg = isGmail
+          const errorMsg = isGmailContextual
             ? 'Please select at least one file to process or enable Save Email to PDF.'
-            : 'Please select at least one file in Google Drive to process.';
+            : isGmailHost
+              ? 'Please select at least one file to process.'
+              : 'Please select at least one file in Google Drive to process.';
           return createErrorRenderResult([errorMsg]);
         }
       }
@@ -1153,7 +1200,7 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
       if (maxSourceFiles !== undefined) {
         if (activeSourceFiles.length > maxSourceFiles) {
           return createErrorRenderResult([
-            buildMaxSourceFilesMessage(maxSourceFiles, activeSourceFiles.length, isGmail, false),
+            buildMaxSourceFilesMessage(maxSourceFiles, activeSourceFiles.length, isGmailContextual, false),
           ]);
         }
         if (activeSourceFiles.some((f) => f.mimeType === GOOGLE_FOLDER_MIME_TYPE)) {
@@ -1315,68 +1362,6 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
 
     }
 
-    let docTypeStatusWarnings: string[] | undefined;
-    if (isDocTypeChange && resolvedDocumentTypeKey && manifestPort) {
-      if (!cachedDocTypeSchemas) {
-        try {
-          cachedDocTypeSchemas = await manifestPort.getDocumentTypeSchemas(resolvedDocumentTypeKey);
-        } catch (e) {
-          console.warn(`Could not fetch schemas for: ${resolvedDocumentTypeKey}`, e);
-        }
-      }
-      const maxSourceFiles =
-        typeof cachedDocTypeSchemas?.maxSourceFiles === 'number'
-          ? cachedDocTypeSchemas.maxSourceFiles
-          : undefined;
-      if (maxSourceFiles !== undefined) {
-        const previewUiState = evaluateProcessUiState({
-          context: normalizedContext,
-          resolvedDocumentTypeKey,
-          resolvedSpaceType: currentSpaceType,
-          config,
-          spaceTypes,
-          spaces,
-          threadMessages,
-          isResetOrInitial,
-        });
-        const previewMessageId = isGmail
-          ? (previewUiState.selectedMessageId ??
-              (previewUiState.formData[SELECT_EMAIL_MESSAGE_KEY] as string | undefined) ??
-              (normalizedContext.formData?.[SELECT_EMAIL_MESSAGE_KEY] as string | undefined) ??
-              context.gmail?.messageId ??
-              normalizedContext.gmail?.messageId)
-          : undefined;
-        const previewIsDriveUrl =
-          isGmail &&
-          (normalizedContext.formData?.[SELECT_FILE_SOURCE_KEY] === 'Google Drive URL' ||
-            previewUiState.formData[SELECT_FILE_SOURCE_KEY] === 'Google Drive URL');
-        const previewSelection = resolveActiveSourceFiles({
-          isGmail,
-          isDriveUrlSource: previewIsDriveUrl,
-          selectedMessageId: previewMessageId,
-          normalizedContext,
-          currentUiState: previewUiState,
-          threadMessages,
-        });
-        const warnings: string[] = [];
-        if (previewSelection.files.length > maxSourceFiles) {
-          warnings.push(
-            buildMaxSourceFilesMessage(maxSourceFiles, previewSelection.files.length, isGmail, true)
-          );
-        }
-        if (previewSelection.files.some((f) => f.mimeType === GOOGLE_FOLDER_MIME_TYPE)) {
-          warnings.push(
-            'Note: Folders cannot be submitted for this document type. Please select a single file instead.'
-          );
-        }
-        if (warnings.length > 0) {
-          docTypeStatusWarnings = Array.from(
-            new Set([...(normalizedContext.statusMessages ?? []), ...warnings])
-          );
-        }
-      }
-    }
-
     let evaluatedFormData = normalizedContext.formData;
     let hiddenFields: string[] | undefined;
     if (formEvaluator) {
@@ -1398,7 +1383,6 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
     return createRenderResult({
       formData: evaluatedFormData,
       hiddenFields,
-      ...(docTypeStatusWarnings !== undefined ? { statusMessages: docTypeStatusWarnings } : {}),
       isUpdateCard: isStartOver || actionName === 'onFormChange',
       ...(isStartOver ? { popToRoot: true } : {}),
     });
@@ -1511,84 +1495,65 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
   }
 
   private async inferPass1Routing(params: {
-    isGmail: boolean;
+    isGmailContextual: boolean;
     isResetOrInitial: boolean;
     actionName: string | undefined;
     effectiveContext: UiProcessEventContext;
-    gmailDriveSelection: GmailDriveSelection;
     activeMsg: UiProcessGmailMessageDescriptor | undefined;
     config: ProcessUiStateConfig | undefined;
     spaceTypes: readonly DeepReadonly<UiProcessSpaceType>[];
+    pickedFiles?: readonly PickedFileEntry[] | undefined;
+    consumedHandoff?: boolean | undefined;
   }): Promise<{
     inferred: UiProcessInferredRoutingResult | undefined;
     isDrivePass1Event: boolean;
     isGmailPass1Event: boolean;
-    isGmailDriveUrlPass1Event: boolean;
-    isGmailEmailPass1Event: boolean;
   }> {
     const {
-      isGmail,
+      isGmailContextual,
       isResetOrInitial,
       actionName,
       effectiveContext,
-      gmailDriveSelection,
       activeMsg,
       config,
       spaceTypes,
+      pickedFiles,
+      consumedHandoff,
     } = params;
 
     let inferred: UiProcessInferredRoutingResult | undefined;
     const sourceParser = this.options.sourceParser;
 
-    const isDrivePass1Event = !isGmail && isResetOrInitial;
+    const isDrivePass1Event = !isGmailContextual && isResetOrInitial;
 
-    const {
-      effectiveFileSource,
-      currentDriveUrl,
-      previousDriveUrl,
-      parsedCurrentDriveUrl,
-    } = gmailDriveSelection;
-
-    const isGmailDriveUrlPass1Event =
-      isGmail &&
-      Boolean(parsedCurrentDriveUrl) &&
-      effectiveFileSource === 'Google Drive URL' &&
-      (actionName === 'refresh' ||
-        actionName === 'startOver' ||
-        (actionName === 'onFormChange' && currentDriveUrl !== previousDriveUrl) ||
-        actionName === 'onFileSourceChange');
-
-    const isGmailEmailPass1Event =
-      isGmail &&
+    const isGmailPass1Event =
+      isGmailContextual &&
       Boolean(activeMsg) &&
-      (effectiveFileSource === 'Email Attachments' || !effectiveFileSource) &&
       (isResetOrInitial ||
         actionName === 'refresh' ||
         actionName === 'startOver' ||
-        actionName === 'onEmailMessageChange' ||
-        actionName === 'onFileSourceChange');
-
-    const isGmailPass1Event = isGmailDriveUrlPass1Event || isGmailEmailPass1Event;
+        actionName === 'onEmailMessageChange');
 
     if (!sourceParser) {
       return {
         inferred,
         isDrivePass1Event,
         isGmailPass1Event,
-        isGmailDriveUrlPass1Event,
-        isGmailEmailPass1Event,
       };
     }
 
     if (isDrivePass1Event) {
       const candidateItems = buildSourceContextItems({
-        isGmail: false,
+        isGmailContextual: false,
         selectedItems: effectiveContext.selectedItems,
+        pickedFiles,
         isResetOrInitial: true,
+        isRefresh: actionName === 'refresh',
+        consumedHandoff,
         formData: effectiveContext.formData,
       });
 
-      if (candidateItems.length > 0) {
+      if (candidateItems.some((item) => item.origin === 'drive')) {
         try {
           inferred = await sourceParser.inferRouting({ items: candidateItems });
         } catch (e) {
@@ -1598,12 +1563,15 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
           };
         }
       }
-    } else if (isGmailPass1Event && (Boolean(activeMsg) || isGmailDriveUrlPass1Event)) {
+    } else if (isGmailPass1Event && activeMsg) {
       const candidateItems = buildSourceContextItems({
-        isGmail: true,
-        driveUrlId: isGmailDriveUrlPass1Event ? parsedCurrentDriveUrl!.id : undefined,
+        isGmailContextual: true,
         activeMsg,
+        pickedFiles,
         isResetOrInitial,
+        isRefresh: actionName === 'refresh',
+        isEmailSwitch: actionName === 'onEmailMessageChange',
+        consumedHandoff,
         formData: effectiveContext.formData,
       });
 
@@ -1664,15 +1632,9 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
           items: candidateItems,
           ...(emailContext ? { email: emailContext } : {}),
           candidateSpaces,
-          ...(isGmailDriveUrlPass1Event ? { isDriveUrl: true } : {}),
         });
       } catch (e) {
         console.warn('SourceParser Pass 1 inferRouting error in Gmail:', e);
-        if (isGmailDriveUrlPass1Event) {
-          inferred = {
-            statusMessages: [DRIVE_ROUTING_FALLBACK_NOTICE],
-          };
-        }
       }
     }
 
@@ -1680,8 +1642,6 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
       inferred,
       isDrivePass1Event,
       isGmailPass1Event,
-      isGmailDriveUrlPass1Event,
-      isGmailEmailPass1Event,
     };
   }
 }

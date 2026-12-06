@@ -119,7 +119,7 @@ describe('WorkspaceAddonAdapter', () => {
 
     const view = await adapter.composeView(context);
     expect(view.sections).toHaveLength(3);
-    const selectionSection = view.sections[0];
+    const selectionSection = view.sections[1];
     expect(selectionSection.header).toBe('Document Type');
     expect(selectionSection.widgets).toHaveLength(3);
     expect(selectionSection.widgets[0].selectionInput?.onChangeAction).toEqual({
@@ -147,7 +147,7 @@ describe('WorkspaceAddonAdapter', () => {
     });
 
     const view = await adapter.composeView(context);
-    const selectionSection = view.sections[0];
+    const selectionSection = view.sections[1];
     expect(selectionSection.widgets[1].textInput?.value).toBe('Engineering Space 101');
     expect(selectionSection.widgets[1].textInput?.onChangeAction).toEqual({
       action: 'onFormChange',
@@ -155,7 +155,7 @@ describe('WorkspaceAddonAdapter', () => {
     assertValidUiView(view);
   });
 
-  it('orchestrates file selection section immediately after document type when selectionState is present', async () => {
+  it('orchestrates non-collapsible file selection section before document type when selectionState is present', async () => {
     const context = createContext({
       selectionState: {
         spaceTypes: [{ text: 'Department', value: 'dept' }],
@@ -167,14 +167,14 @@ describe('WorkspaceAddonAdapter', () => {
 
     const view = await adapter.composeView(context);
     expect(view.sections).toHaveLength(3);
-    expect(view.sections[0].header).toBe('Document Type');
-    expect(view.sections[1].header).toBe('File Selection');
-    expect(view.sections[1].collapsible).toBe(true);
-    expect(view.sections[1].widgets[0].selectionInput?.type).toBe('CHECK_BOX');
-    expect(view.sections[1].widgets[0].selectionInput?.name).toBe('SelectFiles');
-    expect(view.sections[1].widgets[0].selectionInput?.items).toEqual([
+    expect(view.sections[0].header).toBe('File Selection');
+    expect(view.sections[0].collapsible).toBe(false);
+    expect(view.sections[0].widgets[0].selectionInput?.type).toBe('CHECK_BOX');
+    expect(view.sections[0].widgets[0].selectionInput?.name).toBe('SelectFiles');
+    expect(view.sections[0].widgets[0].selectionInput?.items).toEqual([
       { text: 'File 1.pdf', value: 'file-1', selected: true },
     ]);
+    expect(view.sections[1].header).toBe('Document Type');
     expect(view.sections[2].header).toBe('Admin');
     assertValidUiView(view);
   });
@@ -190,9 +190,10 @@ describe('WorkspaceAddonAdapter', () => {
 
     const view = await adapter.composeView(context);
     expect(view.sections).toHaveLength(3);
-    expect(view.sections[0].header).toBe('Document Type');
-    expect(view.sections[1].header).toBe('File Selection');
-    expect(view.sections[1].widgets[0].textParagraph?.text).toBe('No files selected.');
+    expect(view.sections[0].header).toBe('File Selection');
+    expect(view.sections[0].collapsible).toBe(false);
+    expect(view.sections[0].widgets[0].textParagraph?.text).toBe('No files selected.');
+    expect(view.sections[1].header).toBe('Document Type');
     expect(view.sections[2].header).toBe('Admin');
     assertValidUiView(view);
   });
@@ -286,14 +287,14 @@ describe('WorkspaceAddonAdapter', () => {
 
     // Assert sections order per declarative schema:
     // 1. Status Message Section
-    // 2. Document Type Selection Section
-    // 3. File Selection Section
+    // 2. File Selection Section
+    // 3. Document Type Selection Section
     // 4. Document Info Section
     // 5. Admin Section
     expect(view.sections).toHaveLength(5);
     expect(view.sections[0].widgets[0].textParagraph?.text).toContain('Error A');
-    expect(view.sections[1].header).toBe('Document Type');
-    expect(view.sections[2].header).toBe('File Selection');
+    expect(view.sections[1].header).toBe('File Selection');
+    expect(view.sections[2].header).toBe('Document Type');
     expect(view.sections[3].header).toBe('Document Data');
     expect(view.sections[4].header).toBe('Admin');
     expect(view.evaluationOrder).toEqual(['title']);
@@ -318,7 +319,7 @@ describe('WorkspaceAddonAdapter', () => {
     });
 
     const view = await customAdapter.composeView(context);
-    const selectionSection = view.sections[0];
+    const selectionSection = view.sections[1];
     const docTypeDropdown = selectionSection.widgets[2].selectionInput;
     expect(docTypeDropdown?.items?.[0].text).toBe('Invoice Document');
     expect(docTypeDropdown?.items?.[0].value).toBe('inv');
@@ -439,8 +440,13 @@ describe('WorkspaceAddonAdapter', () => {
       const statusSection = view.sections[0];
       expect(statusSection.widgets[0].textParagraph?.text).toContain('Missing required field "amount"');
 
-      // 3. Section 1: Document Type selection section
-      const selectionSection = view.sections[1];
+      // 3. Section 1: File Selection section
+      const fileSection = view.sections[1];
+      expect(fileSection.header).toBe('File Selection');
+      expect(fileSection.collapsible).toBe(false);
+
+      // 4. Section 2: Document Type selection section
+      const selectionSection = view.sections[2];
       expect(selectionSection.header).toBe('Document Type');
       expect(selectionSection.widgets).toHaveLength(3);
 
@@ -459,11 +465,6 @@ describe('WorkspaceAddonAdapter', () => {
       const docTypeAction = selectionSection.widgets[2].selectionInput?.onChangeAction;
       assertValidAgnosticAction(docTypeAction);
       expect(docTypeAction).toEqual({ action: 'onDocumentTypeChange' });
-
-      // 4. Section 2: File Selection section
-      const fileSection = view.sections[2];
-      expect(fileSection.header).toBe('File Selection');
-      expect(fileSection.collapsible).toBe(true);
 
       // 5. Section 3: Document Info section
       const infoSection = view.sections[3];
@@ -521,7 +522,7 @@ describe('WorkspaceAddonAdapter', () => {
 
       assertValidUiView(view);
 
-      const selectionSection = view.sections[0];
+      const selectionSection = view.sections[1];
       const docTypeItems = selectionSection.widgets[2].selectionInput?.items;
       expect(docTypeItems).toEqual([
         { text: 'Legal Contract', value: 'doc-contract' },
@@ -620,14 +621,14 @@ describe('WorkspaceAddonAdapter', () => {
       const view = await adapter.composeView(context);
       assertValidUiView(view);
 
-      expect(view.sections).toHaveLength(4); // Status, Selection, File Selection, Admin
+      expect(view.sections).toHaveLength(4); // Status, File Selection, Selection, Admin
       expect(view.sections[0].widgets[0].textParagraph?.text).toContain('Invalid document state');
-      expect(view.sections[1].header).toBe('Document Type');
-      expect(view.sections[2].header).toBe('File Selection');
+      expect(view.sections[1].header).toBe('File Selection');
+      expect(view.sections[2].header).toBe('Document Type');
       expect(view.sections[3].header).toBe('Admin');
 
-      assertValidAgnosticAction(view.sections[1].widgets[0].selectionInput?.onChangeAction);
-      assertValidAgnosticAction(view.sections[1].widgets[2].selectionInput?.onChangeAction);
+      assertValidAgnosticAction(view.sections[2].widgets[0].selectionInput?.onChangeAction);
+      assertValidAgnosticAction(view.sections[2].widgets[2].selectionInput?.onChangeAction);
       assertValidAgnosticAction(view.sections[3].widgets[0].buttonList?.buttons[0].onClick);
     });
   });
@@ -674,9 +675,9 @@ describe('WorkspaceAddonAdapter', () => {
 
       const view = await composer(context);
       expect(view.sections).toHaveLength(3);
-      expect(view.sections[0].header).toBe('Document Type');
-      expect(view.sections[1].header).toBe('Gmail Attachments');
-      expect(view.sections[1].widgets[0].textParagraph?.text).toBe('2 attachments found');
+      expect(view.sections[0].header).toBe('Gmail Attachments');
+      expect(view.sections[0].widgets[0].textParagraph?.text).toBe('2 attachments found');
+      expect(view.sections[1].header).toBe('Document Type');
       expect(view.sections[2].header).toBe('Admin');
       assertValidUiView(view);
     });
@@ -698,9 +699,9 @@ describe('WorkspaceAddonAdapter', () => {
 
       const view = await composer(context);
       expect(view.sections).toHaveLength(3);
-      expect(view.sections[1].header).toBe('File Selection');
-      expect(view.sections[1].widgets[0].selectionInput?.name).toBe('SelectFiles');
-      expect(view.sections[1].widgets[0].selectionInput?.items).toEqual([
+      expect(view.sections[0].header).toBe('File Selection');
+      expect(view.sections[0].widgets[0].selectionInput?.name).toBe('SelectFiles');
+      expect(view.sections[0].widgets[0].selectionInput?.items).toEqual([
         { text: 'doc.pdf', value: 'f1', selected: true },
       ]);
       assertValidUiView(view);
@@ -729,7 +730,7 @@ describe('WorkspaceAddonAdapter', () => {
 
       const view = await composer(context, mockResolver);
       expect(mockResolver.getDisplayName).toHaveBeenCalledWith('email-doc');
-      const docTypeWidget = view.sections[0].widgets[2].selectionInput;
+      const docTypeWidget = view.sections[1].widgets[2].selectionInput;
       expect(docTypeWidget?.items?.[0].text).toBe('Resolved Email Document');
       assertValidUiView(view);
     });
@@ -755,7 +756,7 @@ describe('WorkspaceAddonAdapter', () => {
       );
 
       expect(view.id).toBe('direct-card');
-      const docTypeWidget = view.sections[0].widgets[2].selectionInput;
+      const docTypeWidget = view.sections[1].widgets[2].selectionInput;
       expect(docTypeWidget?.items?.[0].text).toBe('Resolved Form');
       assertValidUiView(view);
     });
@@ -829,7 +830,7 @@ describe('WorkspaceAddonAdapter', () => {
       assertValidUiView(view);
     });
 
-    it('renders non-collapsible file selection with SelectAttachments inputName and emptyText when no files', async () => {
+    it('renders non-collapsible file selection with SelectFiles inputName and emptyText when no files', async () => {
       const view = await gmailAdapter.composeView({
         viewId: GMAIL_WORKSPACE_ADDON_VIEW_ID,
         selectionState: {
@@ -848,7 +849,7 @@ describe('WorkspaceAddonAdapter', () => {
       assertValidUiView(view);
     });
 
-    it('renders attachment checkboxes under SelectAttachments inputName when files are present', async () => {
+    it('renders attachment checkboxes under SelectFiles inputName when files are present', async () => {
       const view = await gmailAdapter.composeView({
         viewId: GMAIL_WORKSPACE_ADDON_VIEW_ID,
         selectionState: {
@@ -867,7 +868,7 @@ describe('WorkspaceAddonAdapter', () => {
       expect(fileSection?.collapsible).toBe(false);
       const widget = fileSection?.widgets[0].selectionInput;
       expect(widget).toBeDefined();
-      expect(widget?.name).toBe('SelectAttachments');
+      expect(widget?.name).toBe('SelectFiles');
       expect(widget?.type).toBe('CHECK_BOX');
       expect(widget?.items).toEqual([
         { text: 'contract.pdf', value: 'att-1', selected: true },
@@ -920,7 +921,7 @@ describe('WorkspaceAddonAdapter', () => {
       const fileSectionFalse = viewWithFalse.sections.find((s) => s.header === 'File Selection');
       expect(fileSectionFalse).toBeDefined();
       expect(fileSectionFalse?.widgets).toHaveLength(2);
-      expect(fileSectionFalse?.widgets[0].selectionInput?.name).toBe('SelectAttachments');
+      expect(fileSectionFalse?.widgets[0].selectionInput?.name).toBe('SelectFiles');
 
       const switchFalse = fileSectionFalse?.widgets[1].selectionInput;
       expect(switchFalse).toBeDefined();
@@ -951,81 +952,16 @@ describe('WorkspaceAddonAdapter', () => {
       });
 
       expect(mockResolver.getDisplayName).toHaveBeenCalledWith('communication-project');
-      const docTypeWidget = view.sections[0].widgets[2].selectionInput;
+      const docTypeWidget = view.sections[1].widgets[2].selectionInput;
       expect(docTypeWidget?.items?.[0].text).toBe('Project Communication');
       assertValidUiView(view);
     });
 
-    it('populates previousAttachments and previousDriveUrl in onFileSourceChange action parameters', async () => {
-      // Case 1: Derive from selected files in selectionState when formData.SelectAttachments is absent
-      const viewFromSelection = await gmailAdapter.composeView({
-        viewId: GMAIL_WORKSPACE_ADDON_VIEW_ID,
-        formData: {
-          InputDriveURL: 'https://drive.google.com/file/d/xyz',
-        },
-        selectionState: {
-          spaceTypes: [{ text: 'Default', value: 'default' }],
-          spaces: [],
-          documentTypes: [{ text: 'Invoice', value: 'invoice' }],
-          fileSources: [
-            { text: 'Email Attachments', value: 'Email Attachments', selected: true },
-            { text: 'Google Drive URL', value: 'Google Drive URL', selected: false },
-          ],
-          files: [
-            { text: 'att1.pdf', value: 'att-1', selected: true },
-            { text: 'att2.pdf', value: 'att-2', selected: false },
-            { text: 'att3.pdf', value: 'att-3', selected: true },
-          ],
-        },
-      });
-
-      const fileSection1 = viewFromSelection.sections.find((s) => s.header === 'File Selection');
-      expect(fileSection1).toBeDefined();
-      const dropdownWidget1 = fileSection1?.widgets[0].selectionInput;
-      expect(dropdownWidget1?.name).toBe('SelectFileSource');
-      expect(dropdownWidget1?.onChangeAction).toBeDefined();
-      expect(dropdownWidget1?.onChangeAction?.action).toBe('onFileSourceChange');
-      expect(dropdownWidget1?.onChangeAction?.parameters).toEqual({
-        previousAttachments: JSON.stringify(['att-1', 'att-3']),
-        previousDriveUrl: 'https://drive.google.com/file/d/xyz',
-      });
-      assertValidUiView(viewFromSelection);
-
-      // Case 2: Derive from formData.SelectAttachments when present
-      const viewFromFormData = await gmailAdapter.composeView({
-        viewId: GMAIL_WORKSPACE_ADDON_VIEW_ID,
-        formData: {
-          SelectAttachments: ['att-2'],
-        },
-        selectionState: {
-          spaceTypes: [{ text: 'Default', value: 'default' }],
-          spaces: [],
-          documentTypes: [{ text: 'Invoice', value: 'invoice' }],
-          fileSources: [
-            { text: 'Email Attachments', value: 'Email Attachments', selected: true },
-            { text: 'Google Drive URL', value: 'Google Drive URL', selected: false },
-          ],
-          files: [
-            { text: 'att1.pdf', value: 'att-1', selected: true },
-            { text: 'att2.pdf', value: 'att-2', selected: true },
-          ],
-        },
-      });
-
-      const fileSection2 = viewFromFormData.sections.find((s) => s.header === 'File Selection');
-      const dropdownWidget2 = fileSection2?.widgets[0].selectionInput;
-      expect(dropdownWidget2?.onChangeAction?.parameters).toEqual({
-        previousAttachments: JSON.stringify(['att-2']),
-        previousDriveUrl: '',
-      });
-      assertValidUiView(viewFromFormData);
-    });
-
-    it('attaches previousAttachments and previousDriveUrl to onSpaceTypeChange, onSpaceChange, onDocumentTypeChange, and onFormChange', async () => {
+    it('attaches previousMessageId to onSpaceTypeChange, onSpaceChange, onDocumentTypeChange, onEmailMessageChange, and onFormChange', async () => {
       const view = await gmailAdapter.composeView({
         viewId: GMAIL_WORKSPACE_ADDON_VIEW_ID,
         formData: {
-          InputDriveURL: 'https://drive.google.com/test-url',
+          SelectEmailMessage: 'msg-1',
         },
         selectionState: {
           spaceTypes: [
@@ -1036,9 +972,8 @@ describe('WorkspaceAddonAdapter', () => {
           documentTypes: [
             { text: 'Communication', value: 'communication-project', selected: true },
           ],
-          fileSources: [
-            { text: 'Email Attachments', value: 'Email Attachments', selected: true },
-            { text: 'Google Drive URL', value: 'Google Drive URL', selected: false },
+          threadMessages: [
+            { text: '(1) Alice | 261019', value: 'msg-1', selected: true },
           ],
           files: [
             { text: 'part-1.pdf', value: 'part-1', selected: true },
@@ -1060,8 +995,7 @@ describe('WorkspaceAddonAdapter', () => {
       });
 
       const expectedParams = {
-        previousAttachments: JSON.stringify(['part-1']),
-        previousDriveUrl: 'https://drive.google.com/test-url',
+        previousMessageId: 'msg-1',
       };
 
       // 1. Document Type Selection Section
@@ -1092,16 +1026,7 @@ describe('WorkspaceAddonAdapter', () => {
         parameters: expectedParams,
       });
 
-      // 2. File Selection Section: onFileSourceChange
-      const fileSection = view.sections.find((s) => s.header === 'File Selection');
-      const fileSourceDropdown = fileSection?.widgets[0].selectionInput;
-      expect(fileSourceDropdown?.name).toBe('SelectFileSource');
-      expect(fileSourceDropdown?.onChangeAction).toEqual({
-        action: 'onFileSourceChange',
-        parameters: expectedParams,
-      });
-
-      // 3. Document Info Section: onFormChange on reactiveField
+      // 2. Document Info Section: onFormChange on reactiveField
       const infoSection = view.sections.find((s) => s.header === 'Document Data');
       expect(infoSection).toBeDefined();
       const reactiveFieldWidget = infoSection?.widgets.find(
@@ -1125,17 +1050,12 @@ describe('WorkspaceAddonAdapter', () => {
         viewId: GMAIL_WORKSPACE_ADDON_VIEW_ID,
         formData: {
           SelectEmailMessage: 'msg-1',
-          SelectFileSource: 'Email Attachments',
           SaveEmailToPdf: false,
         },
         selectionState: {
           spaceTypes: [{ text: 'Default', value: 'default' }],
           spaces: [],
           documentTypes: [{ text: 'Invoice', value: 'invoice' }],
-          fileSources: [
-            { text: 'Email Attachments', value: 'Email Attachments', selected: true },
-            { text: 'Google Drive URL', value: 'Google Drive URL', selected: false },
-          ],
           files: [
             { text: 'Invoice.pdf', value: 'att-1', selected: true },
           ],
@@ -1145,7 +1065,7 @@ describe('WorkspaceAddonAdapter', () => {
 
       const fileSection = view.sections.find((s) => s.header === 'File Selection');
       expect(fileSection).toBeDefined();
-      expect(fileSection?.widgets).toHaveLength(4);
+      expect(fileSection?.widgets).toHaveLength(3);
 
       // Widget 0: SelectEmailMessage dropdown
       const emailDropdown = fileSection?.widgets[0].selectionInput;
@@ -1156,85 +1076,20 @@ describe('WorkspaceAddonAdapter', () => {
       expect(emailDropdown?.onChangeAction?.action).toBe('onEmailMessageChange');
       expect(emailDropdown?.onChangeAction?.parameters?.previousMessageId).toBe('msg-1');
 
-      // Widget 1: SelectFileSource dropdown
-      const fileSourceDropdown = fileSection?.widgets[1].selectionInput;
-      expect(fileSourceDropdown?.name).toBe('SelectFileSource');
-      expect(fileSourceDropdown?.label).toBe('File Source');
-      expect(fileSourceDropdown?.type).toBe('DROPDOWN');
-
-      // Widget 2: SelectAttachments checkboxes
-      const attachmentsWidget = fileSection?.widgets[2].selectionInput;
-      expect(attachmentsWidget?.name).toBe('SelectAttachments');
+      // Widget 1: SelectFiles checkboxes
+      const attachmentsWidget = fileSection?.widgets[1].selectionInput;
+      expect(attachmentsWidget?.name).toBe('SelectFiles');
       expect(attachmentsWidget?.type).toBe('CHECK_BOX');
 
-      // Widget 3: SaveEmailToPdf switch
-      const saveEmailSwitch = fileSection?.widgets[3].selectionInput;
+      // Widget 2: SaveEmailToPdf switch
+      const saveEmailSwitch = fileSection?.widgets[2].selectionInput;
       expect(saveEmailSwitch?.name).toBe('SaveEmailToPdf');
       expect(saveEmailSwitch?.type).toBe('SWITCH');
 
       assertValidUiView(view);
     });
 
-    it('propagates empty previousAttachments ("[]") when all attachments are unchecked', async () => {
-      const view = await gmailAdapter.composeView({
-        viewId: GMAIL_WORKSPACE_ADDON_VIEW_ID,
-        selectionState: {
-          spaceTypes: [{ text: 'Default', value: 'default', selected: true }],
-          spaces: [],
-          documentTypes: [{ text: 'Invoice', value: 'invoice', selected: true }],
-          fileSources: [
-            { text: 'Email Attachments', value: 'Email Attachments', selected: true },
-            { text: 'Google Drive URL', value: 'Google Drive URL', selected: false },
-          ],
-          files: [
-            { text: 'att-1.pdf', value: 'att-1', selected: false },
-            { text: 'att-2.pdf', value: 'att-2', selected: false },
-          ],
-        },
-      });
-
-      const fileSection = view.sections.find((s) => s.header === 'File Selection');
-      const fileSourceDropdown = fileSection?.widgets[0].selectionInput;
-      expect(fileSourceDropdown?.onChangeAction?.parameters).toEqual({
-        previousAttachments: '[]',
-        previousDriveUrl: '',
-      });
-      assertValidUiView(view);
-    });
-
-    it('configures InputDriveURL with onChangeAction: onFormChange with previousDriveUrl (Ticket #294)', async () => {
-      const view = await gmailAdapter.composeView({
-        viewId: GMAIL_WORKSPACE_ADDON_VIEW_ID,
-        formData: {
-          SelectFileSource: 'Google Drive URL',
-          InputDriveURL: 'https://drive.google.com/file/d/test-drive-url/view',
-        },
-        selectionState: {
-          spaceTypes: [{ text: 'Default', value: 'default', selected: true }],
-          spaces: [],
-          documentTypes: [{ text: 'Invoice', value: 'invoice', selected: true }],
-          fileSources: [
-            { text: 'Email Attachments', value: 'Email Attachments', selected: false },
-            { text: 'Google Drive URL', value: 'Google Drive URL', selected: true },
-          ],
-          files: [],
-        },
-      });
-
-      const fileSection = view.sections.find((s) => s.header === 'File Selection');
-      const driveUrlWidget = fileSection?.widgets.find((w) => w.textInput?.name === 'InputDriveURL')?.textInput;
-      expect(driveUrlWidget).toBeDefined();
-      expect(driveUrlWidget?.onChangeAction).toEqual({
-        action: 'onFormChange',
-        parameters: {
-          previousAttachments: '[]',
-          previousDriveUrl: 'https://drive.google.com/file/d/test-drive-url/view',
-        },
-      });
-      assertValidUiView(view);
-    });
-
-    it('ensures standard Drive WorkspaceAddonAdapter does NOT attach previousAttachments or previousDriveUrl', async () => {
+    it('ensures standard Drive WorkspaceAddonAdapter does NOT attach previousMessageId', async () => {
       const driveAdapter = new WorkspaceAddonAdapter();
       const view = await driveAdapter.composeView({
         viewId: WORKSPACE_ADDON_VIEW_ID,
@@ -1327,22 +1182,13 @@ describe('WorkspaceAddonAdapter', () => {
 
           const headers = view.sections.map((s) => s.header);
           expect(headers).not.toContain('Document Log');
-          expect(headers.indexOf('Document Data')).toBe(headers.indexOf('File Selection') + 1);
+          expect(headers.indexOf('Document Data')).toBe(headers.indexOf('Document Type') + 1);
 
           const processButton = getProcessButton(view);
           expect(PRIMARY_ACTION_BUTTON_COLOR).toBeDefined();
           expect(processButton).toEqual({
             text: 'Process Document',
-            onClick:
-              viewId === GMAIL_WORKSPACE_ADDON_VIEW_ID
-                ? {
-                    action: 'processDocument',
-                    parameters: {
-                      previousAttachments: JSON.stringify(['file-1']),
-                      previousDriveUrl: '',
-                    },
-                  }
-                : { action: 'processDocument' },
+            onClick: { action: 'processDocument' },
             color: PRIMARY_ACTION_BUTTON_COLOR,
           });
           expect('disabled' in (processButton ?? {})).toBe(false);
@@ -1394,7 +1240,7 @@ describe('WorkspaceAddonAdapter', () => {
     ];
 
     it.each(statusCases)(
-      'renders Document Log section identically between File Selection and Document Data and gates Process Document for status: $status',
+      'renders Document Log section identically between Document Type and Document Data and gates Process Document for status: $status',
       async ({ panel, expectedDisabled }) => {
         const driveAdapter = new WorkspaceAddonAdapter();
         const gmailAdapter = new GmailWorkspaceAddonAdapter();
@@ -1412,11 +1258,13 @@ describe('WorkspaceAddonAdapter', () => {
         for (const view of [driveView, gmailView]) {
           const headers = view.sections.map((s) => s.header);
           const fileIdx = headers.indexOf('File Selection');
+          const docTypeIdx = headers.indexOf('Document Type');
           const logIdx = headers.indexOf('Document Log');
           const dataIdx = headers.indexOf('Document Data');
 
           expect(fileIdx).toBeGreaterThanOrEqual(0);
-          expect(logIdx).toBe(fileIdx + 1);
+          expect(docTypeIdx).toBe(fileIdx + 1);
+          expect(logIdx).toBe(docTypeIdx + 1);
           expect(dataIdx).toBe(logIdx + 1);
 
           const processButton = getProcessButton(view);
@@ -1464,10 +1312,6 @@ describe('WorkspaceAddonAdapter', () => {
                   color: PRIMARY_ACTION_BUTTON_COLOR,
                   onClick: {
                     action: 'copyDocumentLog',
-                    parameters: {
-                      previousAttachments: '["file-1"]',
-                      previousDriveUrl: '',
-                    },
                   },
                 },
               ],
@@ -1592,18 +1436,12 @@ describe('WorkspaceAddonAdapter', () => {
         documentTypeKey: 'submittal-arch',
         formData: {
           SelectEmailMessage: 'msg-1',
-          SelectFileSource: 'Google Drive URL',
-          InputDriveURL: 'https://drive.google.com/file/d/abc/view',
           SelectDocumentLog: 'log-2',
         },
         selectionState: {
           spaceTypes: [{ text: 'Projects', value: 'projects', selected: true }],
           spaces: ['Harborview Hotel'],
           documentTypes: [{ text: 'Submittal Arch', value: 'submittal-arch', selected: true }],
-          fileSources: [
-            { text: 'Email Attachments', value: 'Email Attachments', selected: false },
-            { text: 'Google Drive URL', value: 'Google Drive URL', selected: true },
-          ],
           files: [{ text: 'att-1.pdf', value: 'att-1', selected: true }],
           threadMessages: [{ text: '(1) Alice | 261019', value: 'msg-1', selected: true }],
         },
@@ -1613,8 +1451,6 @@ describe('WorkspaceAddonAdapter', () => {
       };
 
       const expectedGmailParams = {
-        previousAttachments: JSON.stringify(['att-1']),
-        previousDriveUrl: 'https://drive.google.com/file/d/abc/view',
         previousMessageId: 'msg-1',
         previousSpaceId: 'space-harbor',
         previousSelectedLogId: 'log-2',
@@ -1628,12 +1464,9 @@ describe('WorkspaceAddonAdapter', () => {
         ...gmailCtxWithoutSpace,
         formData: {
           SelectEmailMessage: 'msg-1',
-          InputDriveURL: '',
         },
       });
       expect(gmailNoSpaceParams).toEqual({
-        previousAttachments: JSON.stringify(['att-1']),
-        previousDriveUrl: '',
         previousMessageId: 'msg-1',
       });
       expect('previousSpaceId' in gmailNoSpaceParams).toBe(false);
@@ -1649,20 +1482,6 @@ describe('WorkspaceAddonAdapter', () => {
           ?.selectionInput?.onChangeAction
       ).toEqual({
         action: 'onEmailMessageChange',
-        parameters: expectedGmailParams,
-      });
-      expect(
-        gmailFileSec?.widgets.find((w) => w.selectionInput?.name === 'SelectFileSource')
-          ?.selectionInput?.onChangeAction
-      ).toEqual({
-        action: 'onFileSourceChange',
-        parameters: expectedGmailParams,
-      });
-      expect(
-        gmailFileSec?.widgets.find((w) => w.textInput?.name === 'InputDriveURL')?.textInput
-          ?.onChangeAction
-      ).toEqual({
-        action: 'onFormChange',
         parameters: expectedGmailParams,
       });
 
@@ -1971,15 +1790,15 @@ describe('WorkspaceAddonAdapter', () => {
 
         expect(viewWith21Entries.sections.map((s) => s.header)).toEqual([
           undefined,
-          'Document Type',
           'File Selection',
+          'Document Type',
           'Document Log',
           'Document Data',
           'Admin',
         ]);
         expect(viewWith21Entries.sections[0].widgets).toHaveLength(2);
-        expect(viewWith21Entries.sections[1].widgets).toHaveLength(3);
-        expect(viewWith21Entries.sections[2].widgets).toHaveLength(1);
+        expect(viewWith21Entries.sections[1].widgets).toHaveLength(1);
+        expect(viewWith21Entries.sections[2].widgets).toHaveLength(3);
         expect(viewWith21Entries.sections[4].widgets).toHaveLength(71);
         expect(viewWith21Entries.sections[5].widgets).toHaveLength(1);
         expect(countTotalWidgets(viewWith21Entries)).toBe(100);
@@ -2016,8 +1835,8 @@ describe('WorkspaceAddonAdapter', () => {
 
         expect(viewWith20Entries.sections.map((s) => s.header)).toEqual([
           undefined,
-          'Document Type',
           'File Selection',
+          'Document Type',
           'Document Log',
           'Document Data',
           'Admin',
@@ -2032,43 +1851,39 @@ describe('WorkspaceAddonAdapter', () => {
         expect(logWith20.widgets.some((w) => w.decoratedText?.text?.startsWith('Showing '))).toBe(false);
       });
 
-      it('accounts for Gmail fixed widgets including 4-widget File Selection (fixedWidgetCount = 78 and 100) and preserves section order', async () => {
+      it('accounts for Gmail fixed widgets including 3-widget File Selection (fixedWidgetCount = 78 and 100) and preserves section order', async () => {
         const gmailAdapter = new GmailWorkspaceAddonAdapter();
         const gmailSelectionState = {
           spaceTypes: [{ text: 'Projects', value: 'projects', selected: true }],
           spaces: ['Harborview Hotel'],
           documentTypes: [{ text: 'Submittal', value: 'submittal-arch', selected: true }],
           threadMessages: [{ text: '(1) Alice | 261019', value: 'msg-1', selected: true }],
-          fileSources: [
-            { text: 'Email Attachments', value: 'Email Attachments', selected: true },
-            { text: 'Google Drive URL', value: 'Google Drive URL', selected: false },
-          ],
           files: [{ text: 'submittal.pdf', value: 'file-1', selected: true }],
         };
 
-        // Fixed: Status (1) + Document Type (3) + File Selection (4) + Document Data (68 fields + 1 Process = 69) + Admin (1) = 78 -> maxWidgets = 22
+        // Fixed: Status (1) + File Selection (3) + Document Type (3) + Document Data (69 fields + 1 Process = 70) + Admin (1) = 78 -> maxWidgets = 22
         const viewAtCap = await gmailAdapter.composeView({
           viewId: GMAIL_WORKSPACE_ADDON_VIEW_ID,
           documentTypeKey: 'submittal-arch',
           statusMessages: ['Verify attachment selection before submitting.'],
           selectionState: gmailSelectionState,
-          documentSchema: { fields: buildStringFields(68) },
+          documentSchema: { fields: buildStringFields(69) },
           uiContext: { 'document-log': buildResolvedReadyPanel(21) },
         });
         assertValidUiView(viewAtCap);
 
         expect(viewAtCap.sections.map((s) => s.header)).toEqual([
           undefined,
-          'Document Type',
           'File Selection',
+          'Document Type',
           'Document Log',
           'Document Data',
           'Admin',
         ]);
         expect(viewAtCap.sections[0].widgets).toHaveLength(1);
         expect(viewAtCap.sections[1].widgets).toHaveLength(3);
-        expect(viewAtCap.sections[2].widgets).toHaveLength(4);
-        expect(viewAtCap.sections[4].widgets).toHaveLength(69);
+        expect(viewAtCap.sections[2].widgets).toHaveLength(3);
+        expect(viewAtCap.sections[4].widgets).toHaveLength(70);
         expect(viewAtCap.sections[5].widgets).toHaveLength(1);
         expect(countTotalWidgets(viewAtCap)).toBe(100);
 
@@ -2078,25 +1893,25 @@ describe('WorkspaceAddonAdapter', () => {
         expect(logAtCap.uncollapsibleWidgetsCount).toBe(2);
         expect(logAtCap.widgets[21].decoratedText?.text).toBe('Showing 19 of 21 entries');
 
-        // Fixed = 100 (Status 1 + DocType 3 + FileSelection 4 + Document Data (90 fields + 1 Process = 91) + Admin 1 = 100) -> Document Log omitted
+        // Fixed = 100 (Status 1 + FileSelection 3 + DocType 3 + Document Data (91 fields + 1 Process = 92) + Admin 1 = 100) -> Document Log omitted
         const viewAtFixed100 = await gmailAdapter.composeView({
           viewId: GMAIL_WORKSPACE_ADDON_VIEW_ID,
           documentTypeKey: 'submittal-arch',
           statusMessages: ['Verify attachment selection before submitting.'],
           selectionState: gmailSelectionState,
-          documentSchema: { fields: buildStringFields(90) },
+          documentSchema: { fields: buildStringFields(91) },
           uiContext: { 'document-log': buildResolvedReadyPanel(21) },
         });
         assertValidUiView(viewAtFixed100);
 
         expect(viewAtFixed100.sections.map((s) => s.header)).toEqual([
           undefined,
-          'Document Type',
           'File Selection',
+          'Document Type',
           'Document Data',
           'Admin',
         ]);
-        expect(viewAtFixed100.sections[3].widgets).toHaveLength(91);
+        expect(viewAtFixed100.sections[3].widgets).toHaveLength(92);
         expect(viewAtFixed100.sections[4].widgets).toHaveLength(1);
         expect(countTotalWidgets(viewAtFixed100)).toBe(100);
       });
@@ -2200,8 +2015,8 @@ describe('WorkspaceAddonAdapter', () => {
 
         expect(view.sections.map((s) => s.header)).toEqual([
           undefined,
-          'Document Type',
           'File Selection',
+          'Document Type',
           'Document Data',
           'Admin',
         ]);
@@ -2381,6 +2196,96 @@ describe('WorkspaceAddonAdapter', () => {
           },
         });
         expect(countTotalWidgets(view)).toBe(100);
+      });
+
+      it('accounts for +2 Picker widgets in fixedWidgetCount across Drive and Gmail adapters when pickerLaunch is present (#512)', async () => {
+        const gmailAdapter = new GmailWorkspaceAddonAdapter();
+        const gmailSelectionState = {
+          spaceTypes: [{ text: 'Projects', value: 'projects', selected: true }],
+          spaces: ['Harborview Hotel'],
+          documentTypes: [{ text: 'Submittal', value: 'submittal-arch', selected: true }],
+          threadMessages: [{ text: '(1) Alice | 261019', value: 'msg-1', selected: true }],
+          files: [{ text: 'submittal.pdf', value: 'file-1', selected: true }],
+        };
+
+        // Fixed: Status (1) + File Selection (5 with pickerLaunch) + Document Type (3) + Document Data (67 fields + 1 Process = 68) + Admin (1) = 78 -> maxWidgets = 22
+        const viewAtCap = await gmailAdapter.composeView({
+          viewId: GMAIL_WORKSPACE_ADDON_VIEW_ID,
+          documentTypeKey: 'submittal-arch',
+          statusMessages: ['Verify attachment selection before submitting.'],
+          selectionState: gmailSelectionState,
+          pickerLaunch: { contextKey: 'gmail:message:msg-1', host: 'gmail' },
+          documentSchema: { fields: buildStringFields(67) },
+          uiContext: { 'document-log': buildResolvedReadyPanel(21) },
+        });
+        assertValidUiView(viewAtCap);
+
+        expect(viewAtCap.sections[1].widgets).toHaveLength(5);
+        expect(viewAtCap.sections[1].widgets[2].buttonList?.buttons[0]).toEqual({
+          text: 'Browse / Upload Files',
+          onClick: { pickerLaunch: { contextKey: 'gmail:message:msg-1', host: 'gmail' } },
+        });
+        expect(countTotalWidgets(viewAtCap)).toBe(100);
+      });
+
+      it('serializes pickedFiles across all in-card actions and viewJson, but never refresh (#513)', async () => {
+        const pickedFiles = [
+          { id: 'up-1', name: 'Uploaded.pdf', mimeType: 'application/pdf', origin: 'uploaded' as const },
+        ];
+        const expectedSerialized = JSON.stringify(pickedFiles);
+        const gmailAdapter = new GmailWorkspaceAddonAdapter();
+        const view = await gmailAdapter.composeView({
+          viewId: GMAIL_WORKSPACE_ADDON_VIEW_ID,
+          documentTypeKey: 'submittal-arch',
+          spaceId: 'proj-1',
+          pickedFiles,
+          selectionState: {
+            spaceTypes: [{ text: 'Projects', value: 'projects', selected: true }],
+            spaces: ['Harborview Hotel'],
+            documentTypes: [{ text: 'Submittal', value: 'submittal-arch', selected: true }],
+            threadMessages: [{ text: '(1) Alice | 261019', value: 'msg-1', selected: true }],
+            files: [{ text: 'Uploaded.pdf', value: 'up-1', selected: true }],
+          },
+          documentSchema: {
+            fields: [
+              { key: 'Title', type: 'string' },
+            ],
+          },
+          uiSchema: {
+            fields: {
+              Title: { onChange: true },
+            },
+          },
+        });
+        assertValidUiView(view);
+
+        // File Selection -> SelectEmailMessage onEmailMessageChange
+        const emailDropdown = view.sections[0].widgets[0].selectionInput;
+        expect(emailDropdown?.onChangeAction?.parameters?.pickedFiles).toBe(expectedSerialized);
+
+        // Document Type Selection -> onSpaceTypeChange, onFormChange (space), onDocumentTypeChange
+        const docTypeSection = view.sections[1];
+        expect(docTypeSection.widgets[0].selectionInput?.onChangeAction?.parameters?.pickedFiles).toBe(expectedSerialized);
+        expect(docTypeSection.widgets[1].textInput?.onChangeAction?.parameters?.pickedFiles).toBe(expectedSerialized);
+        expect(docTypeSection.widgets[2].selectionInput?.onChangeAction?.parameters?.pickedFiles).toBe(expectedSerialized);
+
+        // Document Data -> onFormChange & processDocument
+        const docDataSection = view.sections[2];
+        expect(docDataSection.widgets[0].textInput?.onChangeAction?.parameters?.pickedFiles).toBe(expectedSerialized);
+        const processBtnOnClick = docDataSection.widgets[1].buttonList?.buttons[0].onClick as
+          | { action?: string; parameters?: Record<string, unknown> }
+          | undefined;
+        expect(processBtnOnClick?.parameters?.pickedFiles).toBe(expectedSerialized);
+
+        // Admin -> refresh has NO parameters, viewJson has pickedFiles
+        const adminSection = view.sections[3];
+        const refreshBtn = adminSection.widgets[0].buttonList?.buttons[0];
+        const viewJsonBtnOnClick = adminSection.widgets[0].buttonList?.buttons[1].onClick as
+          | { action?: string; parameters?: Record<string, unknown> }
+          | undefined;
+        expect(refreshBtn?.onClick).toEqual({ action: 'refresh' });
+        expect(viewJsonBtnOnClick?.action).toBe('viewJson');
+        expect(viewJsonBtnOnClick?.parameters?.pickedFiles).toBe(expectedSerialized);
       });
     });
   });

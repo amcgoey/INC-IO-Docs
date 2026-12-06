@@ -201,7 +201,7 @@ describe.skipIf(!TEST_FOLDER_ID)(
       for (const entry of entries) {
         const service = await liveWiring.documentServiceFactory({
           selectedLogId: copiedSpreadsheetId,
-          sourceFiles: [{ id: entry.file.id, name: entry.file.name, mimeType: 'application/pdf' }],
+          sourceFiles: [{ id: entry.file.id, name: entry.file.name, mimeType: 'application/pdf', origin: 'drive' }],
         });
 
         const { result, counts } = await liveWiring.apiTracker.measure(() =>
@@ -209,7 +209,7 @@ describe.skipIf(!TEST_FOLDER_ID)(
             {
               type: 'submittal-arch',
               space,
-              sourceFiles: [{ id: entry.file.id, name: entry.file.name, mimeType: 'application/pdf' }],
+              sourceFiles: [{ id: entry.file.id, name: entry.file.name, mimeType: 'application/pdf', origin: 'drive' }],
               data: entry.data,
             },
             'onSubmit'
@@ -420,7 +420,6 @@ describe.skipIf(!TEST_FOLDER_ID)(
               spaceId: spSpace.abstractStorageId,
               selectedLogId: spSpreadsheetId,
               context: {
-                isDriveUrl: false,
                 email: {
                   id: `msg-seeded-${runId}`,
                   subject: '071200-001 Waterproofing Membrane',
@@ -489,7 +488,6 @@ describe.skipIf(!TEST_FOLDER_ID)(
               spaceId: spSpace.abstractStorageId,
               selectedLogId: spSpreadsheetId,
               context: {
-                isDriveUrl: false,
                 email: {
                   id: `msg-csv-${runId}`,
                   subject: '071200-001 Waterproofing Membrane',
@@ -510,7 +508,6 @@ describe.skipIf(!TEST_FOLDER_ID)(
             spaceId: spSpace.abstractStorageId,
             selectedLogId: spSpreadsheetId,
             context: {
-              isDriveUrl: false,
               email: {
                 id: `msg-tier3-${runId}`,
                 subject: '071200-001 Waterproofing Membrane',
@@ -526,7 +523,6 @@ describe.skipIf(!TEST_FOLDER_ID)(
             spaceId: spSpace.abstractStorageId,
             selectedLogId: spSpreadsheetId,
             context: {
-              isDriveUrl: false,
               email: {
                 id: `msg-override-${runId}`,
                 subject: '071200-001 Waterproofing Membrane',
@@ -542,7 +538,6 @@ describe.skipIf(!TEST_FOLDER_ID)(
             spaceId: spSpace.abstractStorageId,
             selectedLogId: spSpreadsheetId,
             context: {
-              isDriveUrl: false,
               email: {
                 id: `msg-vld-${runId}`,
                 subject: '071200-001 Waterproofing Membrane',
@@ -683,7 +678,7 @@ describe.skipIf(!TEST_FOLDER_ID)(
         const customArchContact = `T417C_${runId.slice(-4).toUpperCase()}`;
         const optArchService = await liveWiring.documentServiceFactory({
           selectedLogId: optSpreadsheetId,
-          sourceFiles: [{ id: optArchFile.id, name: optArchFile.name, mimeType: 'application/pdf' }],
+          sourceFiles: [{ id: optArchFile.id, name: optArchFile.name, mimeType: 'application/pdf', origin: 'drive' }],
         });
         const archSubmit = await optArchService.processDocument(
           {

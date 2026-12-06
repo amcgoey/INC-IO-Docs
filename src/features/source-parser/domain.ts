@@ -435,7 +435,12 @@ export function buildJsonLogicContext(context: SourceContext): Record<string, un
     const attachmentNames: string[] = [];
     if (context.items) {
       for (const item of context.items) {
-        if (item?.name && typeof item.name === 'string' && item.name.trim().length > 0) {
+        if (
+          item?.origin === 'gmail-attachment' &&
+          item?.name &&
+          typeof item.name === 'string' &&
+          item.name.trim().length > 0
+        ) {
           attachmentNames.push(item.name.trim());
         }
       }
@@ -468,7 +473,6 @@ export function buildJsonLogicContext(context: SourceContext): Record<string, un
   }
 
   return {
-    isDriveUrl: Boolean(context.isDriveUrl),
     items: context.items ?? [],
     email: emailContext,
   };
@@ -504,13 +508,14 @@ function extractRegexMatchValues(
 }
 
 export function getCandidateAttachmentNames(context: SourceContext): string[] {
-  if (context.isDriveUrl) {
-    return [];
-  }
   const names: string[] = [];
   if (context.items && context.items.length > 0) {
     for (const item of context.items) {
-      if (typeof item?.name === 'string' && item.name.trim().length > 0) {
+      if (
+        item?.origin === 'gmail-attachment' &&
+        typeof item?.name === 'string' &&
+        item.name.trim().length > 0
+      ) {
         names.push(item.name.trim());
       }
     }
@@ -1110,15 +1115,13 @@ export class SourceParserService implements SourceParserPort {
     };
 
     const validItemIds = (request.context.items ?? [])
+      .filter((item) => item?.origin === 'drive' || item?.origin === 'uploaded')
       .map((item) => (typeof item?.id === 'string' ? item.id.trim() : ''))
       .filter((id) => id.length > 0);
 
     for (const extractor of parseSchema.extractors ?? []) {
       try {
         if (extractor.source === 'drive') {
-          if (request.context.email && request.context.isDriveUrl !== true) {
-            continue;
-          }
           if (validItemIds.length === 0) {
             continue;
           }
@@ -1133,6 +1136,7 @@ export class SourceParserService implements SourceParserPort {
             targetSchema,
             jsonLogicContext,
             populatedFields,
+            statusMessages,
             timeZone,
             getHydratedDriveItem,
           });
@@ -1359,6 +1363,7 @@ export class SourceParserService implements SourceParserPort {
     targetSchema: DeepReadonly<ParseTargetDocumentSchema> | undefined;
     jsonLogicContext: Record<string, unknown>;
     populatedFields: Record<string, unknown>;
+    statusMessages: string[];
     timeZone: string | undefined;
     getHydratedDriveItem: (itemId: string) => Promise<HydratedDriveItemContext>;
   }): Promise<void> {
@@ -1369,6 +1374,7 @@ export class SourceParserService implements SourceParserPort {
       targetSchema,
       jsonLogicContext,
       populatedFields,
+      statusMessages,
       timeZone,
       getHydratedDriveItem,
     } = params;
@@ -1391,7 +1397,14 @@ export class SourceParserService implements SourceParserPort {
         let fieldPopulated = false;
 
         for (const candidateItemId of candidateItemIds) {
-          const { hierarchy, driveContext } = await getHydratedDriveItem(candidateItemId);
+          let hydrated: HydratedDriveItemContext;
+          try {
+            hydrated = await getHydratedDriveItem(candidateItemId);
+          } catch {
+            statusMessages.push(DRIVE_METADATA_EXTRACT_ERROR_MESSAGE);
+            continue;
+          }
+          const { hierarchy, driveContext } = hydrated;
           const itemJsonLogicContext = { ...jsonLogicContext, drive: driveContext };
 
           if (!evaluateCondition(extractor.match, itemJsonLogicContext, this.deps?.predicateEvaluator)) {
@@ -1478,27 +1491,51 @@ export class SourceParserService implements SourceParserPort {
     const rawSpaceTypes = await this.spaceConfigPort.getDocumentSpaceTypes();
     const spaceTypes = rawSpaceTypes ?? [];
 
-    const isDriveUrl =
-      context.isDriveUrl === true ||
-      (context.isDriveUrl === undefined && !context.email);
-
-    if (context.email && !isDriveUrl) {
-      return this.inferFromEmail(context, spaceTypes);
-    }
-
-    const rawItems = context.items ?? [];
-    const validItems = rawItems.filter(
-      (item) => typeof item?.id === 'string' && item.id.trim().length > 0
-    );
-
     let winningSpaceTypeId: string | undefined;
     let winningSpaceIdOrName: string | undefined;
     let winningDocumentTypeKey: string | undefined;
     const statusMessages: string[] = [];
 
-    if (validItems.length > 0) {
-      try {
-        for (const item of validItems) {
+    if (context.email) {
+      const emailResult = this.inferFromEmail(context, spaceTypes);
+
+      if (emailResult.statusMessages) {
+        statusMessages.push(...emailResult.statusMessages);
+      }
+      if (emailResult.spaceTypeId !== undefined) {
+        // nosemgrep: domain-pass-through-read
+        winningSpaceTypeId = emailResult.spaceTypeId;
+      }
+      if (emailResult.spaceIdOrName !== undefined) {
+        // nosemgrep: domain-pass-through-read
+        winningSpaceIdOrName = emailResult.spaceIdOrName;
+      }
+      if (emailResult.documentTypeKey !== undefined) {
+        // nosemgrep: domain-pass-through-read
+        winningDocumentTypeKey = emailResult.documentTypeKey;
+      }
+    }
+
+    const driveItems = (context.items ?? []).filter(
+      (item) => item?.origin === 'drive' && typeof item?.id === 'string' && item.id.trim().length > 0
+    );
+
+    if (
+      driveItems.length > 0 &&
+      (winningSpaceTypeId === undefined ||
+        winningSpaceIdOrName === undefined ||
+        winningDocumentTypeKey === undefined)
+    ) {
+      for (const item of driveItems) {
+        if (
+          winningSpaceTypeId !== undefined &&
+          winningSpaceIdOrName !== undefined &&
+          winningDocumentTypeKey !== undefined
+        ) {
+          break;
+        }
+
+        try {
           const hierarchy = await this.driveContextPort.getItemHierarchy(item.id.trim());
           const itemResult = this.inferFromDriveHierarchy(hierarchy, spaceTypes);
 
@@ -1534,60 +1571,8 @@ export class SourceParserService implements SourceParserPort {
               }
             }
           }
-
-          if (
-            winningSpaceTypeId !== undefined &&
-            winningSpaceIdOrName !== undefined &&
-            winningDocumentTypeKey !== undefined
-          ) {
-            break;
-          }
-        }
-      } catch {
-        statusMessages.push(DRIVE_HIERARCHY_ERROR_MESSAGE);
-      }
-    }
-
-    if (context.email) {
-      const emailResult = this.inferFromEmail(context, spaceTypes);
-
-      if (emailResult.statusMessages) {
-        statusMessages.push(...emailResult.statusMessages);
-      }
-
-      if (!winningSpaceTypeId && emailResult.spaceTypeId) {
-        // nosemgrep: domain-pass-through-read
-        winningSpaceTypeId = emailResult.spaceTypeId;
-      }
-
-      if (winningSpaceIdOrName === undefined && emailResult.spaceIdOrName !== undefined) {
-        const matchedCandidate = context.candidateSpaces?.find((c) => c.id === emailResult.spaceIdOrName);
-        const isCompatible =
-          winningSpaceTypeId === undefined ||
-          matchedCandidate?.typeId === undefined ||
-          matchedCandidate.typeId === winningSpaceTypeId;
-        if (isCompatible) {
-          // nosemgrep: domain-pass-through-read
-          winningSpaceIdOrName = emailResult.spaceIdOrName;
-          if (!winningSpaceTypeId && matchedCandidate?.typeId) {
-            // nosemgrep: domain-pass-through-read
-            winningSpaceTypeId = matchedCandidate.typeId;
-          }
-        }
-      }
-
-      if (winningDocumentTypeKey === undefined && emailResult.documentTypeKey !== undefined) {
-        if (winningSpaceTypeId) {
-          const spaceConfig = spaceTypes.find((st) => st.id === winningSpaceTypeId);
-          const allowed = spaceConfig?.spaceSchema?.allowedDocumentTypes ?? [];
-          if (allowed.length === 0 || allowed.includes(emailResult.documentTypeKey)) {
-            // nosemgrep: domain-pass-through-read
-            winningDocumentTypeKey = emailResult.documentTypeKey;
-          }
-        } else {
-          // nosemgrep: domain-pass-through-read
-          winningDocumentTypeKey = emailResult.documentTypeKey;
-          winningSpaceTypeId = findSpaceTypeForDocumentType(spaceTypes, emailResult.documentTypeKey);
+        } catch {
+          statusMessages.push(DRIVE_HIERARCHY_ERROR_MESSAGE);
         }
       }
     }
@@ -1612,7 +1597,12 @@ export class SourceParserService implements SourceParserPort {
 
     if (context.items) {
       for (const item of context.items) {
-        if (item?.name && typeof item.name === 'string' && item.name.trim().length > 0) {
+        if (
+          item?.origin === 'gmail-attachment' &&
+          item?.name &&
+          typeof item.name === 'string' &&
+          item.name.trim().length > 0
+        ) {
           attachmentFilenames.push(item.name.trim());
         }
       }

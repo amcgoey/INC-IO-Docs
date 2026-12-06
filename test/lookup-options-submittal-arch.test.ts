@@ -813,8 +813,7 @@ describe('Ticket #359 Workspace Addon Seam: Copy Log Invalidation & SelectDocume
         ? { SelectFiles: { stringInputs: { value: [FILE_ID] } } }
         : {
             SelectEmailMessage: { stringInputs: { value: ['msg-359'] } },
-            SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-            SelectAttachments: { stringInputs: { value: ['part-359-1'] } },
+            SelectFiles: { stringInputs: { value: ['part-359-1'] } },
           }),
       ...(params.extraFormInputs ?? {}),
     };
@@ -990,13 +989,6 @@ describe('Ticket #359 Workspace Addon Seam: Copy Log Invalidation & SelectDocume
           action: 'copyDocumentLog',
           token: oauthCredential,
           extraFormInputs: typedInputs,
-          extraParameters:
-            host === 'GMAIL'
-              ? {
-                  previousAttachments: JSON.stringify(['part-359-1']),
-                  previousDriveUrl: '',
-                }
-              : undefined,
         }),
       });
 

@@ -1146,23 +1146,20 @@ describe('Document Info Block', () => {
     };
     const section = buildDocumentInfoSection(schema, uiSchema, {
       onChangeActionParameters: {
-        previousAttachments: '["att-1"]',
-        previousDriveUrl: 'https://drive.google.com/test',
+        previousSpaceId: 'space-1',
       },
     });
 
     expect(section.widgets[0].textInput?.onChangeAction).toEqual({
       action: 'onFormChange',
       parameters: {
-        previousAttachments: '["att-1"]',
-        previousDriveUrl: 'https://drive.google.com/test',
+        previousSpaceId: 'space-1',
       },
     });
     expect(section.widgets[1].selectionInput?.onChangeAction).toEqual({
       action: 'customCategoryChange',
       parameters: {
-        previousAttachments: '["att-1"]',
-        previousDriveUrl: 'https://drive.google.com/test',
+        previousSpaceId: 'space-1',
       },
     });
   });
