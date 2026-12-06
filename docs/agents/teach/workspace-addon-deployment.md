@@ -9,48 +9,30 @@ This guide details how to configure, deploy, and locally test Google Workspace A
 Google Workspace Add-ons built on **Alternate Runtimes** interact with external HTTP backends (such as Google Cloud Run or a local development server via ngrok) rather than Apps Script runtime code.
 
 Key components:
-* **Deployment Manifest (`infra/deployment.json`)**: Declares the add-on name, icons, required OAuth scopes, and webhook trigger URLs.
-* **Backend Webhooks**:
-  * `POST /workspace/homepage`: Triggered when opening the Add-on in Google Drive. Returns the initial UI card.
-  * `POST /workspace/action`: Triggered on interactive widget events (e.g. clicking buttons).
+* **Deployment Manifest (`infra/deployment.json`)**: Generated from [`infra/deployment.template.json`](../../../infra/deployment.template.json) via `npm run generate:manifest`. Declares the add-on name, icons, `openLinkUrlPrefixes` (`["{{PICKER_URL}}/"]`), required OAuth scopes, and webhook trigger URLs.
+* **Private Add-on Backend**: `POST /workspace/homepage`, `POST /workspace/drive-items-selected`, `POST /workspace/gmail-contextual`, `POST /workspace/on-form-change`, and `POST /workspace/action` (IAM-protected).
+* **Public Static Picker Service (`inc-io-docs-picker-dev` / `inc-io-docs-picker-prod`)**: Unauthenticated Cloud Run service serving the Google Picker `openLink` overlay ([ADR-0030](../../adr/0030-public-static-picker-cloud-run-service.md)).
 * **CLI Management**: The `gcloud workspace-add-ons` CLI command group provisions and manages deployments directly against the Google Cloud project.
 
 ---
 
 ## 2. Manifest Configuration (`infra/deployment.json`)
 
-The deployment manifest defines the entry points and security scopes for the Add-on:
+Generate `infra/deployment.json` from [`infra/deployment.template.json`](../../../infra/deployment.template.json) (never edit the gitignored output by hand):
 
-```json
-{
-  "oauthScopes": [
-    "https://www.googleapis.com/auth/drive",
-    "https://www.googleapis.com/auth/drive.addons.metadata.readonly",
-    "https://www.googleapis.com/auth/userinfo.email"
-  ],
-  "addOns": {
-    "common": {
-      "name": "INC-IO Docs",
-      "logoUrl": "https://www.gstatic.com/images/branding/product/1x/drive_2020q4_48dp.png",
-      "homepageTrigger": {
-        "runFunction": "https://<TUNNEL_OR_DEPLOYED_URL>/workspace/homepage"
-      }
-    },
-    "drive": {
-      "homepageTrigger": {
-        "runFunction": "https://<TUNNEL_OR_DEPLOYED_URL>/workspace/homepage"
-      },
-      "onItemsSelectedTrigger": {
-        "runFunction": "https://<TUNNEL_OR_DEPLOYED_URL>/workspace/drive-items-selected"
-      }
-    }
-  }
-}
+```bash
+npm run generate:manifest -- \
+  --service-url https://<TUNNEL_OR_DEPLOYED_URL> \
+  --picker-url https://<PICKER_CLOUD_RUN_URL> \
+  --environment dev
 ```
+
+`addOns.common.openLinkUrlPrefixes` is populated with `["{{PICKER_URL}}/"]` so Google Workspace permits `openLink` navigation to the Picker overlay and delivers `onClose: 'RELOAD'` when `window.close()` runs.
 
 ### OAuth Scopes
 * `https://www.googleapis.com/auth/drive`: Required to execute file and folder operations (such as moving selected items to `Unfiled`).
 * `https://www.googleapis.com/auth/drive.addons.metadata.readonly`: Allows Workspace to pass contextual file metadata (`drive.selectedItems`) in event payloads.
+* `https://www.googleapis.com/auth/gmail.addons.execute` and `https://www.googleapis.com/auth/gmail.readonly`: Required for Gmail contextual triggers and attachment ingestion.
 * `https://www.googleapis.com/auth/userinfo.email`: Identifies the executing user context.
 
 ---
@@ -153,22 +135,23 @@ For rapid local iteration, use the automated PowerShell helper script [`infra/tu
 
 The script performs the following:
 1. Verifies `ngrok` installation (and offers automatic installation via `choco` or `winget` if missing).
-2. Configures your `ngrok` authtoken if supplied.
-3. Launches an HTTPS tunnel to local port `8080` (or specified `-Port`).
-4. Queries ngrok's local API (`http://127.0.0.1:4040`) to obtain the public tunnel URL.
-5. Dynamically updates `infra/deployment.json` with the active ngrok URL.
-6. Displays the exact `gcloud workspace-add-ons deployments replace` command (or automatically executes it if `-AutoDeploy` is specified).
+2. Resolves the Picker origin in order: `-PickerUrl` parameter -> `$env:PICKER_URL` -> repo-root `.env` (`PICKER_URL=...`), exiting early if unset.
+3. Configures your `ngrok` authtoken if supplied.
+4. Launches an HTTPS tunnel to local port `8080` (or specified `-Port`).
+5. Queries ngrok's local API (`http://127.0.0.1:4040`) to obtain the public tunnel URL.
+6. Runs `npm run generate:manifest -- --service-url <tunnelUrl> --picker-url <pickerUrl> --environment dev` to update `infra/deployment.json`.
+7. Displays the exact `gcloud workspace-add-ons deployments replace` command (or automatically executes it if `-AutoDeploy` is specified).
 
 ### Usage Examples
 
-**Start tunnel and update manifest:**
+**Start tunnel and update manifest (using `PICKER_URL` from `.env` or `-PickerUrl`):**
 ```powershell
-.\infra\tunnel.ps1
+.\infra\tunnel.ps1 -PickerUrl "https://inc-io-docs-picker-dev-example.a.run.app"
 ```
 
 **Start tunnel, specify authtoken, and auto-deploy to GCP:**
 ```powershell
-.\infra\tunnel.ps1 -AuthToken "your-ngrok-token" -DeploymentId "inc-io-docs-dev" -AutoDeploy
+.\infra\tunnel.ps1 -PickerUrl "https://inc-io-docs-picker-dev-example.a.run.app" -AuthToken "your-ngrok-token" -DeploymentId "inc-io-docs" -AutoDeploy
 ```
 
 **Run on a custom application port:**
@@ -180,9 +163,21 @@ The script performs the following:
 
 ## 6. Verification & Troubleshooting
 
-1. **HTTP 403 / Signature Verification Errors**:
+1. **Deployment Readiness Probe (`verify:deployment`)**:
+   Run the automated 6-check readiness probe against a deployed `dev` or `prod` environment (supplying `OIDC_ID_TOKEN` for the private Add-on service):
+   ```bash
+   npm run verify:deployment -- \
+     --service-url "$SERVICE_URL" \
+     --picker-url "$PICKER_URL" \
+     --service-name "$SERVICE_NAME" \
+     --region "$REGION" \
+     --project-id "$PROJECT_ID" \
+     --repo-name "$REPO_NAME"
+   ```
+   When `--picker-url` (or `PICKER_URL`) is provided, checks 5–6 verify `GET <pickerUrl>/` returns `200` with `Content-Security-Policy` and **without** `Cross-Origin-Opener-Policy` or `Cross-Origin-Embedder-Policy`, and `GET <pickerUrl>/config.json` returns `200` with `Cache-Control: no-store` and valid `PickerConfigSchema` JSON.
+2. **HTTP 403 / Signature Verification Errors**:
    - Ensure incoming requests to `/workspace/action` and `/workspace/homepage` verify bearer tokens issued by Google (`https://accounts.google.com`).
-2. **Manifest Schema Validation**:
+3. **Manifest Schema Validation**:
    - Run automated validation tests with `npx vitest run test/validation/deployment-manifest.test.ts`.
-3. **Endpoint Reachability**:
+4. **Endpoint Reachability**:
    - Open `http://127.0.0.1:4040` in a browser to inspect incoming ngrok requests and responses during manual testing in Google Drive.
