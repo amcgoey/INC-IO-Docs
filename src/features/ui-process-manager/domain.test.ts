@@ -28,6 +28,9 @@ import {
   GMAIL_WORKSPACE_ADDON_VIEW_ID,
   DRIVE_ROUTING_FALLBACK_NOTICE,
   extractTextFromHtml,
+  capPickedFiles,
+  MAX_PICKED_FILES_COUNT,
+  MAX_PICKED_FILES_SERIALIZED_BYTES,
   hasProposalOpportunityMarkers,
   sanitizeFormDataForSourceReset,
   isInactiveDocTypeFieldKey,
@@ -3361,6 +3364,47 @@ describe('ui-process-manager domain', () => {
       expect(withoutPicked.selectionItems).toEqual([
         { text: 'NewAtt.pdf', value: 'att-new', selected: true },
       ]);
+    });
+  });
+
+  describe('capPickedFiles (#514)', () => {
+    it('passes through entries within count and byte caps without truncation', () => {
+      const files = [
+        { id: 'f-1', name: 'A.pdf', mimeType: 'application/pdf', origin: 'uploaded' as const },
+        { id: 'f-2', name: 'B.pdf', mimeType: 'application/pdf', origin: 'drive' as const },
+      ];
+      expect(capPickedFiles(files)).toEqual({ files, truncated: false });
+    });
+
+    it('truncates excess entries beyond MAX_PICKED_FILES_COUNT deterministically', () => {
+      const files = Array.from({ length: MAX_PICKED_FILES_COUNT + 5 }, (_, idx) => ({
+        id: `f-${idx}`,
+        name: `File-${idx}.pdf`,
+        mimeType: 'application/pdf',
+        origin: 'drive' as const,
+      }));
+      const result = capPickedFiles(files);
+      expect(result.truncated).toBe(true);
+      expect(result.files).toHaveLength(MAX_PICKED_FILES_COUNT);
+      expect(result.files[0]?.id).toBe('f-0');
+      expect(result.files[MAX_PICKED_FILES_COUNT - 1]?.id).toBe(`f-${MAX_PICKED_FILES_COUNT - 1}`);
+    });
+
+    it('truncates entries when serialized UTF-8 byte length exceeds MAX_PICKED_FILES_SERIALIZED_BYTES', () => {
+      const longName = 'x'.repeat(1500);
+      const files = Array.from({ length: 5 }, (_, idx) => ({
+        id: `f-${idx}`,
+        name: longName,
+        mimeType: 'application/pdf',
+        origin: 'uploaded' as const,
+      }));
+      const result = capPickedFiles(files);
+      expect(result.truncated).toBe(true);
+      expect(result.files.length).toBeGreaterThan(0);
+      expect(result.files.length).toBeLessThan(5);
+      expect(
+        new TextEncoder().encode(JSON.stringify(result.files)).byteLength
+      ).toBeLessThanOrEqual(MAX_PICKED_FILES_SERIALIZED_BYTES);
     });
   });
 });

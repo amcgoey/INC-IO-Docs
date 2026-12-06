@@ -59,6 +59,8 @@ import {
   isGmailContext,
   isGmailContextualContext,
   computePickerLaunch,
+  capPickedFiles,
+  PICKER_HANDOFF_TRUNCATED_WARNING,
   isInCardAction,
   isResetOrInitialLoad,
   sanitizeFormDataForSourceReset,
@@ -82,7 +84,11 @@ function parsePickedFilesParameter(raw: string): {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (pickedFilesValidator.check(parsed)) {
-      return { files: parsed };
+      const capped = capPickedFiles(parsed);
+      return {
+        files: capped.files,
+        ...(capped.truncated ? { warning: PICKER_HANDOFF_TRUNCATED_WARNING } : {}),
+      };
     }
   } catch {
     // Fall through to warning
@@ -468,7 +474,8 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
       const parsedPicked = parsePickedFilesParameter(rawPickedFilesParam);
       if (parsedPicked.files) {
         pickedFiles = parsedPicked.files;
-      } else if (parsedPicked.warning) {
+      }
+      if (parsedPicked.warning) {
         effectiveContext = {
           ...effectiveContext,
           statusMessages: Array.from(
@@ -495,8 +502,20 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
         };
       }
       if (handoffResult.files && handoffResult.files.length > 0) {
-        pickedFiles = handoffResult.files;
-        consumedHandoff = true;
+        const capped = capPickedFiles(handoffResult.files);
+        pickedFiles = capped.files;
+        consumedHandoff = capped.files.length > 0;
+        if (capped.truncated) {
+          effectiveContext = {
+            ...effectiveContext,
+            statusMessages: Array.from(
+              new Set([
+                ...(effectiveContext.statusMessages ?? []),
+                PICKER_HANDOFF_TRUNCATED_WARNING,
+              ])
+            ),
+          };
+        }
       }
     }
 

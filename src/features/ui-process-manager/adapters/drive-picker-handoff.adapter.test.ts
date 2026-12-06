@@ -7,11 +7,17 @@ function createMockDriveClient(overrides?: {
   listHandoffFiles?: ReturnType<typeof vi.fn>;
   downloadFileMedia?: ReturnType<typeof vi.fn>;
   trash?: ReturnType<typeof vi.fn>;
+  findPickerStagingFolderId?: ReturnType<typeof vi.fn>;
+  listStaleStagingChildren?: ReturnType<typeof vi.fn>;
 }): GoogleDriveClient {
   return {
     listHandoffFiles: overrides?.listHandoffFiles ?? vi.fn().mockResolvedValue([]),
     downloadFileMedia: overrides?.downloadFileMedia ?? vi.fn(),
     trash: overrides?.trash ?? vi.fn().mockResolvedValue(undefined),
+    findPickerStagingFolderId:
+      overrides?.findPickerStagingFolderId ?? vi.fn().mockResolvedValue(undefined),
+    listStaleStagingChildren:
+      overrides?.listStaleStagingChildren ?? vi.fn().mockResolvedValue([]),
   } as unknown as GoogleDriveClient;
 }
 
@@ -151,6 +157,112 @@ describe('DrivePickerHandoffAdapter', () => {
       const badResult = await badAdapter.consumeHandoff({ contextKey: 'drive:homepage', nowMs });
       expect(trashFailing).toHaveBeenCalledWith('h-bad');
       expect(badResult).toEqual({ warning: PICKER_HANDOFF_LOAD_WARNING });
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('trashes oversized (> 1 MiB) handoff files without downloading media and fails open with warning', async () => {
+    const listHandoffFiles = vi.fn().mockResolvedValue([
+      {
+        id: 'h-huge',
+        name: 'huge.json',
+        createdTime: freshCreatedTime,
+        size: 1_048_577,
+      },
+    ]);
+    const downloadFileMedia = vi.fn();
+    const trash = vi.fn().mockResolvedValue(undefined);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    try {
+      const adapter = new DrivePickerHandoffAdapter({
+        driveClient: createMockDriveClient({ listHandoffFiles, downloadFileMedia, trash }),
+        env: 'dev',
+      });
+
+      const result = await adapter.consumeHandoff({ contextKey: 'drive:homepage', nowMs });
+
+      expect(downloadFileMedia).not.toHaveBeenCalled();
+      expect(trash).toHaveBeenCalledWith('h-huge');
+      expect(result).toEqual({ warning: PICKER_HANDOFF_LOAD_WARNING });
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it('runs bounded 24h staging sweep on successful consume, excluding consumed files and handoff, and swallows sweep errors', async () => {
+    const payload = {
+      schemaVersion: 1,
+      createdAt: freshCreatedTime,
+      contextKey: 'drive:homepage',
+      files: [
+        { id: 'up-1', name: 'Uploaded.pdf', mimeType: 'application/pdf', origin: 'uploaded' },
+        { id: 'drv-2', name: 'Picked.pdf', mimeType: 'application/pdf', origin: 'drive' },
+      ],
+    };
+    const listHandoffFiles = vi.fn().mockResolvedValue([
+      { id: 'handoff-1', name: 'h.json', createdTime: freshCreatedTime, size: 200 },
+    ]);
+    const downloadFileMedia = vi
+      .fn()
+      .mockResolvedValue(new TextEncoder().encode(JSON.stringify(payload)));
+    const trash = vi.fn().mockResolvedValue(undefined);
+    const findPickerStagingFolderId = vi.fn().mockResolvedValue('staging-folder-1');
+    const listStaleStagingChildren = vi
+      .fn()
+      .mockResolvedValue(['stale-1', 'up-1', 'drv-2', 'handoff-1', 'stale-2']);
+
+    const adapter = new DrivePickerHandoffAdapter({
+      driveClient: createMockDriveClient({
+        listHandoffFiles,
+        downloadFileMedia,
+        trash,
+        findPickerStagingFolderId,
+        listStaleStagingChildren,
+      }),
+      env: 'prod',
+    });
+
+    const result = await adapter.consumeHandoff({ contextKey: 'drive:homepage', nowMs });
+
+    expect(result).toEqual({
+      files: payload.files,
+      consumedHandoffId: 'handoff-1',
+    });
+    expect(findPickerStagingFolderId).toHaveBeenCalledWith('prod');
+    expect(listStaleStagingChildren).toHaveBeenCalledWith(
+      'staging-folder-1',
+      new Date(nowMs - 24 * 60 * 60 * 1000).toISOString()
+    );
+    expect(trash).toHaveBeenCalledWith('handoff-1');
+    expect(trash).toHaveBeenCalledWith('stale-1');
+    expect(trash).toHaveBeenCalledWith('stale-2');
+    expect(trash).not.toHaveBeenCalledWith('up-1');
+    expect(trash).not.toHaveBeenCalledWith('drv-2');
+    expect(trash).toHaveBeenCalledTimes(3);
+
+    // Sweep failure must still return consumed files cleanly
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const failingSweepAdapter = new DrivePickerHandoffAdapter({
+        driveClient: createMockDriveClient({
+          listHandoffFiles,
+          downloadFileMedia,
+          trash,
+          findPickerStagingFolderId: vi.fn().mockRejectedValue(new Error('Sweep 500')),
+        }),
+        env: 'prod',
+      });
+
+      const sweepErrResult = await failingSweepAdapter.consumeHandoff({
+        contextKey: 'drive:homepage',
+        nowMs,
+      });
+      expect(sweepErrResult).toEqual({
+        files: payload.files,
+        consumedHandoffId: 'handoff-1',
+      });
     } finally {
       warnSpy.mockRestore();
     }
