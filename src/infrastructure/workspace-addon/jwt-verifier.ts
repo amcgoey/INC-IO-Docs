@@ -170,10 +170,12 @@ export class GoogleUserIdTokenVerifier {
         };
       }
 
+      const email = typeof payload.email === 'string' ? payload.email.trim() : '';
+
       return {
         isValid: true,
         sub,
-        ...(typeof payload.email === 'string' ? { email: payload.email } : {}),
+        ...(email ? { email } : {}),
       };
     } catch (error) {
       return {

@@ -120,6 +120,14 @@ export type UiProcessDocumentExecutionOutcome = Static<
   typeof UiProcessDocumentExecutionOutcomeSchema
 >;
 
+export const UiProcessPickerLaunchSchema = Type.Object(
+  {
+    contextKey: Type.String({ minLength: 1 }),
+    host: Type.Union([Type.Literal('drive'), Type.Literal('gmail')]),
+  },
+  { additionalProperties: false }
+);
+
 export const UiProcessResultSchema = Type.Object({
   type: Type.Literal('render'),
   viewId: Type.String({ minLength: 1 }),
@@ -134,6 +142,7 @@ export const UiProcessResultSchema = Type.Object({
   isUpdateCard: Type.Optional(Type.Union([Type.Boolean(), Type.Undefined()])),
   popToRoot: Type.Optional(Type.Union([Type.Boolean(), Type.Undefined()])),
   notification: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+  pickerLaunch: Type.Optional(Type.Union([UiProcessPickerLaunchSchema, Type.Undefined()])),
   executionOutcome: Type.Optional(
     Type.Union([UiProcessDocumentExecutionOutcomeSchema, Type.Undefined()])
   ),

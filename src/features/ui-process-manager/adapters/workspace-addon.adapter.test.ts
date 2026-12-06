@@ -6744,6 +6744,61 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       ]);
       expect(blockedRes.statusMessages).toBeUndefined();
     });
+
+    it('computes pickerLaunch.contextKey strictly from raw root trigger and keeps it invariant across SelectEmailMessage switches (#512)', async () => {
+      const spaceProvider: UiProcessSpaceProviderPort = {
+        getAllTypes: vi.fn().mockReturnValue([
+          { id: 'projects', name: 'Projects', spaceSchema: { allowedDocumentTypes: ['submittal-arch'] } },
+        ]),
+        getCollection: vi.fn().mockResolvedValue({
+          spaces: [{ id: 'proj-1', name: 'Project Main' }],
+        }),
+      };
+      const configProvider: UiProcessConfigProviderPort = {
+        getWorkspaceConfig: vi.fn().mockResolvedValue({
+          defaultDocumentSpaceType: 'projects',
+          defaultDocumentType: 'submittal-arch',
+        }),
+      };
+      const manifestPort: UiProcessManifestPort = {
+        initialize: vi.fn(),
+        resolveDocumentTypeKey: vi.fn().mockResolvedValue('submittal-arch'),
+        getDocumentTypeSchemas: vi.fn().mockResolvedValue({ maxSourceFiles: 1 }),
+        getAllDocumentTypes: vi.fn().mockResolvedValue([]),
+      };
+      const gmailPort: UiProcessGmailPort = {
+        getMessageAttachments: vi.fn().mockResolvedValue([]),
+        getThreadMessages: vi.fn().mockResolvedValue([
+          { messageId: 'msg-root-1', subject: 'Root', sender: 'a@b.com', date: '2026-01-01', attachments: [] },
+          { messageId: 'msg-switched-2', subject: 'Reply', sender: 'b@b.com', date: '2026-01-02', attachments: [] },
+        ]),
+      };
+
+      const adapter = new WorkspaceAddonAdapter({
+        spaceProvider,
+        configProvider,
+        manifestPort,
+        gmailPort,
+      });
+
+      const switchedRes = (await adapter.processUiEvent({
+        actionName: 'onEmailMessageChange',
+        hostApp: 'GMAIL',
+        gmail: { messageId: 'msg-root-1', threadId: 'th-1' },
+        formData: {
+          SelectEmailMessage: 'msg-switched-2',
+          SelectDocumentSpaceType: 'projects',
+          SelectDocumentSpace_projects: 'Project Main',
+          SelectDocumentType_projects: 'submittal-arch',
+        },
+        parameters: { previousMessageId: 'msg-root-1' },
+      })) as UiProcessRenderResult;
+
+      expect(switchedRes.pickerLaunch).toEqual({
+        contextKey: 'gmail:message:msg-root-1',
+        host: 'gmail',
+      });
+    });
   });
 });
 

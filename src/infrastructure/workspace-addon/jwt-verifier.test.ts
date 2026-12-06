@@ -219,4 +219,42 @@ describe('GoogleUserIdTokenVerifier', () => {
     expect(result.isValid).toBe(true);
     expect(result.sub).toBe('user-env-1');
   });
+
+  it('trims verified email and omits email when empty or whitespace-only', async () => {
+    (mockOAuthClient.verifyIdToken as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce({
+        getPayload: () => ({
+          iss: 'https://accounts.google.com',
+          sub: 'user-trim-1',
+          aud: 'oauth-client-id.apps.googleusercontent.com',
+          email: '  alice@example.com  ',
+          iat: 1,
+          exp: 2,
+        }),
+      } as LoginTicket)
+      .mockResolvedValueOnce({
+        getPayload: () => ({
+          iss: 'https://accounts.google.com',
+          sub: 'user-trim-2',
+          aud: 'oauth-client-id.apps.googleusercontent.com',
+          email: '   ',
+          iat: 1,
+          exp: 2,
+        }),
+      } as LoginTicket);
+
+    const verifier = new GoogleUserIdTokenVerifier({
+      client: mockOAuthClient,
+      expectedAudience: 'oauth-client-id.apps.googleusercontent.com',
+    });
+
+    const trimmedResult = await verifier.verifyUserIdToken('raw.jwt.1');
+    expect(trimmedResult.isValid).toBe(true);
+    expect(trimmedResult.email).toBe('alice@example.com');
+
+    const emptyResult = await verifier.verifyUserIdToken('raw.jwt.2');
+    expect(emptyResult.isValid).toBe(true);
+    expect(emptyResult.email).toBeUndefined();
+    expect('email' in emptyResult).toBe(false);
+  });
 });

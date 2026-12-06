@@ -1455,5 +1455,63 @@ describe('workspace-addon.wiring (S3)', () => {
         },
       });
     });
+
+    it('wires pickerConfig via WorkspaceAddonWiringOptions and propagates verified userIdToken email as loginHint on openLink (#512)', async () => {
+      const server = createHttpServer();
+      wireWorkspaceAddonRoutes({
+        server,
+        authVerifier: createAuthVerifier(),
+        userIdTokenVerifier: {
+          verifyUserIdToken: vi.fn().mockResolvedValue({
+            isValid: true,
+            sub: 'user-picker-1',
+            email: '  picker-user@example.com  ',
+          }),
+        },
+        manifestProvider: {
+          getRawManifest: vi.fn().mockResolvedValue({
+            documentTypes: ['./types/comm-doc.json'],
+            workspace: {
+              defaultDocumentSpaceType: 'projects',
+              defaultDocumentType: 'comm-doc',
+            },
+          }),
+          readParsedSchema: vi.fn().mockResolvedValue({
+            key: 'comm-doc',
+            name: 'Communication',
+            documentSchema: { fields: [{ key: 'title', name: 'Title', type: 'string' }] },
+            documentUiSchema: { layout: ['title'], fields: { title: { label: 'Title' } } },
+          }),
+        },
+        documentSpaceService: createSpaceService(),
+        gmailClient: createGmailClient(),
+        pickerConfig: { pickerUrl: 'https://picker.example.com/', pickerEnv: 'prod' },
+      });
+
+      const response = await server.inject({
+        method: 'POST',
+        url: '/workspace/drive-items-selected',
+        headers: { authorization: 'Bearer valid-jwt' },
+        payload: {
+          hostApp: 'DRIVE',
+          userEmail: 'ignored-fallback@example.com',
+          authorizationEventObject: {
+            userIdToken: 'valid.user.id.token',
+          },
+          drive: {
+            selectedItems: [
+              { id: 'item-b', title: 'B.pdf' },
+              { id: 'item-a', title: 'A.pdf' },
+            ],
+          },
+        },
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.payload).toContain('Browse / Upload Files');
+      expect(response.payload).toContain(
+        'https://picker.example.com/?contextKey=drive%3Aitems%3Aitem-a%2Citem-b&host=drive&loginHint=picker-user%40example.com'
+      );
+    });
   });
 });

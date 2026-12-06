@@ -52,6 +52,7 @@ import {
   resolveAttachmentId,
   isGmailContext,
   isGmailContextualContext,
+  computePickerLaunch,
   isInCardAction,
   isResetOrInitialLoad,
   sanitizeFormDataForSourceReset,
@@ -428,6 +429,7 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
 
     const isGmailHost = isGmailContext(context);
     const isGmailContextual = isGmailContextualContext(context);
+    const pickerLaunch = computePickerLaunch(context);
     let threadMessages: UiProcessGmailMessageDescriptor[] | undefined;
     let activeMsg: UiProcessGmailMessageDescriptor | undefined;
 
@@ -952,6 +954,7 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
         ...(state.validationErrors ? { validationErrors: state.validationErrors } : {}),
         ...(statusMessages ? { statusMessages } : {}),
         ...(options.notification !== undefined ? { notification: options.notification } : {}),
+        pickerLaunch,
       };
     };
 

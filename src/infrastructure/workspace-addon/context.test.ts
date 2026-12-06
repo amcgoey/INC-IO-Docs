@@ -389,6 +389,35 @@ describe('Workspace Add-on Context', () => {
         expect(unverifiedContext.principalKey).toBeUndefined();
         expect(unverifiedContext.endpoint).toBeUndefined();
       });
+
+      it('prefers verifiedEmail over event.userEmail, trims whitespace, and omits userEmail when neither is present', () => {
+        const verifiedWins = extractWorkspaceExecutionContext(
+          { userEmail: 'fallback@example.com' },
+          undefined,
+          undefined,
+          undefined,
+          { principalKey: 'user:sub-1', verifiedEmail: '  verified@example.com  ' }
+        );
+        expect(verifiedWins.userEmail).toBe('verified@example.com');
+
+        const fallbackWhenBlankVerified = extractWorkspaceExecutionContext(
+          { userEmail: '  fallback@example.com  ' },
+          undefined,
+          undefined,
+          undefined,
+          { principalKey: 'user:sub-1', verifiedEmail: '   ' }
+        );
+        expect(fallbackWhenBlankVerified.userEmail).toBe('fallback@example.com');
+
+        const omittedWhenBothBlank = extractWorkspaceExecutionContext(
+          { userEmail: '   ' },
+          undefined,
+          undefined,
+          undefined,
+          { principalKey: 'user:sub-1', verifiedEmail: '' }
+        );
+        expect(omittedWhenBothBlank.userEmail).toBeUndefined();
+      });
     });
   });
 });

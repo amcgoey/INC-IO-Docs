@@ -2197,6 +2197,36 @@ describe('WorkspaceAddonAdapter', () => {
         });
         expect(countTotalWidgets(view)).toBe(100);
       });
+
+      it('accounts for +2 Picker widgets in fixedWidgetCount across Drive and Gmail adapters when pickerLaunch is present (#512)', async () => {
+        const gmailAdapter = new GmailWorkspaceAddonAdapter();
+        const gmailSelectionState = {
+          spaceTypes: [{ text: 'Projects', value: 'projects', selected: true }],
+          spaces: ['Harborview Hotel'],
+          documentTypes: [{ text: 'Submittal', value: 'submittal-arch', selected: true }],
+          threadMessages: [{ text: '(1) Alice | 261019', value: 'msg-1', selected: true }],
+          files: [{ text: 'submittal.pdf', value: 'file-1', selected: true }],
+        };
+
+        // Fixed: Status (1) + File Selection (5 with pickerLaunch) + Document Type (3) + Document Data (67 fields + 1 Process = 68) + Admin (1) = 78 -> maxWidgets = 22
+        const viewAtCap = await gmailAdapter.composeView({
+          viewId: GMAIL_WORKSPACE_ADDON_VIEW_ID,
+          documentTypeKey: 'submittal-arch',
+          statusMessages: ['Verify attachment selection before submitting.'],
+          selectionState: gmailSelectionState,
+          pickerLaunch: { contextKey: 'gmail:message:msg-1', host: 'gmail' },
+          documentSchema: { fields: buildStringFields(67) },
+          uiContext: { 'document-log': buildResolvedReadyPanel(21) },
+        });
+        assertValidUiView(viewAtCap);
+
+        expect(viewAtCap.sections[1].widgets).toHaveLength(5);
+        expect(viewAtCap.sections[1].widgets[2].buttonList?.buttons[0]).toEqual({
+          text: 'Browse / Upload Files',
+          onClick: { pickerLaunch: { contextKey: 'gmail:message:msg-1', host: 'gmail' } },
+        });
+        expect(countTotalWidgets(viewAtCap)).toBe(100);
+      });
     });
   });
 });

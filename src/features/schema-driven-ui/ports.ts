@@ -76,6 +76,14 @@ export const DocumentExecutionOutcomeSchema = Type.Object(
 );
 export type DocumentExecutionOutcome = Static<typeof DocumentExecutionOutcomeSchema>;
 
+const GenerateViewPickerLaunchSchema = Type.Object(
+  {
+    contextKey: Type.String({ minLength: 1 }),
+    host: Type.Union([Type.Literal('drive'), Type.Literal('gmail')]),
+  },
+  { additionalProperties: false }
+);
+
 export const GenerateViewRequestSchema = Type.Object({
   viewId: Type.String({ minLength: 1 }),
   documentTypeKey: Type.Optional(Type.String({ minLength: 1 })),
@@ -86,6 +94,9 @@ export const GenerateViewRequestSchema = Type.Object({
   formData: Type.Optional(Type.Record(Type.String(), Type.Unknown())),
   hiddenFields: Type.Optional(Type.Array(Type.String())),
   lockedFields: Type.Optional(Type.Union([Type.Record(Type.String(), Type.String()), Type.Undefined()])),
+  pickerLaunch: Type.Optional(
+    Type.Union([GenerateViewPickerLaunchSchema, Type.Undefined()])
+  ),
   executionOutcome: Type.Optional(
     Type.Union([DocumentExecutionOutcomeSchema, Type.Undefined()])
   ),

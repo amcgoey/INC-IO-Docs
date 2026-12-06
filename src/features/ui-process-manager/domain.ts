@@ -286,6 +286,49 @@ export function isGmailContextualContext(context?: {
   return Boolean(context?.gmail?.messageId?.trim());
 }
 
+/**
+ * Computes the root-trigger Picker launch descriptor (`contextKey` and `host`)
+ * strictly from the raw incoming Workspace Addon trigger.
+ */
+export function computePickerLaunch(
+  context?: {
+    hostApp?: string | undefined;
+    gmail?: { messageId?: string | undefined; threadId?: string | undefined } | undefined;
+    selectedItems?: ReadonlyArray<{ id?: string | undefined; title?: string | undefined }> | undefined;
+  } | undefined
+): { contextKey: string; host: 'drive' | 'gmail' } {
+  if (isGmailContextualContext(context)) {
+    const rootEventMessageId = context!.gmail!.messageId!.trim();
+    return {
+      contextKey: `gmail:message:${rootEventMessageId}`,
+      host: 'gmail',
+    };
+  }
+
+  if (isGmailContext(context)) {
+    return {
+      contextKey: 'drive:homepage',
+      host: 'gmail',
+    };
+  }
+
+  const nonEmptyIds = (context?.selectedItems ?? [])
+    .map((item) => (item.id ?? '').trim())
+    .filter((id) => id.length > 0);
+  if (nonEmptyIds.length === 0) {
+    return {
+      contextKey: 'drive:homepage',
+      host: 'drive',
+    };
+  }
+
+  const sortedUniqueIds = Array.from(new Set(nonEmptyIds)).sort();
+  return {
+    contextKey: `drive:items:${sortedUniqueIds.join(',')}`,
+    host: 'drive',
+  };
+}
+
 export const IN_CARD_ACTIONS: ReadonlySet<string> = new Set([
   'onSpaceTypeChange',
   'onDocumentTypeChange',

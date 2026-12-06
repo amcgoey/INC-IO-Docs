@@ -13,6 +13,10 @@ export interface FileSelectionOptions {
     items?: SelectionItem[] | undefined;
     onChangeAction?: UiViewAction | undefined;
   } | undefined;
+  pickerLaunch?: {
+    contextKey: string;
+    host: 'drive' | 'gmail';
+  } | undefined;
   toggleInput?: {
     name: string;
     text: string;
@@ -69,6 +73,28 @@ export function buildFileSelectionSection(
         items: files,
       },
     });
+  }
+
+  if (options?.pickerLaunch) {
+    widgets.push(
+      {
+        buttonList: {
+          buttons: [
+            {
+              text: 'Browse / Upload Files',
+              onClick: {
+                pickerLaunch: options.pickerLaunch,
+              },
+            },
+          ],
+        },
+      },
+      {
+        textParagraph: {
+          text: 'Selecting files reloads this card and resets unsaved edits.',
+        },
+      }
+    );
   }
 
   if (options?.toggleInput) {
