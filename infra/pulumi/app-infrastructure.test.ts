@@ -716,6 +716,7 @@ describe("AppInfrastructure ComponentResource", () => {
     expect(pickerTemplate?.containers?.[0]?.image).toBe(
       "us-east4-docker.pkg.dev/inc-io-docs-dev/inc-io-docs/inc-io-docs-picker:latest"
     );
+    expect(pickerTemplate?.containers?.[0]?.resources?.cpuIdle).toBe(true);
     expect(pickerTemplate?.containers?.[0]?.resources?.limits).toEqual({
       memory: "256Mi",
       cpu: "1",

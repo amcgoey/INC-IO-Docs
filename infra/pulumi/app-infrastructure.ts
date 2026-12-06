@@ -299,6 +299,7 @@ export class AppInfrastructure extends pulumi.ComponentResource {
                 containerPort: 8080,
               },
               resources: {
+                cpuIdle: true,
                 limits: {
                   memory: "256Mi",
                   cpu: "1",
