@@ -244,6 +244,15 @@ describe('Infrastructure and Build Isolation Workflow (#239)', () => {
       const pushDockerIdx = steps.findIndex(
         (s) => s.name === 'Push Docker Image'
       );
+      const buildPickerIdx = steps.findIndex(
+        (s) => s.name === 'Build Picker Docker Image with Version Tags'
+      );
+      const pushPickerIdx = steps.findIndex(
+        (s) => s.name === 'Push Picker Docker Image'
+      );
+      const validatePickerIdx = steps.findIndex(
+        (s) => s.name === 'Validate Required Picker Credentials'
+      );
       const deployAppIdx = steps.findIndex(
         (s) => s.name === 'Deploy App to Cloud Run'
       );
@@ -275,15 +284,27 @@ describe('Infrastructure and Build Isolation Workflow (#239)', () => {
       expect(pushDockerIdx).toBeGreaterThan(buildDockerIdx);
       expect(pushDockerIdx).toBeGreaterThan(dockerAuthIdx);
 
-      // 4) Docker push occurs before Deploy App to Cloud Run
-      expect(deployAppIdx).toBeGreaterThan(pushDockerIdx);
+      // 3b) Picker Docker build occurs after main Docker build, and Picker push occurs after Picker build and Docker auth
+      expect(buildPickerIdx).toBeGreaterThan(buildDockerIdx);
+      expect(pushPickerIdx).toBeGreaterThan(buildPickerIdx);
+      expect(pushPickerIdx).toBeGreaterThan(dockerAuthIdx);
 
-      // Verify Cloud Run deployment binds image to ${{ env.IMAGE_SHA_TAG }}
+      // 4) Docker pushes and Picker credential validation occur before Deploy App to Cloud Run
+      expect(validatePickerIdx).toBeGreaterThanOrEqual(0);
+      expect(deployAppIdx).toBeGreaterThan(pushDockerIdx);
+      expect(deployAppIdx).toBeGreaterThan(pushPickerIdx);
+      expect(deployAppIdx).toBeGreaterThan(validatePickerIdx);
+
+      // Verify Cloud Run deployment binds image to ${{ env.IMAGE_SHA_TAG }} and Picker config-map keys
       const deployStep = steps[deployAppIdx];
       expect(deployStep.with).toBeDefined();
       const deployConfigMap = String(deployStep.with?.['config-map'] ?? '');
       expect(deployConfigMap).toContain('image:');
       expect(deployConfigMap).toContain('${{ env.IMAGE_SHA_TAG }}');
+      expect(deployConfigMap).toContain('pickerImage:');
+      expect(deployConfigMap).toContain('${{ env.PICKER_IMAGE_SHA_TAG }}');
+      expect(deployConfigMap).toContain('pickerOauthClientId:');
+      expect(deployConfigMap).toContain('pickerApiKey:');
 
       // 5) Pulumi output, manifest generation, manifest deployment, and smoke verification sequence
       expect(pulumiOutputIdx).toBeGreaterThan(deployAppIdx);
@@ -291,10 +312,21 @@ describe('Infrastructure and Build Isolation Workflow (#239)', () => {
       expect(deployManifestIdx).toBeGreaterThan(generateManifestIdx);
       expect(smokeTestIdx).toBeGreaterThan(deployManifestIdx);
 
-      // Verify manifest generation uses dynamic env
+      // Verify Pulumi output reads both serviceUrl and pickerUrl
+      const pulumiOutputStep = steps[pulumiOutputIdx];
+      expect(pulumiOutputStep.run).toContain('pulumi stack output serviceUrl');
+      expect(pulumiOutputStep.run).toContain('pulumi stack output pickerUrl');
+      expect(pulumiOutputStep.run).toContain('PICKER_URL=$PICKER_URL');
+
+      // Verify manifest generation uses dynamic env and picker URL
       const manifestStep = steps[generateManifestIdx];
       expect(manifestStep.run).toContain('--environment "$DEPLOY_ENV"');
       expect(manifestStep.run).toContain('--service-url "$SERVICE_URL"');
+      expect(manifestStep.run).toContain('--picker-url "$PICKER_URL"');
+
+      // Verify smoke test passes --picker-url
+      const smokeStep = steps[smokeTestIdx];
+      expect(smokeStep.run).toContain('--picker-url "$PICKER_URL"');
     });
 
     describe('Conditional bootstrap script execution behavior', () => {
@@ -511,6 +543,115 @@ ${buildStep!.run!}
         } finally {
           fs.rmSync(tempDir, { recursive: true, force: true });
         }
+      });
+
+      it('exports Picker SHA and latest on develop, and adds v${PACKAGE_VERSION} on prod', () => {
+        const bashBin = findBash();
+        if (!bashBin) return;
+
+        const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'picker-docker-tag-test-'));
+        const githubEnvDev = path.join(tempDir, 'github_env_dev');
+        const githubEnvProd = path.join(tempDir, 'github_env_prod');
+        const dockerArgsLog = path.join(tempDir, 'docker_args.log');
+        fs.writeFileSync(githubEnvDev, '', 'utf8');
+        fs.writeFileSync(githubEnvProd, '', 'utf8');
+        fs.writeFileSync(dockerArgsLog, '', 'utf8');
+
+        const fakeDocker = path.join(tempDir, 'docker');
+        const dockerScript = `#!/usr/bin/env bash
+echo "$*" >> "${toBashPath(dockerArgsLog)}"
+exit 0
+`;
+        fs.writeFileSync(fakeDocker, dockerScript, { mode: 0o755 });
+
+        try {
+          const steps = getDeployWorkflowSteps();
+          const buildPickerStep = steps.find(
+            (s) => s.name === 'Build Picker Docker Image with Version Tags'
+          );
+          expect(buildPickerStep).toBeDefined();
+
+          // Dev execution
+          const devScript = `
+export PATH="${toBashPath(tempDir)}:$PATH"
+export GITHUB_ENV="${toBashPath(githubEnvDev)}"
+export GITHUB_SHA="mocksha123456"
+export DEPLOY_ENV="dev"
+export REGION="us-east4"
+export PROJECT_ID="inc-io-docs-dev"
+export REPO_NAME="inc-io-docs"
+
+${buildPickerStep!.run!}
+`;
+          execFileSync(bashBin, ['-c', devScript], { cwd: ROOT_DIR, encoding: 'utf8' });
+          const devEnv = fs.readFileSync(githubEnvDev, 'utf8');
+          expect(devEnv).toContain('PICKER_IMAGE_SHA_TAG=us-east4-docker.pkg.dev/inc-io-docs-dev/inc-io-docs/inc-io-docs-picker:mocksha123456');
+          expect(devEnv).toContain('PICKER_IMAGE_LATEST=us-east4-docker.pkg.dev/inc-io-docs-dev/inc-io-docs/inc-io-docs-picker:latest');
+          expect(devEnv).not.toContain('PICKER_IMAGE_VERSION_TAG=');
+
+          // Prod execution
+          const prodScript = `
+export PATH="${toBashPath(tempDir)}:$PATH"
+export GITHUB_ENV="${toBashPath(githubEnvProd)}"
+export GITHUB_SHA="mocksha123456"
+export DEPLOY_ENV="prod"
+export REGION="us-east4"
+export PROJECT_ID="inc-io-docs-prod"
+export REPO_NAME="inc-io-docs"
+
+${buildPickerStep!.run!}
+`;
+          execFileSync(bashBin, ['-c', prodScript], { cwd: ROOT_DIR, encoding: 'utf8' });
+          const prodEnv = fs.readFileSync(githubEnvProd, 'utf8');
+          expect(prodEnv).toContain('PICKER_IMAGE_SHA_TAG=us-east4-docker.pkg.dev/inc-io-docs-prod/inc-io-docs/inc-io-docs-picker:mocksha123456');
+          expect(prodEnv).toContain('PICKER_IMAGE_LATEST=us-east4-docker.pkg.dev/inc-io-docs-prod/inc-io-docs/inc-io-docs-picker:latest');
+          expect(prodEnv).toContain('PICKER_IMAGE_VERSION_TAG=us-east4-docker.pkg.dev/inc-io-docs-prod/inc-io-docs/inc-io-docs-picker:v0.5.1');
+
+          const dockerCalls = fs.readFileSync(dockerArgsLog, 'utf8');
+          expect(dockerCalls).toContain('./picker');
+        } finally {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+        }
+      });
+    });
+
+    describe('Picker credential validation script behavior (#505)', () => {
+      it('fails fast when PICKER_OAUTH_CLIENT_ID or PICKER_API_KEY is missing, null, or undefined, and passes when valid', () => {
+        const bashBin = findBash();
+        if (!bashBin) return;
+
+        const steps = getDeployWorkflowSteps();
+        const validateStep = steps.find(
+          (s) => s.name === 'Validate Required Picker Credentials'
+        );
+        expect(validateStep).toBeDefined();
+        const script = validateStep!.run!;
+
+        for (const invalidVal of ['', 'null', 'undefined']) {
+          expect(() =>
+            execFileSync(
+              bashBin,
+              ['-c', `export DEPLOY_ENV="dev"; export PICKER_OAUTH_CLIENT_ID="${invalidVal}"; export PICKER_API_KEY="AIzaSyValidKey123";\n${script}`],
+              { cwd: ROOT_DIR, encoding: 'utf8', stdio: 'pipe' }
+            )
+          ).toThrow();
+
+          expect(() =>
+            execFileSync(
+              bashBin,
+              ['-c', `export DEPLOY_ENV="dev"; export PICKER_OAUTH_CLIENT_ID="123-abc.apps.googleusercontent.com"; export PICKER_API_KEY="${invalidVal}";\n${script}`],
+              { cwd: ROOT_DIR, encoding: 'utf8', stdio: 'pipe' }
+            )
+          ).toThrow();
+        }
+
+        expect(() =>
+          execFileSync(
+            bashBin,
+            ['-c', `export DEPLOY_ENV="dev"; export PICKER_OAUTH_CLIENT_ID="123-abc.apps.googleusercontent.com"; export PICKER_API_KEY="AIzaSyValidKey123";\n${script}`],
+            { cwd: ROOT_DIR, encoding: 'utf8', stdio: 'pipe' }
+          )
+        ).not.toThrow();
       });
     });
 
