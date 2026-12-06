@@ -14,6 +14,7 @@ const EXPECTED_REQUIRED_APIS = [
   "gmail.googleapis.com",
   "docs.googleapis.com",
   "sheets.googleapis.com",
+  "picker.googleapis.com",
 ];
 
 function promiseOf<T>(output: pulumi.Output<T>): Promise<T> {
@@ -160,7 +161,7 @@ describe("AppInfrastructure ComponentResource", () => {
 
     // Check Cloud Run Service resource
     const runRes = Object.values(resources).find(
-      (r) => r.type.includes("cloudrunv2/service:Service")
+      (r) => r.type.includes("cloudrunv2/service:Service") && r.inputs.name === "inc-io-docs-dev"
     );
     expect(runRes).toBeDefined();
     expect(runRes?.inputs.location).toBe("us-east4");
@@ -544,6 +545,8 @@ describe("AppInfrastructure ComponentResource", () => {
     expect(devYaml.config["inc-io-docs-infra:serviceName"]).toBe("inc-io-docs-dev");
     expect(devYaml.config["inc-io-docs-infra:invokerName"]).toBe("addon-invoker");
     expect(devYaml.config["inc-io-docs-infra:minInstances"]).toBe(0);
+    expect(devYaml.config["inc-io-docs-infra:pickerServiceName"]).toBe("inc-io-docs-picker-dev");
+    expect(devYaml.config["inc-io-docs-infra:pickerEnv"]).toBe("dev");
 
     // Prod values
     expect(prodYaml.config["gcp:project"]).toBe("inc-io-docs-prod");
@@ -552,6 +555,8 @@ describe("AppInfrastructure ComponentResource", () => {
     expect(prodYaml.config["inc-io-docs-infra:serviceName"]).toBe("inc-io-docs-prod");
     expect(prodYaml.config["inc-io-docs-infra:invokerName"]).toBe("addon-invoker");
     expect(prodYaml.config["inc-io-docs-infra:minInstances"]).toBe(0);
+    expect(prodYaml.config["inc-io-docs-infra:pickerServiceName"]).toBe("inc-io-docs-picker-prod");
+    expect(prodYaml.config["inc-io-docs-infra:pickerEnv"]).toBe("prod");
   });
 
   it("wires minInstances and required non-secret workspaceAddonOauthClientId through the Pulumi entrypoint", async () => {
@@ -572,6 +577,35 @@ describe("AppInfrastructure ComponentResource", () => {
       await expect(import("./index")).rejects.toThrow(/workspaceAddonOauthClientId/);
 
       vi.resetModules();
+      const freshPulumiMissingPickerClientId = await import("@pulumi/pulumi");
+      registerPulumiMocks(freshPulumiMissingPickerClientId.runtime);
+      freshPulumiMissingPickerClientId.runtime.setAllConfig(
+        {
+          "gcp:project": "inc-io-docs-dev",
+          "gcp:region": "us-east4",
+          "inc-io-docs-infra:submittalCoverSheetTemplateId": "mock-submittal-cover-sheet-template-id",
+          "inc-io-docs-infra:workspaceAddonOauthClientId": "1234567890-dev.apps.googleusercontent.com",
+        },
+        ["inc-io-docs-infra:submittalCoverSheetTemplateId"]
+      );
+      await expect(import("./index")).rejects.toThrow(/pickerOauthClientId/);
+
+      vi.resetModules();
+      const freshPulumiMissingPickerApiKey = await import("@pulumi/pulumi");
+      registerPulumiMocks(freshPulumiMissingPickerApiKey.runtime);
+      freshPulumiMissingPickerApiKey.runtime.setAllConfig(
+        {
+          "gcp:project": "inc-io-docs-dev",
+          "gcp:region": "us-east4",
+          "inc-io-docs-infra:submittalCoverSheetTemplateId": "mock-submittal-cover-sheet-template-id",
+          "inc-io-docs-infra:workspaceAddonOauthClientId": "1234567890-dev.apps.googleusercontent.com",
+          "inc-io-docs-infra:pickerOauthClientId": "picker-dev.apps.googleusercontent.com",
+        },
+        ["inc-io-docs-infra:submittalCoverSheetTemplateId"]
+      );
+      await expect(import("./index")).rejects.toThrow(/pickerApiKey/);
+
+      vi.resetModules();
       resources = {};
       const freshPulumiConfigured = await import("@pulumi/pulumi");
       registerPulumiMocks(freshPulumiConfigured.runtime);
@@ -583,10 +617,17 @@ describe("AppInfrastructure ComponentResource", () => {
           "inc-io-docs-infra:serviceName": "inc-io-docs-prod",
           "inc-io-docs-infra:invokerName": "addon-invoker",
           "inc-io-docs-infra:minInstances": "1",
+          "inc-io-docs-infra:pickerServiceName": "inc-io-docs-picker-prod",
+          "inc-io-docs-infra:pickerEnv": "prod",
           "inc-io-docs-infra:submittalCoverSheetTemplateId": "mock-submittal-cover-sheet-template-id",
           "inc-io-docs-infra:workspaceAddonOauthClientId": "9876543210-prod.apps.googleusercontent.com",
+          "inc-io-docs-infra:pickerOauthClientId": "picker-prod.apps.googleusercontent.com",
+          "inc-io-docs-infra:pickerApiKey": "AIzaSyMockProdKey456",
         },
-        ["inc-io-docs-infra:submittalCoverSheetTemplateId"]
+        [
+          "inc-io-docs-infra:submittalCoverSheetTemplateId",
+          "inc-io-docs-infra:pickerApiKey",
+        ]
       );
 
       const entrypoint = await import("./index");
@@ -594,9 +635,13 @@ describe("AppInfrastructure ComponentResource", () => {
         entrypoint.serviceUrl.apply(resolve)
       );
       expect(serviceUrl).toBe("https://inc-io-docs-prod-mock.a.run.app");
+      const pickerUrl = await new Promise<string>((resolve) =>
+        (entrypoint as { pickerUrl: pulumi.Output<string> }).pickerUrl.apply(resolve)
+      );
+      expect(pickerUrl).toBe("https://inc-io-docs-picker-prod-mock.a.run.app");
 
-      const runRes = Object.values(resources).find((r) =>
-        r.type.includes("cloudrunv2/service:Service")
+      const runRes = Object.values(resources).find(
+        (r) => r.type.includes("cloudrunv2/service:Service") && r.inputs.name === "inc-io-docs-prod"
       );
       expect(runRes).toBeDefined();
       type ServiceTemplateShape = {
@@ -612,10 +657,167 @@ describe("AppInfrastructure ComponentResource", () => {
         name: "WORKSPACE_ADDON_OAUTH_CLIENT_ID",
         value: "9876543210-prod.apps.googleusercontent.com",
       });
+
+      const pickerRunRes = Object.values(resources).find(
+        (r) => r.type.includes("cloudrunv2/service:Service") && r.inputs.name === "inc-io-docs-picker-prod"
+      );
+      expect(pickerRunRes).toBeDefined();
+      const rawPickerTemplate = pickerRunRes?.inputs.template as
+        | (ServiceTemplateShape & { value?: ServiceTemplateShape })
+        | undefined;
+      const pickerTemplate = rawPickerTemplate?.value ?? rawPickerTemplate;
+      expect(pickerTemplate?.containers?.[0]?.envs).toEqual(
+        expect.arrayContaining([
+          { name: "PICKER_APP_ID", value: "987654321098" },
+          { name: "PICKER_ENV", value: "prod" },
+          { name: "PICKER_OAUTH_CLIENT_ID", value: "picker-prod.apps.googleusercontent.com" },
+          { name: "PICKER_API_KEY", value: "AIzaSyMockProdKey456" },
+        ])
+      );
     } finally {
       vi.resetModules();
       pulumi.runtime.setAllConfig(previousConfig);
     }
+  });
+
+  it("provisions public static Picker Cloud Run service, auto-derives PICKER_APP_ID, exports pickerUrl, and injects PICKER_URL/PICKER_ENV into private service", async () => {
+    const { AppInfrastructure } = await import("./app-infrastructure");
+
+    const devInfra = new AppInfrastructure("picker-dev", {
+      projectId: "inc-io-docs-dev",
+      region: "us-east4",
+      serviceName: "inc-io-docs-dev",
+      pickerServiceName: "inc-io-docs-picker-dev",
+      pickerEnv: "dev",
+      pickerImage: "us-east4-docker.pkg.dev/inc-io-docs-dev/inc-io-docs/inc-io-docs-picker:latest",
+      pickerOauthClientId: "  picker-client-dev.apps.googleusercontent.com  ",
+      pickerApiKey: pulumi.secret("  AIzaSyMockDevKey123  "),
+    });
+
+    const pickerUrl = await promiseOf(devInfra.pickerUrl);
+    expect(pickerUrl).toBe("https://inc-io-docs-picker-dev-mock.a.run.app");
+
+    const pickerRes = Object.values(resources).find(
+      (r) => r.type.includes("cloudrunv2/service:Service") && r.inputs.name === "inc-io-docs-picker-dev"
+    );
+    expect(pickerRes).toBeDefined();
+    expect(pickerRes?.inputs.location).toBe("us-east4");
+    expect(pickerRes?.inputs.project).toBe("inc-io-docs-dev");
+    expect(pickerRes?.inputs.ingress).toBe("INGRESS_TRAFFIC_ALL");
+    expect(pickerRes?.inputs.invokerIamDisabled).toBe(true);
+
+    const pickerTemplate = await promiseOf(devInfra.pickerService.template);
+    expect(pickerTemplate?.serviceAccount).toBe("addon-runtime@mock-project.iam.gserviceaccount.com");
+    expect(pickerTemplate?.maxInstanceRequestConcurrency).toBe(80);
+    expect(pickerTemplate?.scaling).toEqual({
+      minInstanceCount: 0,
+      maxInstanceCount: 3,
+    });
+    expect(pickerTemplate?.containers?.[0]?.image).toBe(
+      "us-east4-docker.pkg.dev/inc-io-docs-dev/inc-io-docs/inc-io-docs-picker:latest"
+    );
+    expect(pickerTemplate?.containers?.[0]?.resources?.limits).toEqual({
+      memory: "256Mi",
+      cpu: "1",
+    });
+    expect(pickerTemplate?.containers?.[0]?.envs).toEqual(
+      expect.arrayContaining([
+        { name: "PICKER_APP_ID", value: "137115190443" },
+        { name: "PICKER_ENV", value: "dev" },
+        { name: "PICKER_OAUTH_CLIENT_ID", value: "picker-client-dev.apps.googleusercontent.com" },
+        { name: "PICKER_API_KEY", value: "AIzaSyMockDevKey123" },
+      ])
+    );
+
+    const addonTemplate = await promiseOf(devInfra.service.template);
+    expect(addonTemplate?.containers?.[0]?.envs).toEqual(
+      expect.arrayContaining([
+        { name: "PICKER_URL", value: "https://inc-io-docs-picker-dev-mock.a.run.app" },
+        { name: "PICKER_ENV", value: "dev" },
+      ])
+    );
+
+    // Still only 2 ServiceIamMember bindings (none for pickerService)
+    const iamBindings = Object.values(resources).filter(
+      (r) => r.type.includes("ServiceIamMember")
+    );
+    expect(iamBindings).toHaveLength(2);
+
+    // Default pickerServiceName, pickerEnv, and placeholder pickerImage when omitted
+    resources = {};
+    const defaultInfra = new AppInfrastructure("picker-default", {
+      projectId: "inc-io-docs-prod",
+    });
+    const defaultPickerUrl = await promiseOf(defaultInfra.pickerUrl);
+    expect(defaultPickerUrl).toBe("https://picker-default-picker-mock.a.run.app");
+    const defaultPickerTemplate = await promiseOf(defaultInfra.pickerService.template);
+    expect(defaultPickerTemplate?.containers?.[0]?.image).toBe(
+      "us-docker.pkg.dev/cloudrun/container/hello"
+    );
+    expect(defaultPickerTemplate?.containers?.[0]?.envs).toEqual(
+      expect.arrayContaining([
+        { name: "PICKER_APP_ID", value: "987654321098" },
+        { name: "PICKER_ENV", value: "dev" },
+      ])
+    );
+  });
+
+  it("omits optional Picker credentials when undefined and rejects invalid pickerOauthClientId, pickerApiKey, and pickerEnv synchronously and via Output", async () => {
+    const { AppInfrastructure } = await import("./app-infrastructure");
+
+    const omittedInfra = new AppInfrastructure("picker-creds-omitted", {
+      projectId: "inc-io-docs-dev",
+    });
+    const omittedTemplate = await promiseOf(omittedInfra.pickerService.template);
+    const envNames = omittedTemplate?.containers?.[0]?.envs?.map((e) => e.name) ?? [];
+    expect(envNames).not.toContain("PICKER_OAUTH_CLIENT_ID");
+    expect(envNames).not.toContain("PICKER_API_KEY");
+
+    const invalidCases = [
+      { label: "empty", value: "" },
+      { label: "blank", value: "   " },
+      { label: "null-string", value: "null" },
+      { label: "undefined-string", value: "undefined" },
+      { label: "whitespace", value: "value with spaces" },
+    ];
+
+    for (const invalidCase of invalidCases) {
+      expect(() => {
+        new AppInfrastructure(`picker-oauth-invalid-${invalidCase.label}`, {
+          projectId: "inc-io-docs-dev",
+          pickerOauthClientId: invalidCase.value,
+        });
+      }).toThrow(/Invalid pickerOauthClientId/);
+
+      expect(() => {
+        new AppInfrastructure(`picker-apikey-invalid-${invalidCase.label}`, {
+          projectId: "inc-io-docs-dev",
+          pickerApiKey: invalidCase.value,
+        });
+      }).toThrow(/Invalid pickerApiKey/);
+    }
+
+    expect(() => {
+      new AppInfrastructure("picker-env-invalid", {
+        projectId: "inc-io-docs-dev",
+        pickerEnv: "staging" as "dev",
+      });
+    }).toThrow(/Invalid pickerEnv/);
+
+    const asyncValid = new AppInfrastructure("picker-creds-async-valid", {
+      projectId: "inc-io-docs-dev",
+      pickerOauthClientId: pulumi.output("  async-client-id  "),
+      pickerApiKey: pulumi.secret("  async-api-key  "),
+      pickerEnv: pulumi.output("prod" as const),
+    });
+    const asyncPickerTemplate = await promiseOf(asyncValid.pickerService.template);
+    expect(asyncPickerTemplate?.containers?.[0]?.envs).toEqual(
+      expect.arrayContaining([
+        { name: "PICKER_OAUTH_CLIENT_ID", value: "async-client-id" },
+        { name: "PICKER_API_KEY", value: "async-api-key" },
+        { name: "PICKER_ENV", value: "prod" },
+      ])
+    );
   });
 });
 
