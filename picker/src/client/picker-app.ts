@@ -123,6 +123,12 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
     return `${count} file${count === 1 ? '' : 's'} staged. Add more or confirm to save.`;
   }
 
+  function resetIdleState(): void {
+    isBusy = false;
+    ui.setLaunchEnabled(true);
+    ui.setConfirmEnabled(stagedItems.length > 0);
+  }
+
   async function fetchConfig(): Promise<PickerConfig> {
     const res = await fetchFn('/config.json', { cache: 'no-store' });
     if (!res.ok) {
@@ -164,9 +170,7 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
       ui.showDone();
       closeWindow();
     } catch (err) {
-      isBusy = false;
-      ui.setLaunchEnabled(true);
-      ui.setConfirmEnabled(stagedItems.length > 0);
+      resetIdleState();
       pendingAction = 'handoff';
       if (err instanceof DriveApiError && err.status === 401) {
         accessToken = undefined;
@@ -230,19 +234,15 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
       }
       stagedItems = nextItems;
 
-      isBusy = false;
       ui.setStagedItems(stagedItems);
-      ui.setLaunchEnabled(true);
-      ui.setConfirmEnabled(stagedItems.length > 0);
+      resetIdleState();
       ui.setStatus(
         stagedItems.length > 0
           ? formatStagedStatus(stagedItems.length)
           : 'No files selected. Open Google Picker to choose files.',
       );
     } catch (err) {
-      isBusy = false;
-      ui.setLaunchEnabled(true);
-      ui.setConfirmEnabled(stagedItems.length > 0);
+      resetIdleState();
       const message = err instanceof Error ? err.message : 'Failed to stage selected files.';
       ui.showError(message, { canRetry: true });
     }
@@ -255,9 +255,7 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
     const activeConfig = config;
     const pickerApi = getGoogleRuntime()?.picker;
     if (!pickerApi) {
-      isBusy = false;
-      ui.setLaunchEnabled(true);
-      ui.setConfirmEnabled(stagedItems.length > 0);
+      resetIdleState();
       ui.showError('Google Picker API is not available.', { canRetry: true });
       return;
     }
@@ -297,9 +295,7 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
         void sweepExpiredStagingFiles(fetchFn, activeToken, folderId);
       }
     } catch (err) {
-      isBusy = false;
-      ui.setLaunchEnabled(true);
-      ui.setConfirmEnabled(stagedItems.length > 0);
+      resetIdleState();
       if (err instanceof DriveApiError && err.status === 401) {
         accessToken = undefined;
       }
@@ -311,9 +307,7 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
   async function handleTokenResponse(resp: TokenResponse): Promise<void> {
     const oauth2 = getGoogleRuntime()?.accounts?.oauth2;
     if (resp.error || !resp.access_token) {
-      isBusy = false;
-      ui.setLaunchEnabled(true);
-      ui.setConfirmEnabled(stagedItems.length > 0);
+      resetIdleState();
       retryMode = 'auth-consent';
       ui.showError(
         resp.error_description ?? resp.error ?? 'Google authorization did not return an access token.',
@@ -323,9 +317,7 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
     }
 
     if (!oauth2 || !oauth2.hasGrantedAllScopes(resp, DRIVE_FILE_SCOPE)) {
-      isBusy = false;
-      ui.setLaunchEnabled(true);
-      ui.setConfirmEnabled(stagedItems.length > 0);
+      resetIdleState();
       retryMode = 'auth-consent';
       ui.showError(
         'Google Drive file permission is required to upload or select files. Please try again and grant access.',
@@ -374,9 +366,7 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
         prompt: '',
         callback: (resp) => handleTokenResponse(resp),
         error_callback: (err) => {
-          isBusy = false;
-          ui.setLaunchEnabled(true);
-          ui.setConfirmEnabled(stagedItems.length > 0);
+          resetIdleState();
           retryMode = 'auth-popup';
           ui.showError(formatGisError(err), { canRetry: true });
         },
