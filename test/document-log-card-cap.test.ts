@@ -495,8 +495,7 @@ async function injectOnFormChange(
                 [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: [SPACE_NAME] } },
                 [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-arch'] } },
                 SelectEmailMessage: { stringInputs: { value: ['msg-353'] } },
-                SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-                SelectAttachments: { stringInputs: { value: ['part-1'] } },
+                SelectFiles: { stringInputs: { value: ['part-1'] } },
                 [getDocumentInfoWidgetName('section', 'submittal-arch')]: {
                   stringInputs: { value: ['071200'] },
                 },
@@ -560,10 +559,12 @@ function assertFixedSectionsIntact(card: GoogleWorkspaceCard, extraFieldCount: n
 function assertLogSectionPositionedBetweenFileSelectionAndDocData(card: GoogleWorkspaceCard): void {
   const headers = card.sections.map((s) => s.header);
   const fileIdx = headers.indexOf('File Selection');
+  const docTypeIdx = headers.indexOf('Document Type');
   const logIdx = headers.indexOf('Document Log');
   const dataIdx = headers.indexOf('Document Data');
   expect(fileIdx).toBeGreaterThanOrEqual(0);
-  expect(logIdx).toBe(fileIdx + 1);
+  expect(docTypeIdx).toBe(fileIdx + 1);
+  expect(logIdx).toBe(docTypeIdx + 1);
   expect(dataIdx).toBe(logIdx + 1);
 }
 
@@ -580,14 +581,14 @@ describe('Ticket #353 CQRS Integration: Google Workspace 100-Widget Card Cap & O
 
   it('caps at 19 rows + 1 overflow when remainingHistorySlots === 20 with 21 entries (Drive & Gmail), and renders 20 rows with no overflow for 20 entries', async () => {
     const driveApp = await createAppWithCustomFieldCount(63);
-    const gmailApp = await createAppWithCustomFieldCount(60);
+    const gmailApp = await createAppWithCustomFieldCount(61);
 
     const rows21 = buildArchSheetRows(21);
     const rows20 = buildArchSheetRows(20);
 
     for (const [host, app, extraFieldCount] of [
       ['DRIVE', driveApp, 63],
-      ['GMAIL', gmailApp, 60],
+      ['GMAIL', gmailApp, 61],
     ] as const) {
       // 21 entries at remainingHistorySlots === 20 -> 19 newest rows + 1 overflow notice, totalCardWidgets === 100
       mockSingleLogDriveDiscovery();
@@ -644,7 +645,7 @@ describe('Ticket #353 CQRS Integration: Google Workspace 100-Widget Card Cap & O
       assertFixedSectionsIntact(card, 0);
       assertLogSectionPositionedBetweenFileSelectionAndDocData(card);
       expect(totalCardWidgets).toBeLessThanOrEqual(100);
-      expect(totalCardWidgets).toBe(host === 'DRIVE' ? 38 : 41);
+      expect(totalCardWidgets).toBe(host === 'DRIVE' ? 38 : 40);
 
       const logSec = findSection(card, 'Document Log')!;
       expect(logSec.collapsible).toBe(true);
@@ -723,14 +724,14 @@ describe('Ticket #353 CQRS Integration: Google Workspace 100-Widget Card Cap & O
 
   it('omits Document Log section completely when maxWidgets <= 0 (Drive maxWidgets = 0, Gmail maxWidgets = 0, Drive maxWidgets = -1)', async () => {
     const driveZeroApp = await createAppWithCustomFieldCount(85);
-    const gmailZeroApp = await createAppWithCustomFieldCount(82);
+    const gmailZeroApp = await createAppWithCustomFieldCount(83);
     const driveNegApp = await createAppWithCustomFieldCount(86);
 
     const rows = buildArchSheetRows(5);
 
     for (const [host, app, extraFieldCount, expectedTotal] of [
       ['DRIVE', driveZeroApp, 85, 100],
-      ['GMAIL', gmailZeroApp, 82, 100],
+      ['GMAIL', gmailZeroApp, 83, 100],
       ['DRIVE', driveNegApp, 86, 101],
     ] as const) {
       mockSingleLogDriveDiscovery();

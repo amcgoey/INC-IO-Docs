@@ -186,9 +186,6 @@ describe('document.wiring', () => {
           messageId: 'msg-test-123',
           accessToken: 'ya29.gmail-token',
         },
-        formData: {
-          SelectFileSource: 'Email Attachments',
-        },
         sourceFiles: [{ id: 'att-1', name: 'Invoice.pdf', origin: 'gmail-attachment' }],
       };
 

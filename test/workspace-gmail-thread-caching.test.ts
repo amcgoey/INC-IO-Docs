@@ -191,8 +191,7 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
                 SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
                 [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
                 [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-                SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-                SelectAttachments: { stringInputs: { value: ['part-0'] } },
+                SelectFiles: { stringInputs: { value: ['part-0'] } },
                 SaveEmailToPdf: { stringInputs: { value: ['true'] } },
                 [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
                 [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },
@@ -324,7 +323,6 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
               parameters: { action: 'onSpaceTypeChange' },
               formInputs: {
                 SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
-                SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
               },
             },
           },
@@ -378,8 +376,7 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
                 SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
                 [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
                 [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-                SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-                SelectAttachments: { stringInputs: { value: ['part-0'] } },
+                SelectFiles: { stringInputs: { value: ['part-0'] } },
                 SaveEmailToPdf: { stringInputs: { value: ['true'] } },
                 [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
                 [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },
@@ -440,8 +437,8 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
       expect(emailDropdown?.items?.[1].selected).toBe(false);
 
       // Email 1 has 1 attachment (Email1Doc.pdf) checked
-      const attsInitial = fileSecInitial.widgets[2].selectionInput;
-      expect(attsInitial?.name).toBe('SelectAttachments');
+      const attsInitial = fileSecInitial.widgets[1].selectionInput;
+      expect(attsInitial?.name).toBe('SelectFiles');
       expect(attsInitial?.items).toEqual([
         { text: 'Email1Doc.pdf', value: 'part-email-1-att-1', selected: true },
       ]);
@@ -457,12 +454,10 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
             parameters: {
               action: 'onEmailMessageChange',
               previousMessageId: 'msg-email-1',
-              previousAttachments: JSON.stringify(['part-email-1-att-1']),
             },
             formInputs: {
               SelectEmailMessage: { stringInputs: { value: ['msg-email-2'] } },
-              SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-              SelectAttachments: { stringInputs: { value: ['part-email-1-att-1'] } }, // stale input from old email
+              SelectFiles: { stringInputs: { value: ['part-email-1-att-1'] } }, // stale input from old email
               SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
             },
           },
@@ -486,19 +481,16 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
       expect(emailDropdownSwitch?.items?.[1].selected).toBe(true);
 
       // Attachments for msg-email-2 are both checked (stale part-email-1-att-1 was cleansed)
-      const attsSwitch = fileSecSwitch.widgets[2].selectionInput;
-      expect(attsSwitch?.name).toBe('SelectAttachments');
+      const attsSwitch = fileSecSwitch.widgets[1].selectionInput;
+      expect(attsSwitch?.name).toBe('SelectFiles');
       expect(attsSwitch?.items).toEqual([
         { text: 'Email2DocA.pdf', value: 'part-email-2-att-1', selected: true },
         { text: 'Email2DocB.pdf', value: 'part-email-2-att-2', selected: true },
       ]);
 
       // Verify parameters on interactive controls now propagate previousMessageId = msg-email-2
-      const fileSourceParams = fileSecSwitch.widgets[1].selectionInput?.onChangeAction?.parameters;
-      expect(fileSourceParams?.find((p: { key: string }) => p.key === 'previousMessageId')?.value).toBe('msg-email-2');
-      expect(fileSourceParams?.find((p: { key: string }) => p.key === 'previousAttachments')?.value).toBe(
-        JSON.stringify(['part-email-2-att-1', 'part-email-2-att-2'])
-      );
+      const emailMsgParams = fileSecSwitch.widgets[0].selectionInput?.onChangeAction?.parameters;
+      expect(emailMsgParams?.find((p: { key: string }) => p.key === 'previousMessageId')?.value).toBe('msg-email-2');
 
       // Step 3: Trigger onSpaceTypeChange and verify SelectEmailMessage remains msg-email-2
       const resSpaceChange = await ctx.app.server.inject({
@@ -511,13 +503,11 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
             parameters: {
               action: 'onSpaceTypeChange',
               previousMessageId: 'msg-email-2',
-              previousAttachments: JSON.stringify(['part-email-2-att-1', 'part-email-2-att-2']),
             },
             formInputs: {
               SelectEmailMessage: { stringInputs: { value: ['msg-email-2'] } },
               SelectDocumentSpaceType: { stringInputs: { value: ['proposals'] } },
-              SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-              SelectAttachments: { stringInputs: { value: ['part-email-2-att-1'] } }, // user unchecked doc B
+              SelectFiles: { stringInputs: { value: ['part-email-2-att-1'] } }, // user unchecked doc B
             },
           },
           gmail: {
@@ -536,7 +526,7 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
       // SelectEmailMessage is still msg-email-2
       expect(fileSecSpace.widgets[0].selectionInput?.items?.[1].selected).toBe(true);
       // Uncheck of doc B was preserved across space type change (isEmailSwitch was false)
-      expect(fileSecSpace.widgets[2].selectionInput?.items).toEqual([
+      expect(fileSecSpace.widgets[1].selectionInput?.items).toEqual([
         { text: 'Email2DocA.pdf', value: 'part-email-2-att-1', selected: true },
         { text: 'Email2DocB.pdf', value: 'part-email-2-att-2', selected: false },
       ]);
@@ -639,8 +629,7 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
               SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
               [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
               [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-              SelectAttachments: { stringInputs: { value: ['part-email-2-att-1'] } },
+              SelectFiles: { stringInputs: { value: ['part-email-2-att-1'] } },
               SaveEmailToPdf: { stringInputs: { value: ['false'] } },
               [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
               [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },
@@ -708,8 +697,7 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
               SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
               [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
               [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-              SelectAttachments: { stringInputs: { value: [] } },
+              SelectFiles: { stringInputs: { value: [] } },
               SaveEmailToPdf: { stringInputs: { value: ['true'] } },
               [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
               [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },
@@ -796,8 +784,7 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
               SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
               [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
               [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-              SelectAttachments: { stringInputs: { value: ['part-email-2-att-1'] } },
+              SelectFiles: { stringInputs: { value: ['part-email-2-att-1'] } },
               SaveEmailToPdf: { stringInputs: { value: ['true'] } },
               [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
               [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },
@@ -917,8 +904,7 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
               SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
               [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
               [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-              SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-              SelectAttachments: { stringInputs: { value: ['part-email-2-att-1'] } },
+              SelectFiles: { stringInputs: { value: ['part-email-2-att-1'] } },
               SaveEmailToPdf: { stringInputs: { value: ['true'] } },
             },
           },
@@ -950,15 +936,15 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
       expect(emailDropdown?.items?.find((item) => item.value === 'msg-email-1')?.selected).toBe(true);
       expect(emailDropdown?.items?.find((item) => item.value === 'msg-email-2')?.selected).toBe(false);
 
-      // Widget 2: Attachments checkbox group contains msg-email-1's attachment (Email1Doc.pdf) with selected: true
-      const attGroup = fileSelectionSection?.widgets[2]?.selectionInput;
-      expect(attGroup?.name).toBe('SelectAttachments');
+      // Widget 1: Attachments checkbox group contains msg-email-1's attachment (Email1Doc.pdf) with selected: true
+      const attGroup = fileSelectionSection?.widgets[1]?.selectionInput;
+      expect(attGroup?.name).toBe('SelectFiles');
       expect(attGroup?.items).toEqual([
         { text: 'Email1Doc.pdf', value: 'part-email-1-att-1', selected: true },
       ]);
 
-      // Widget 3: SaveEmailToPdf switch is reset to false
-      const savePdfSwitch = fileSelectionSection?.widgets[3]?.selectionInput;
+      // Widget 2: SaveEmailToPdf switch is reset to false
+      const savePdfSwitch = fileSelectionSection?.widgets[2]?.selectionInput;
       expect(savePdfSwitch?.name).toBe('SaveEmailToPdf');
       expect(savePdfSwitch?.items?.[0]?.selected).toBe(false);
     });
@@ -1131,8 +1117,7 @@ describe('Workspace Gmail Thread Switching & Caching Integration', () => {
                 SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
                 [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: ['Active Projects'] } },
                 [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
-                SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-                SelectAttachments: { stringInputs: { value: ['part-c2'] } },
+                SelectFiles: { stringInputs: { value: ['part-c2'] } },
                 SaveEmailToPdf: { stringInputs: { value: ['false'] } },
                 [getDocumentInfoWidgetName('contact', 'communication-project')]: { stringInputs: { value: ['Acme Corp'] } },
                 [getDocumentInfoWidgetName('date', 'communication-project')]: { stringInputs: { value: ['260920'] } },

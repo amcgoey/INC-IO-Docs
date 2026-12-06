@@ -226,8 +226,8 @@ describe('E2E Tracer Bullet: DriveDocumentProcessCard', () => {
     expect(pushCard.sections[0].widgets[0].textParagraph?.text).toContain('Date format must be yyMMdd');
 
     // All other blocks remain present
-    expect(pushCard.sections[1].header).toBe('Document Type');
-    expect(pushCard.sections[2].header).toBe('File Selection');
+    expect(pushCard.sections[1].header).toBe('File Selection');
+    expect(pushCard.sections[2].header).toBe('Document Type');
     expect(pushCard.sections[3].header).toBe('Document Data');
     expect(pushCard.sections[4].header).toBe('Admin');
   });

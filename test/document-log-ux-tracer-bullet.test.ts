@@ -726,10 +726,12 @@ describe('Ticket #349 Tracer Bullet: UiContextQueryPort, Mid-Card Document Log S
     for (const card of [driveCard, gmailCard]) {
       const headers = card.sections.map((s) => s.header);
       const fileSelIdx = headers.indexOf('File Selection');
+      const docTypeIdx = headers.indexOf('Document Type');
       const docLogIdx = headers.indexOf('Document Log');
       const docDataIdx = headers.indexOf('Document Data');
       expect(fileSelIdx).toBeGreaterThanOrEqual(0);
-      expect(docLogIdx).toBe(fileSelIdx + 1);
+      expect(docTypeIdx).toBe(fileSelIdx + 1);
+      expect(docLogIdx).toBe(docTypeIdx + 1);
       expect(docDataIdx).toBe(docLogIdx + 1);
 
       const logSection = findSection(card, 'Document Log')!;
@@ -860,8 +862,7 @@ describe('Ticket #349 Tracer Bullet: UiContextQueryPort, Mid-Card Document Log S
             SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
             [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: [rawSpaceName] } },
             [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-arch'] } },
-            SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-            SelectAttachments: { stringInputs: { value: ['part-arch-1'] } },
+            SelectFiles: { stringInputs: { value: ['part-arch-1'] } },
             SaveEmailToPdf: { stringInputs: { value: ['false'] } },
             [getDocumentInfoWidgetName('section', 'submittal-arch')]: { stringInputs: { value: ['071200'] } },
             [getDocumentInfoWidgetName('number', 'submittal-arch')]: { stringInputs: { value: ['001'] } },
@@ -954,8 +955,7 @@ describe('Ticket #349 Tracer Bullet: UiContextQueryPort, Mid-Card Document Log S
             SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
             [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: [spaceName] } },
             [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-arch'] } },
-            SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-            SelectAttachments: { stringInputs: { value: ['part-arch-1'] } },
+            SelectFiles: { stringInputs: { value: ['part-arch-1'] } },
             SaveEmailToPdf: { stringInputs: { value: ['false'] } },
             [getDocumentInfoWidgetName('section', 'submittal-arch')]: { stringInputs: { value: ['071200'] } },
             [getDocumentInfoWidgetName('number', 'submittal-arch')]: { stringInputs: { value: ['001'] } },
@@ -1307,8 +1307,7 @@ describe('Ticket #349 Tracer Bullet: UiContextQueryPort, Mid-Card Document Log S
             SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
             [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: [rawSpaceName] } },
             [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-arch'] } },
-            SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-            SelectAttachments: { stringInputs: { value: ['part-arch-1'] } },
+            SelectFiles: { stringInputs: { value: ['part-arch-1'] } },
             SaveEmailToPdf: { stringInputs: { value: ['false'] } },
             [getDocumentInfoWidgetName('section', 'submittal-arch')]: { stringInputs: { value: ['071200'] } },
             [getDocumentInfoWidgetName('number', 'submittal-arch')]: { stringInputs: { value: ['001'] } },

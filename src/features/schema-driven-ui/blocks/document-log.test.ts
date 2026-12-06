@@ -153,8 +153,7 @@ describe('Document Log Block', () => {
     ).toBe(false);
 
     const actionParameters = {
-      previousAttachments: '["att-1"]',
-      previousDriveUrl: 'https://drive.google.com/file/d/123/view',
+      previousSpaceId: 'space-1',
     };
     const withParamsSection = buildDocumentLogSection(context, { actionParameters });
     expect(withParamsSection).toBeDefined();

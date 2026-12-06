@@ -101,19 +101,18 @@ describe('Anti-Corruption Wiring Integration', () => {
     // Section 1: Status message (validation errors)
     expect(pushCard.sections[0].widgets[0].textParagraph?.text).toContain('Title cannot be empty');
 
-    // Section 2: Document type selection
-    expect(pushCard.sections[1].header).toBe('Document Type');
-    expect(pushCard.sections[1].widgets[0].selectionInput?.name).toBe('SelectDocumentSpaceType');
-    expect(pushCard.sections[1].widgets[1].textInput?.name).toBe(getDocumentSpaceWidgetName('legal'));
-    expect(pushCard.sections[1].widgets[1].textInput?.initialSuggestions).toEqual({
+    // Section 2: File selection
+    expect(pushCard.sections[1].header).toBe('File Selection');
+    expect(pushCard.sections[1].collapsible).toBe(false);
+
+    // Section 3: Document type selection
+    expect(pushCard.sections[2].header).toBe('Document Type');
+    expect(pushCard.sections[2].widgets[0].selectionInput?.name).toBe('SelectDocumentSpaceType');
+    expect(pushCard.sections[2].widgets[1].textInput?.name).toBe(getDocumentSpaceWidgetName('legal'));
+    expect(pushCard.sections[2].widgets[1].textInput?.initialSuggestions).toEqual({
       items: [{ text: 'Corp Contracts' }],
     });
-    expect(pushCard.sections[1].widgets[2].selectionInput?.name).toBe(getDocumentTypeWidgetName('legal'));
-
-
-    // Section 3: File selection
-    expect(pushCard.sections[2].header).toBe('File Selection');
-    expect(pushCard.sections[2].collapsible).toBe(true);
+    expect(pushCard.sections[2].widgets[2].selectionInput?.name).toBe(getDocumentTypeWidgetName('legal'));
 
     // Section 4: Document data
     expect(pushCard.sections[3].header).toBe('Document Data');
