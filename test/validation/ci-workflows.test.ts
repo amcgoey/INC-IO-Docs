@@ -467,10 +467,16 @@ describe('CI/CD & Release Workflow Contract Validation', () => {
             homepageTrigger: {
               runFunction: 'https://service-abc.a.run.app/workspace/homepage',
             },
+            openLinkUrlPrefixes: ['https://picker-abc.a.run.app/'],
           },
         },
       };
       expect(Value.Check(WorkspaceAddonDeploymentDescriptorSchema, validAddon)).toBe(true);
+      expect(
+        Value.Check(WorkspaceAddonDeploymentDescriptorSchema, {
+          addOns: { common: { openLinkUrlPrefixes: [123] } },
+        })
+      ).toBe(false);
       expect(Value.Check(WorkspaceAddonDeploymentDescriptorSchema, 'not-an-object')).toBe(false);
 
       // Check 4: Workspace Card response validation (action navigation or renderActions)
