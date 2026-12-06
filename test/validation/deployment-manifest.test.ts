@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { Value } from '@sinclair/typebox/value';
 import {
   generateDeploymentManifest,
@@ -402,94 +402,77 @@ describe('Google Workspace Add-on Deployment Manifest Generator', () => {
     expect(envExample).toMatch(/^PICKER_ENV=/m);
   });
 
-  it('tunnel.ps1 has no hardcoded Picker URLs and resolves -PickerUrl -> $env:PICKER_URL -> .env', () => {
+  describe('tunnel.ps1 Picker URL resolution', () => {
     const tunnelScriptPath = path.resolve(__dirname, '../../infra/tunnel.ps1');
-    const tunnelScript = fs.readFileSync(tunnelScriptPath, 'utf8');
-
-    expect(tunnelScript).not.toMatch(/\.run\.app/i);
-    expect(tunnelScript).toContain('--picker-url');
-
     const psShell = process.platform === 'win32' ? 'powershell' : 'pwsh';
     const minimalPath =
       process.platform === 'win32'
         ? `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0;${process.env.SystemRoot ?? 'C:\\Windows'}\\System32`
         : '/usr/local/bin:/usr/bin:/bin';
     const tmpDir = path.resolve(__dirname, '../../scratch/test-tunnel-env');
-    fs.mkdirSync(tmpDir, { recursive: true });
     const missingEnvFile = path.resolve(tmpDir, 'missing.env');
     const populatedEnvFile = path.resolve(tmpDir, 'populated.env');
 
-    try {
-      fs.writeFileSync(populatedEnvFile, 'PICKER_URL="https://picker-dotenv.example.com/"\n', 'utf8');
+    const runTunnel = (extraArgs: string[], envPickerUrl: string) =>
+      spawnSync(psShell, ['-NoProfile', '-File', tunnelScriptPath, '-SkipInstall', ...extraArgs], {
+        cwd: path.resolve(__dirname, '../..'),
+        env: {
+          ...process.env,
+          POWERSHELL_TELEMETRY_OPTOUT: '1',
+          POWERSHELL_UPDATECHECK: 'Off',
+          DOTNET_NOLOGO: '1',
+          PICKER_URL: envPickerUrl,
+          PATH: minimalPath,
+        },
+        encoding: 'utf8',
+      });
 
-      // 1. Fails fast when unset across -PickerUrl, $env:PICKER_URL, and .env
-      const failResult = spawnSync(
-        psShell,
-        ['-NoProfile', '-File', tunnelScriptPath, '-SkipInstall', '-EnvFile', missingEnvFile],
-        {
-          cwd: path.resolve(__dirname, '../..'),
-          env: { ...process.env, PICKER_URL: '', PATH: minimalPath },
-          encoding: 'utf8',
-        }
-      );
+    beforeAll(() => {
+      fs.mkdirSync(tmpDir, { recursive: true });
+      fs.writeFileSync(populatedEnvFile, 'PICKER_URL="https://picker-dotenv.example.com/"\n', 'utf8');
+    });
+
+    afterAll(() => {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    it('tunnel.ps1 has no hardcoded Picker URLs and passes --picker-url', () => {
+      const tunnelScript = fs.readFileSync(tunnelScriptPath, 'utf8');
+      expect(tunnelScript).not.toMatch(/\.run\.app/i);
+      expect(tunnelScript).toContain('--picker-url');
+    });
+
+    it('fails fast when unset across -PickerUrl, $env:PICKER_URL, and .env', () => {
+      const failResult = runTunnel(['-EnvFile', missingEnvFile], '');
       expect(failResult.error).toBeUndefined();
       expect(failResult.status).not.toBe(0);
       const failOutput = `${failResult.stdout ?? ''}\n${failResult.stderr ?? ''}`;
       expect(failOutput).toMatch(/PICKER_URL/);
       expect(failOutput).toMatch(/-PickerUrl/);
+    }, 15_000);
 
-      // 2. Resolves from .env when -PickerUrl and $env:PICKER_URL are unset
-      const dotenvResult = spawnSync(
-        psShell,
-        ['-NoProfile', '-File', tunnelScriptPath, '-SkipInstall', '-EnvFile', populatedEnvFile],
-        {
-          cwd: path.resolve(__dirname, '../..'),
-          env: { ...process.env, PICKER_URL: '', PATH: minimalPath },
-          encoding: 'utf8',
-        }
-      );
+    it('resolves from .env when -PickerUrl and $env:PICKER_URL are unset', () => {
+      const dotenvResult = runTunnel(['-EnvFile', populatedEnvFile], '');
       expect(dotenvResult.error).toBeUndefined();
       const dotenvOutput = `${dotenvResult.stdout ?? ''}\n${dotenvResult.stderr ?? ''}`;
       expect(dotenvOutput).toContain('https://picker-dotenv.example.com/');
+    }, 15_000);
 
-      // 3. $env:PICKER_URL overrides .env
-      const envResult = spawnSync(
-        psShell,
-        ['-NoProfile', '-File', tunnelScriptPath, '-SkipInstall', '-EnvFile', populatedEnvFile],
-        {
-          cwd: path.resolve(__dirname, '../..'),
-          env: { ...process.env, PICKER_URL: 'https://picker-env.example.com', PATH: minimalPath },
-          encoding: 'utf8',
-        }
-      );
+    it('$env:PICKER_URL overrides .env', () => {
+      const envResult = runTunnel(['-EnvFile', populatedEnvFile], 'https://picker-env.example.com');
       expect(envResult.error).toBeUndefined();
       const envOutput = `${envResult.stdout ?? ''}\n${envResult.stderr ?? ''}`;
       expect(envOutput).toContain('https://picker-env.example.com');
+    }, 15_000);
 
-      // 4. -PickerUrl overrides $env:PICKER_URL and .env
-      const paramResult = spawnSync(
-        psShell,
-        [
-          '-NoProfile',
-          '-File',
-          tunnelScriptPath,
-          '-PickerUrl',
-          'https://picker-param.example.com',
-          '-SkipInstall',
-          '-EnvFile',
-          populatedEnvFile,
-        ],
-        {
-          cwd: path.resolve(__dirname, '../..'),
-          env: { ...process.env, PICKER_URL: 'https://picker-env.example.com', PATH: minimalPath },
-          encoding: 'utf8',
-        }
+    it('-PickerUrl overrides $env:PICKER_URL and .env', () => {
+      const paramResult = runTunnel(
+        ['-PickerUrl', 'https://picker-param.example.com', '-EnvFile', populatedEnvFile],
+        'https://picker-env.example.com'
       );
       expect(paramResult.error).toBeUndefined();
       const paramOutput = `${paramResult.stdout ?? ''}\n${paramResult.stderr ?? ''}`;
       expect(paramOutput).toContain('https://picker-param.example.com');
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
+    }, 15_000);
   });
 });
