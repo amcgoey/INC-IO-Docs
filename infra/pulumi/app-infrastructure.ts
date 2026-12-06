@@ -19,7 +19,7 @@ function isValidMinInstances(value: number): boolean {
   return Number.isInteger(value) && value >= 0;
 }
 
-function isValidWorkspaceAddonOauthClientId(value: string): boolean {
+function isValidNonBlankToken(value: string): boolean {
   const trimmed = value.trim();
   if (!trimmed) {
     return false;
@@ -29,6 +29,10 @@ function isValidWorkspaceAddonOauthClientId(value: string): boolean {
     return false;
   }
   return !/\s/.test(trimmed);
+}
+
+function isValidPickerEnv(value: string): value is "dev" | "prod" {
+  return value === "dev" || value === "prod";
 }
 
 export interface AppInfrastructureArgs {
@@ -93,10 +97,40 @@ export interface AppInfrastructureArgs {
    * Injected as WORKSPACE_ADDON_OAUTH_CLIENT_ID on Cloud Run when configured.
    */
   workspaceAddonOauthClientId?: pulumi.Input<string | undefined>;
+
+  /**
+   * Cloud Run service name for the public static Picker service.
+   * Defaults to `${name}-picker`.
+   */
+  pickerServiceName?: pulumi.Input<string>;
+
+  /**
+   * Deployment environment for the Picker service ('dev' | 'prod'). Defaults to 'dev'.
+   */
+  pickerEnv?: pulumi.Input<"dev" | "prod">;
+
+  /**
+   * Container image for the public static Picker Cloud Run service.
+   * Defaults to a standard placeholder image for component unit tests.
+   */
+  pickerImage?: pulumi.Input<string>;
+
+  /**
+   * OAuth 2.0 Client ID for the browser Picker client.
+   * Injected as PICKER_OAUTH_CLIENT_ID on the Picker Cloud Run service when configured.
+   */
+  pickerOauthClientId?: pulumi.Input<string | undefined>;
+
+  /**
+   * Google Picker API key for the browser Picker client.
+   * Injected as PICKER_API_KEY on the Picker Cloud Run service when configured.
+   */
+  pickerApiKey?: pulumi.Input<string | undefined>;
 }
 
 export class AppInfrastructure extends pulumi.ComponentResource {
   public readonly repository: gcp.artifactregistry.Repository;
+  public readonly pickerService: gcp.cloudrunv2.Service;
   public readonly service: gcp.cloudrunv2.Service;
   public readonly invokerServiceAccount: gcp.serviceaccount.Account;
   public readonly runtimeServiceAccount: gcp.serviceaccount.Account;
@@ -105,6 +139,7 @@ export class AppInfrastructure extends pulumi.ComponentResource {
 
   public readonly repositoryUrl: pulumi.Output<string>;
   public readonly serviceUrl: pulumi.Output<string>;
+  public readonly pickerUrl: pulumi.Output<string>;
   public readonly invokerServiceAccountEmail: pulumi.Output<string>;
 
   constructor(name: string, args: AppInfrastructureArgs = {}, opts?: pulumi.ComponentResourceOptions) {
@@ -122,6 +157,9 @@ export class AppInfrastructure extends pulumi.ComponentResource {
     const image = args.image ?? "us-docker.pkg.dev/cloudrun/container/hello";
     const maxInstanceRequestConcurrency = args.maxInstanceRequestConcurrency ?? 4;
     const minInstances = args.minInstances ?? 0;
+    const pickerServiceName = args.pickerServiceName ?? `${name}-picker`;
+    const pickerEnvInput = args.pickerEnv ?? "dev";
+    const pickerImage = args.pickerImage ?? "us-docker.pkg.dev/cloudrun/container/hello";
 
     if (typeof args.minInstances === "number" && !isValidMinInstances(args.minInstances)) {
       throw new Error("Invalid minInstances: must be a non-negative integer.");
@@ -136,12 +174,39 @@ export class AppInfrastructure extends pulumi.ComponentResource {
     }
 
     if (typeof args.workspaceAddonOauthClientId === "string") {
-      if (!isValidWorkspaceAddonOauthClientId(args.workspaceAddonOauthClientId)) {
+      if (!isValidNonBlankToken(args.workspaceAddonOauthClientId)) {
         throw new Error(
           "Invalid workspaceAddonOauthClientId: must be a non-empty OAuth client ID (not null/undefined)."
         );
       }
     }
+
+    if (typeof args.pickerEnv === "string" && !isValidPickerEnv(args.pickerEnv)) {
+      throw new Error("Invalid pickerEnv: must be 'dev' or 'prod'.");
+    }
+
+    if (typeof args.pickerOauthClientId === "string") {
+      if (!isValidNonBlankToken(args.pickerOauthClientId)) {
+        throw new Error(
+          "Invalid pickerOauthClientId: must be a non-empty OAuth client ID (not null/undefined)."
+        );
+      }
+    }
+
+    if (typeof args.pickerApiKey === "string") {
+      if (!isValidNonBlankToken(args.pickerApiKey)) {
+        throw new Error(
+          "Invalid pickerApiKey: must be a non-empty API key (not null/undefined)."
+        );
+      }
+    }
+
+    const validatedPickerEnv = pulumi.output(pickerEnvInput).apply((env) => {
+      if (!isValidPickerEnv(env)) {
+        throw new Error("Invalid pickerEnv: must be 'dev' or 'prod'.");
+      }
+      return env;
+    });
 
     // 1. Enable required GCP APIs
     const requiredApis = [
@@ -154,6 +219,7 @@ export class AppInfrastructure extends pulumi.ComponentResource {
       "gmail.googleapis.com",
       "docs.googleapis.com",
       "sheets.googleapis.com",
+      "picker.googleapis.com",
     ];
 
     const enabledApis = requiredApis.map(
@@ -204,7 +270,92 @@ export class AppInfrastructure extends pulumi.ComponentResource {
       { parent: this }
     );
 
-    // 5. Private Cloud Run Service (IAM-protected)
+    // 5. Dynamic Project Number Resolution (evaluated before Picker and Addon services)
+    const project = gcp.organizations.getProjectOutput(
+      { projectId },
+      { parent: this, dependsOn: enabledApis }
+    );
+
+    // 6. Public Static Picker Cloud Run Service (unauthenticated static assets)
+    const pickerService = new gcp.cloudrunv2.Service(
+      `${name}-picker-service`,
+      {
+        name: pickerServiceName,
+        location: region,
+        project: projectId,
+        ingress: "INGRESS_TRAFFIC_ALL",
+        invokerIamDisabled: true,
+        template: {
+          serviceAccount: runtimeServiceAccount.email,
+          maxInstanceRequestConcurrency: 80,
+          scaling: {
+            minInstanceCount: 0,
+            maxInstanceCount: 3,
+          },
+          containers: [
+            {
+              image: pickerImage,
+              ports: {
+                containerPort: 8080,
+              },
+              resources: {
+                limits: {
+                  memory: "256Mi",
+                  cpu: "1",
+                },
+              },
+              envs: pulumi
+                .all([
+                  project.number,
+                  validatedPickerEnv,
+                  pulumi.output(args.pickerOauthClientId),
+                  pulumi.output(args.pickerApiKey),
+                ])
+                .apply(([projectNumber, pickerEnv, pickerOauthClientId, pickerApiKey]) => {
+                  const pickerEnvs = [
+                    {
+                      name: "PICKER_APP_ID",
+                      value: projectNumber,
+                    },
+                    {
+                      name: "PICKER_ENV",
+                      value: pickerEnv,
+                    },
+                  ];
+                  if (pickerOauthClientId !== undefined) {
+                    const normalizedClientId = pickerOauthClientId.trim();
+                    if (!isValidNonBlankToken(normalizedClientId)) {
+                      throw new Error(
+                        "Invalid pickerOauthClientId: must be a non-empty OAuth client ID (not null/undefined)."
+                      );
+                    }
+                    pickerEnvs.push({
+                      name: "PICKER_OAUTH_CLIENT_ID",
+                      value: normalizedClientId,
+                    });
+                  }
+                  if (pickerApiKey !== undefined) {
+                    const normalizedApiKey = pickerApiKey.trim();
+                    if (!isValidNonBlankToken(normalizedApiKey)) {
+                      throw new Error(
+                        "Invalid pickerApiKey: must be a non-empty API key (not null/undefined)."
+                      );
+                    }
+                    pickerEnvs.push({
+                      name: "PICKER_API_KEY",
+                      value: normalizedApiKey,
+                    });
+                  }
+                  return pickerEnvs;
+                }),
+            },
+          ],
+        },
+      },
+      { parent: this, dependsOn: enabledApis }
+    );
+
+    // 7. Private Cloud Run Service (IAM-protected)
     const service = new gcp.cloudrunv2.Service(
       `${name}-service`,
       {
@@ -239,8 +390,10 @@ export class AppInfrastructure extends pulumi.ComponentResource {
                 .all([
                   pulumi.output(args.submittalCoverSheetTemplateId),
                   pulumi.output(args.workspaceAddonOauthClientId),
+                  pickerService.uri,
+                  validatedPickerEnv,
                 ])
-                .apply(([templateId, oauthClientId]) => {
+                .apply(([templateId, oauthClientId, pickerUrl, pickerEnv]) => {
                   const baseEnvs = [
                     {
                       name: "NODE_ENV",
@@ -253,6 +406,14 @@ export class AppInfrastructure extends pulumi.ComponentResource {
                     {
                       name: "SKIP_SPACE_VALIDATION",
                       value: "true",
+                    },
+                    {
+                      name: "PICKER_URL",
+                      value: pickerUrl,
+                    },
+                    {
+                      name: "PICKER_ENV",
+                      value: pickerEnv,
                     },
                   ];
                   if (templateId !== undefined) {
@@ -269,7 +430,7 @@ export class AppInfrastructure extends pulumi.ComponentResource {
                   }
                   if (oauthClientId !== undefined) {
                     const normalizedOauthClientId = oauthClientId.trim();
-                    if (!isValidWorkspaceAddonOauthClientId(normalizedOauthClientId)) {
+                    if (!isValidNonBlankToken(normalizedOauthClientId)) {
                       throw new Error(
                         "Invalid workspaceAddonOauthClientId: must be a non-empty OAuth client ID (not null/undefined)."
                       );
@@ -288,7 +449,7 @@ export class AppInfrastructure extends pulumi.ComponentResource {
       { parent: this, dependsOn: enabledApis }
     );
 
-    // 6. Dedicated IAM Binding: Grant roles/run.invoker to the invoker Service Account ONLY
+    // 8. Dedicated IAM Binding: Grant roles/run.invoker to the invoker Service Account ONLY
     const invokerIamMember = new gcp.cloudrunv2.ServiceIamMember(
       `${name}-invoker-iam`,
       {
@@ -301,7 +462,7 @@ export class AppInfrastructure extends pulumi.ComponentResource {
       { parent: this }
     );
 
-    // 7. Workspace Add-ons Service Identity & Dynamic Project Number Resolution
+    // 9. Workspace Add-ons Service Identity
     const workspaceServiceIdentity = new gcp.projects.ServiceIdentity(
       `${name}-workspace-sa-identity`,
       {
@@ -311,12 +472,7 @@ export class AppInfrastructure extends pulumi.ComponentResource {
       { parent: this, dependsOn: enabledApis }
     );
 
-    const project = gcp.organizations.getProjectOutput(
-      { projectId },
-      { parent: this, dependsOn: enabledApis }
-    );
-
-    // 8. Grant roles/run.invoker to the Google Workspace Add-ons system service agent
+    // 10. Grant roles/run.invoker to the Google Workspace Add-ons system service agent
     const workspaceIamMember = new gcp.cloudrunv2.ServiceIamMember(
       `${name}-workspace-iam`,
       {
@@ -330,6 +486,7 @@ export class AppInfrastructure extends pulumi.ComponentResource {
     );
 
     this.repository = repository;
+    this.pickerService = pickerService;
     this.service = service;
     this.invokerServiceAccount = invokerServiceAccount;
     this.runtimeServiceAccount = runtimeServiceAccount;
@@ -338,11 +495,13 @@ export class AppInfrastructure extends pulumi.ComponentResource {
 
     this.repositoryUrl = pulumi.interpolate`${region}-docker.pkg.dev/${projectId}/${repository.repositoryId}`;
     this.serviceUrl = service.uri;
+    this.pickerUrl = pickerService.uri;
     this.invokerServiceAccountEmail = invokerServiceAccount.email;
 
     this.registerOutputs({
       repositoryUrl: this.repositoryUrl,
       serviceUrl: this.serviceUrl,
+      pickerUrl: this.pickerUrl,
       invokerServiceAccountEmail: this.invokerServiceAccountEmail,
     });
   }

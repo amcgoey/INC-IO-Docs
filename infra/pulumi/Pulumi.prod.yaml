@@ -5,4 +5,6 @@ config:
   inc-io-docs-infra:serviceName: inc-io-docs-prod
   inc-io-docs-infra:invokerName: addon-invoker
   inc-io-docs-infra:minInstances: 0
+  inc-io-docs-infra:pickerServiceName: inc-io-docs-picker-prod
+  inc-io-docs-infra:pickerEnv: prod
 encryptionsalt: v1:W9yjvo9jn6Q=:v1:qgHhNLfHXut5Xz9i:O57gDOOfQBTsQl7NPwDWw5I0EUFMEw==
