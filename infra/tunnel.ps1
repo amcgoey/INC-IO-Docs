@@ -19,6 +19,13 @@
 .PARAMETER TemplatePath
     Path to deployment.template.json. Default is "$PSScriptRoot/deployment.template.json".
 
+.PARAMETER PickerUrl
+    Optional HTTPS origin URL of the Picker static service. Resolution order:
+    -PickerUrl -> $env:PICKER_URL -> repo-root .env (PICKER_URL=...).
+
+.PARAMETER EnvFile
+    Optional path to a .env file for resolving PICKER_URL. Default is repo-root ".env".
+
 .PARAMETER DeploymentId
     Optional GCP Workspace Add-on deployment ID. Default is "inc-io-docs".
 
@@ -39,6 +46,8 @@ param (
     [string]$AuthToken = "",
     [string]$ManifestPath = "$PSScriptRoot/deployment.json",
     [string]$TemplatePath = "$PSScriptRoot/deployment.template.json",
+    [string]$PickerUrl = "",
+    [string]$EnvFile = (Join-Path (Split-Path -Parent $PSScriptRoot) ".env"),
     [string]$DeploymentId = "",
     [string]$ProjectId = $env:PROJECT_ID,
     [switch]$AutoDeploy,
@@ -79,12 +88,56 @@ function Get-ActiveHttpsTunnel {
     return ""
 }
 
+function Resolve-PickerUrl {
+    param(
+        [string]$ExplicitPickerUrl,
+        [string]$EnvVarPickerUrl,
+        [string]$DotEnvPath
+    )
+
+    if ($ExplicitPickerUrl -and $ExplicitPickerUrl.Trim()) {
+        return $ExplicitPickerUrl.Trim()
+    }
+    if ($EnvVarPickerUrl -and $EnvVarPickerUrl.Trim()) {
+        return $EnvVarPickerUrl.Trim()
+    }
+    if ($DotEnvPath -and (Test-Path -LiteralPath $DotEnvPath)) {
+        foreach ($line in (Get-Content -LiteralPath $DotEnvPath)) {
+            if ($line -match '^\s*(?:#|$)') {
+                continue
+            }
+            if ($line -match '^\s*(?:export\s+)?PICKER_URL\s*=\s*(.+?)\s*$') {
+                $val = $Matches[1].Trim()
+                if (($val.StartsWith('"') -and $val.EndsWith('"') -and $val.Length -ge 2) -or
+                    ($val.StartsWith("'") -and $val.EndsWith("'") -and $val.Length -ge 2)) {
+                    $val = $val.Substring(1, $val.Length - 2).Trim()
+                }
+                if ($val) {
+                    return $val
+                }
+            }
+        }
+    }
+    return ""
+}
+
+$resolvedPickerUrl = Resolve-PickerUrl -ExplicitPickerUrl $PickerUrl -EnvVarPickerUrl $env:PICKER_URL -DotEnvPath $EnvFile
+if (-not $resolvedPickerUrl) {
+    Write-Host "ERROR: Picker URL is not configured." -ForegroundColor Red
+    Write-Host "Set PICKER_URL using one of:" -ForegroundColor Yellow
+    Write-Host "  1. Pass -PickerUrl https://<your-picker-origin> to infra/tunnel.ps1" -ForegroundColor White
+    Write-Host "  2. Set `$env:PICKER_URL in your shell session" -ForegroundColor White
+    Write-Host "  3. Add PICKER_URL=https://<your-picker-origin> to your repo-root .env file (see .env.example)" -ForegroundColor White
+    exit 1
+}
+
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host " INC-IO Docs: Workspace Add-on Tunnel & Dev Helper" -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "Target Port:   $Port"
 Write-Host "Manifest Path: $ManifestPath"
 Write-Host "Template Path: $TemplatePath"
+Write-Host "Picker URL:    $resolvedPickerUrl"
 if ($ProjectId) { Write-Host "GCP Project:   $ProjectId" }
 if ($DeploymentId) { Write-Host "Deployment ID: $DeploymentId" }
 Write-Host "=========================================================="
@@ -163,7 +216,7 @@ Write-Host "Active HTTPS Tunnel: $publicHttpsUrl" -ForegroundColor Green
 # 4. Generate deployment manifest
 Write-Host "Generating manifest at '$ManifestPath'..." -ForegroundColor Cyan
 
-npm run generate:manifest -- --service-url "$publicHttpsUrl" --environment dev --template "$TemplatePath" --output "$ManifestPath"
+npm run generate:manifest -- --service-url "$publicHttpsUrl" --picker-url "$resolvedPickerUrl" --environment dev --template "$TemplatePath" --output "$ManifestPath"
 Assert-Success "Failed to generate deployment manifest."
 
 $homepageUrl = "$publicHttpsUrl/workspace/homepage"
