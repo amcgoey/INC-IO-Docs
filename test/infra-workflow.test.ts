@@ -539,7 +539,7 @@ ${buildStep!.run!}
           const prodEnv = fs.readFileSync(githubEnvProd, 'utf8');
           expect(prodEnv).toContain('IMAGE_SHA_TAG=us-east4-docker.pkg.dev/inc-io-docs-prod/inc-io-docs/inc-io-docs:mocksha123456');
           expect(prodEnv).toContain('IMAGE_LATEST=us-east4-docker.pkg.dev/inc-io-docs-prod/inc-io-docs/inc-io-docs:latest');
-          expect(prodEnv).toContain('IMAGE_VERSION_TAG=us-east4-docker.pkg.dev/inc-io-docs-prod/inc-io-docs/inc-io-docs:v0.5.1');
+          expect(prodEnv).toContain('IMAGE_VERSION_TAG=us-east4-docker.pkg.dev/inc-io-docs-prod/inc-io-docs/inc-io-docs:v0.9.0');
         } finally {
           fs.rmSync(tempDir, { recursive: true, force: true });
         }
@@ -605,7 +605,7 @@ ${buildPickerStep!.run!}
           const prodEnv = fs.readFileSync(githubEnvProd, 'utf8');
           expect(prodEnv).toContain('PICKER_IMAGE_SHA_TAG=us-east4-docker.pkg.dev/inc-io-docs-prod/inc-io-docs/inc-io-docs-picker:mocksha123456');
           expect(prodEnv).toContain('PICKER_IMAGE_LATEST=us-east4-docker.pkg.dev/inc-io-docs-prod/inc-io-docs/inc-io-docs-picker:latest');
-          expect(prodEnv).toContain('PICKER_IMAGE_VERSION_TAG=us-east4-docker.pkg.dev/inc-io-docs-prod/inc-io-docs/inc-io-docs-picker:v0.5.1');
+          expect(prodEnv).toContain('PICKER_IMAGE_VERSION_TAG=us-east4-docker.pkg.dev/inc-io-docs-prod/inc-io-docs/inc-io-docs-picker:v0.9.0');
 
           const dockerCalls = fs.readFileSync(dockerArgsLog, 'utf8');
           expect(dockerCalls).toContain('./picker');
@@ -1419,9 +1419,9 @@ ${releaseStep!.run!}
 
         const createCall = res.calls.find((c) => c.startsWith('gh release create'));
         expect(createCall).toBeDefined();
-        expect(createCall).toContain('v0.5.1');
+        expect(createCall).toContain('v0.9.0');
         expect(createCall).toContain('--target commit123456789');
-        expect(createCall).toContain('--title v0.5.1');
+        expect(createCall).toContain('--title v0.9.0');
         expect(createCall).toContain('--generate-notes');
         expect(createCall).not.toContain('.tar.gz');
         expect(createCall).not.toContain('.zip');
@@ -1436,7 +1436,7 @@ ${releaseStep!.run!}
         });
 
         expect(res.status).toBe(0);
-        expect(res.stdout).toContain('Release v0.5.1 already exists; skipping release creation.');
+        expect(res.stdout).toContain('Release v0.9.0 already exists; skipping release creation.');
         expect(res.calls.some((c) => c.startsWith('gh release view'))).toBe(true);
         expect(res.calls.some((c) => c.startsWith('git ls-remote'))).toBe(false);
         expect(res.calls.some((c) => c.startsWith('gh release create'))).toBe(false);
@@ -1451,7 +1451,7 @@ ${releaseStep!.run!}
         });
 
         expect(res.status).toBe(0);
-        expect(res.stdout).toContain('Release v0.5.1 already exists; skipping release creation.');
+        expect(res.stdout).toContain('Release v0.9.0 already exists; skipping release creation.');
         expect(res.calls.some((c) => c.startsWith('gh release view'))).toBe(true);
         expect(res.calls.some((c) => c.startsWith('git ls-remote'))).toBe(true);
         expect(res.calls.some((c) => c.startsWith('gh release create'))).toBe(false);
