@@ -1,6 +1,8 @@
 import {
   classifyPickerDocOrigin,
+  DriveApiError,
   ensureStagingFolder,
+  sweepExpiredStagingFiles,
   writeHandoffFile,
 } from './drive-api.js';
 import { getHostCopy, parsePickerQuery, type HostCopy } from './query.js';
@@ -22,6 +24,8 @@ const DRIVE_FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 export interface PickerUiAdapter {
   setHeader(copy: HostCopy): void;
   setLaunchEnabled(enabled: boolean): void;
+  setConfirmEnabled(enabled: boolean): void;
+  setStagedItems(items: readonly HandoffFileEntry[]): void;
   setStatus(message: string): void;
   showError(message: string, options: { readonly canRetry: boolean }): void;
   clearError(): void;
@@ -41,6 +45,8 @@ export interface PickerAppDependencies {
 export interface PickerAppController {
   init(): Promise<void>;
   onLaunchClick(): void;
+  onRemoveItemClick(fileId: string): void;
+  onConfirmClick(): Promise<void>;
   onRetryClick(): Promise<void>;
   onCloseClick(): void;
 }
@@ -105,8 +111,17 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
   let config: PickerConfig | undefined;
   let tokenClient: TokenClient | undefined;
   let accessToken: string | undefined;
+  let stagingFolderId: string | undefined;
+  let hasSweptStagingFolder = false;
+  let stagedItems: readonly HandoffFileEntry[] = [];
   let isReady = false;
   let isBusy = false;
+  let pendingAction: 'picker' | 'handoff' = 'picker';
+  let retryMode: 'auth-consent' | 'auth-popup' | 'handoff-write' | 'handoff-reauth' | undefined;
+
+  function formatStagedStatus(count: number): string {
+    return `${count} file${count === 1 ? '' : 's'} staged. Add more or confirm to save.`;
+  }
 
   async function fetchConfig(): Promise<PickerConfig> {
     const res = await fetchFn('/config.json', { cache: 'no-store' });
@@ -116,12 +131,58 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
     return parsePickerConfig(await res.json());
   }
 
+  async function resolveStagingFolder(activeToken: string, env: PickerConfig['env']): Promise<string> {
+    if (stagingFolderId) {
+      return stagingFolderId;
+    }
+    stagingFolderId = await ensureStagingFolder(fetchFn, activeToken, env);
+    return stagingFolderId;
+  }
+
+  async function executeHandoffWrite(activeToken: string): Promise<void> {
+    if (!config || !parsedQuery || stagedItems.length === 0) {
+      return;
+    }
+    isBusy = true;
+    ui.setLaunchEnabled(false);
+    ui.setConfirmEnabled(false);
+    ui.clearError();
+    ui.setStatus('Saving selection...');
+
+    try {
+      const folderId = await resolveStagingFolder(activeToken, config.env);
+      const payload: DriveHandoffPayload = {
+        schemaVersion: 1,
+        createdAt: new Date().toISOString(),
+        contextKey: parsedQuery.contextKey,
+        files: stagedItems,
+      };
+      await writeHandoffFile(fetchFn, activeToken, config.env, folderId, payload);
+      retryMode = undefined;
+      pendingAction = 'picker';
+      ui.setStatus('Selection saved — you may close this window.');
+      ui.showDone();
+      closeWindow();
+    } catch (err) {
+      isBusy = false;
+      ui.setLaunchEnabled(true);
+      ui.setConfirmEnabled(stagedItems.length > 0);
+      pendingAction = 'handoff';
+      if (err instanceof DriveApiError && err.status === 401) {
+        accessToken = undefined;
+        retryMode = 'handoff-reauth';
+      } else {
+        retryMode = 'handoff-write';
+      }
+      const message = err instanceof Error ? err.message : 'Failed to save selected files.';
+      ui.showError(message, { canRetry: true });
+    }
+  }
+
   async function handlePickerCallback(
     data: PickerCallbackData,
     activeToken: string,
-    activeConfig: PickerConfig,
-    activeQuery: ParsedPickerQuery,
-    stagingFolderId: string,
+    activeFolderId: string,
   ): Promise<void> {
     const pickerApi = getGoogleRuntime()?.picker;
     if (!pickerApi) {
@@ -130,8 +191,13 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
 
     if (data.action === pickerApi.Action.CANCEL) {
       isBusy = false;
+      if (stagedItems.length === 0) {
+        closeWindow();
+        return;
+      }
       ui.setLaunchEnabled(true);
-      ui.setStatus('Selection canceled. Ready to open Google Picker.');
+      ui.setConfirmEnabled(true);
+      ui.setStatus('Selection canceled. Review staged files or add more.');
       return;
     }
 
@@ -140,35 +206,44 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
     }
 
     try {
-      ui.setStatus('Finalizing selection...');
+      ui.setStatus('Staging selected files...');
       const docs = (data.docs ?? [])
         .map(toPickerDocumentInfo)
         .filter((doc): doc is PickerDocumentInfo => doc !== undefined);
 
-      const files: HandoffFileEntry[] = await Promise.all(
+      const classified: HandoffFileEntry[] = await Promise.all(
         docs.map(async (doc) => ({
           id: doc.id,
           name: doc.name,
           mimeType: doc.mimeType,
-          origin: await classifyPickerDocOrigin(fetchFn, activeToken, doc, stagingFolderId),
+          origin: await classifyPickerDocOrigin(fetchFn, activeToken, doc, activeFolderId),
         })),
       );
 
-      const payload: DriveHandoffPayload = {
-        schemaVersion: 1,
-        createdAt: new Date().toISOString(),
-        contextKey: activeQuery.contextKey,
-        files,
-      };
+      const existingIds = new Set(stagedItems.map((item) => item.id));
+      const nextItems = [...stagedItems];
+      for (const entry of classified) {
+        if (!existingIds.has(entry.id)) {
+          existingIds.add(entry.id);
+          nextItems.push(entry);
+        }
+      }
+      stagedItems = nextItems;
 
-      await writeHandoffFile(fetchFn, activeToken, activeConfig.env, stagingFolderId, payload);
-      ui.setStatus('Selection saved. Closing...');
-      ui.showDone();
-      closeWindow();
+      isBusy = false;
+      ui.setStagedItems(stagedItems);
+      ui.setLaunchEnabled(true);
+      ui.setConfirmEnabled(stagedItems.length > 0);
+      ui.setStatus(
+        stagedItems.length > 0
+          ? formatStagedStatus(stagedItems.length)
+          : 'No files selected. Open Google Picker to choose files.',
+      );
     } catch (err) {
       isBusy = false;
       ui.setLaunchEnabled(true);
-      const message = err instanceof Error ? err.message : 'Failed to save selected files.';
+      ui.setConfirmEnabled(stagedItems.length > 0);
+      const message = err instanceof Error ? err.message : 'Failed to stage selected files.';
       ui.showError(message, { canRetry: true });
     }
   }
@@ -178,18 +253,18 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
       return;
     }
     const activeConfig = config;
-    const activeQuery = parsedQuery;
     const pickerApi = getGoogleRuntime()?.picker;
     if (!pickerApi) {
       isBusy = false;
       ui.setLaunchEnabled(true);
+      ui.setConfirmEnabled(stagedItems.length > 0);
       ui.showError('Google Picker API is not available.', { canRetry: true });
       return;
     }
 
     try {
       ui.setStatus('Preparing staging folder...');
-      const stagingFolderId = await ensureStagingFolder(fetchFn, activeToken, activeConfig.env);
+      const folderId = await resolveStagingFolder(activeToken, activeConfig.env);
 
       ui.setStatus('Google Picker is open...');
       const myDriveView = new pickerApi.DocsView(pickerApi.ViewId.DOCS)
@@ -202,7 +277,7 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
         .setIncludeFolders(true)
         .setSelectFolderEnabled(true);
 
-      const uploadView = new pickerApi.DocsUploadView().setParent(stagingFolderId);
+      const uploadView = new pickerApi.DocsUploadView().setParent(folderId);
 
       const picker = new pickerApi.PickerBuilder()
         .setAppId(activeConfig.appId)
@@ -212,15 +287,22 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
         .addView(myDriveView)
         .addView(sharedDrivesView)
         .addView(uploadView)
-        .setCallback((data) =>
-          handlePickerCallback(data, activeToken, activeConfig, activeQuery, stagingFolderId),
-        )
+        .setCallback((data) => handlePickerCallback(data, activeToken, folderId))
         .build();
 
       picker.setVisible(true);
+
+      if (!hasSweptStagingFolder) {
+        hasSweptStagingFolder = true;
+        void sweepExpiredStagingFiles(fetchFn, activeToken, folderId);
+      }
     } catch (err) {
       isBusy = false;
       ui.setLaunchEnabled(true);
+      ui.setConfirmEnabled(stagedItems.length > 0);
+      if (err instanceof DriveApiError && err.status === 401) {
+        accessToken = undefined;
+      }
       const message = err instanceof Error ? err.message : 'Failed to open Google Picker.';
       ui.showError(message, { canRetry: true });
     }
@@ -231,6 +313,8 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
     if (resp.error || !resp.access_token) {
       isBusy = false;
       ui.setLaunchEnabled(true);
+      ui.setConfirmEnabled(stagedItems.length > 0);
+      retryMode = 'auth-consent';
       ui.showError(
         resp.error_description ?? resp.error ?? 'Google authorization did not return an access token.',
         { canRetry: true },
@@ -241,6 +325,8 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
     if (!oauth2 || !oauth2.hasGrantedAllScopes(resp, DRIVE_FILE_SCOPE)) {
       isBusy = false;
       ui.setLaunchEnabled(true);
+      ui.setConfirmEnabled(stagedItems.length > 0);
+      retryMode = 'auth-consent';
       ui.showError(
         'Google Drive file permission is required to upload or select files. Please try again and grant access.',
         { canRetry: true },
@@ -249,6 +335,11 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
     }
 
     accessToken = resp.access_token;
+    retryMode = undefined;
+    if (pendingAction === 'handoff') {
+      await executeHandoffWrite(accessToken);
+      return;
+    }
     await openPickerWithToken(accessToken);
   }
 
@@ -258,6 +349,7 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
     }
     isReady = false;
     ui.setLaunchEnabled(false);
+    ui.setConfirmEnabled(false);
     ui.clearError();
     ui.setStatus('Loading Google Picker...');
 
@@ -284,6 +376,8 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
         error_callback: (err) => {
           isBusy = false;
           ui.setLaunchEnabled(true);
+          ui.setConfirmEnabled(stagedItems.length > 0);
+          retryMode = 'auth-popup';
           ui.showError(formatGisError(err), { canRetry: true });
         },
       });
@@ -300,12 +394,30 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
     }
   }
 
+  function requestToken(promptOverride?: string): void {
+    if (!tokenClient) {
+      return;
+    }
+    isBusy = true;
+    ui.setLaunchEnabled(false);
+    ui.setConfirmEnabled(false);
+    ui.clearError();
+    ui.setStatus('Waiting for Google sign-in...');
+    // Must be invoked synchronously inside the click gesture without preceding awaits.
+    if (promptOverride !== undefined) {
+      tokenClient.requestAccessToken({ prompt: promptOverride });
+    } else {
+      tokenClient.requestAccessToken();
+    }
+  }
+
   return {
     async init(): Promise<void> {
       const queryResult = parsePickerQuery(locationSearch);
       if (!queryResult.ok) {
         ui.setHeader(getHostCopy(undefined));
         ui.setLaunchEnabled(false);
+        ui.setConfirmEnabled(false);
         ui.setStatus('Cannot launch Picker.');
         ui.showError(queryResult.error, { canRetry: false });
         return;
@@ -320,8 +432,11 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
       if (!isReady || isBusy || !tokenClient) {
         return;
       }
+      pendingAction = 'picker';
+      retryMode = undefined;
       isBusy = true;
       ui.setLaunchEnabled(false);
+      ui.setConfirmEnabled(false);
       ui.clearError();
 
       if (accessToken) {
@@ -329,17 +444,57 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
         return;
       }
 
-      ui.setStatus('Waiting for Google sign-in...');
-      // Must be invoked synchronously inside the click gesture without preceding awaits.
-      tokenClient.requestAccessToken();
+      requestToken();
+    },
+
+    onRemoveItemClick(fileId: string): void {
+      if (isBusy) {
+        return;
+      }
+      const filtered = stagedItems.filter((item) => item.id !== fileId);
+      if (filtered.length === stagedItems.length) {
+        return;
+      }
+      stagedItems = filtered;
+      ui.setStagedItems(stagedItems);
+      ui.setConfirmEnabled(stagedItems.length > 0);
+      ui.setStatus(
+        stagedItems.length === 0
+          ? 'All staged files removed. Ready to open Google Picker.'
+          : formatStagedStatus(stagedItems.length),
+      );
+    },
+
+    async onConfirmClick(): Promise<void> {
+      if (!isReady || isBusy || stagedItems.length === 0) {
+        return;
+      }
+      pendingAction = 'handoff';
+      if (!accessToken) {
+        requestToken();
+        return;
+      }
+      await executeHandoffWrite(accessToken);
     },
 
     async onRetryClick(): Promise<void> {
-      if (!parsedQuery) {
+      if (!parsedQuery || isBusy) {
         return;
       }
       if (!isReady) {
         await preload();
+        return;
+      }
+      if (retryMode === 'auth-consent') {
+        requestToken('consent');
+        return;
+      }
+      if (retryMode === 'auth-popup' || retryMode === 'handoff-reauth') {
+        requestToken();
+        return;
+      }
+      if (retryMode === 'handoff-write' && accessToken) {
+        await executeHandoffWrite(accessToken);
         return;
       }
       this.onLaunchClick();

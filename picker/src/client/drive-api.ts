@@ -203,3 +203,64 @@ export async function writeHandoffFile(
 
   return created.id;
 }
+
+const SWEEP_AGE_MS = 24 * 60 * 60 * 1000;
+const SWEEP_MAX_ITEMS = 20;
+
+/**
+ * Best-effort async sweep that trashes up to 20 non-trashed children of
+ * stagingFolderId created more than 24 hours ago. Swallows all errors.
+ */
+export async function sweepExpiredStagingFiles(
+  fetchFn: typeof fetch,
+  accessToken: string,
+  stagingFolderId: string,
+  nowMs: number = Date.now(),
+): Promise<void> {
+  try {
+    const cutoffIso = new Date(nowMs - SWEEP_AGE_MS).toISOString();
+    const safeFolderId = stagingFolderId.replace(/'/g, "\\'");
+    const query = [
+      `'${safeFolderId}' in parents`,
+      'trashed = false',
+      `createdTime < '${cutoffIso}'`,
+    ].join(' and ');
+
+    const searchUrl = new URL(DRIVE_FILES_API);
+    searchUrl.searchParams.set('q', query);
+    searchUrl.searchParams.set('spaces', 'drive');
+    searchUrl.searchParams.set('corpora', 'user');
+    searchUrl.searchParams.set('pageSize', String(SWEEP_MAX_ITEMS));
+    searchUrl.searchParams.set('fields', 'files(id)');
+
+    const listRes = await fetchFn(searchUrl.toString(), {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+    if (!listRes.ok) {
+      return;
+    }
+
+    const listData = (await listRes.json()) as { files?: Array<{ id?: unknown }> };
+    const fileIds = (listData.files ?? [])
+      .map((f) => (typeof f.id === 'string' ? f.id : ''))
+      .filter((id) => id.length > 0)
+      .slice(0, SWEEP_MAX_ITEMS);
+
+    await Promise.allSettled(
+      fileIds.map((fileId) =>
+        fetchFn(`${DRIVE_FILES_API}/${encodeURIComponent(fileId)}`, {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ trashed: true }),
+        }),
+      ),
+    );
+  } catch {
+    // Best-effort sweep: swallow errors so Picker flow is never disrupted.
+  }
+}

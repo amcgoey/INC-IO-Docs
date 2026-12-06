@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createPickerApp, type PickerUiAdapter } from './picker-app.js';
-import type { GoogleRuntime, TokenClientConfig, TokenResponse } from './types.js';
+import type {
+  GoogleRuntime,
+  HandoffFileEntry,
+  TokenClientConfig,
+  TokenResponse,
+} from './types.js';
 
 interface UiSpy {
   readonly ui: PickerUiAdapter;
@@ -9,6 +14,8 @@ interface UiSpy {
     subtitle: string;
     ctaLabel: string;
     launchEnabled: boolean;
+    confirmEnabled: boolean;
+    stagedItems: readonly HandoffFileEntry[];
     status: string;
     error: { message: string; canRetry: boolean } | undefined;
     done: boolean;
@@ -21,6 +28,8 @@ function createUiSpy(): UiSpy {
     subtitle: '',
     ctaLabel: '',
     launchEnabled: false,
+    confirmEnabled: false,
+    stagedItems: [],
     status: '',
     error: undefined,
     done: false,
@@ -34,6 +43,12 @@ function createUiSpy(): UiSpy {
     },
     setLaunchEnabled(enabled) {
       state.launchEnabled = enabled;
+    },
+    setConfirmEnabled(enabled) {
+      state.confirmEnabled = enabled;
+    },
+    setStagedItems(items) {
+      state.stagedItems = items;
     },
     setStatus(message) {
       state.status = message;
@@ -397,40 +412,38 @@ describe('createPickerApp', () => {
     expect(google.pickerCalls.visible).toBe(false);
   });
 
-  it('configures 3-tab Picker, classifies origins, writes schemaVersion 1 handoff, and closes window', async () => {
+  it('configures 3-tab Picker, stages items on PICKED with deduplication and removal, supports Add More, and writes combined handoff on Confirm & Close', async () => {
     const { ui, state } = createUiSpy();
     const google = createMockGoogle(true);
     const closeWindow = vi.fn();
 
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      // 1. /config.json
-      .mockResolvedValueOnce(
-        jsonResponse({
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url === '/config.json') {
+        return jsonResponse({
           clientId: 'client-1',
           apiKey: 'api-key-1',
           appId: 'app-1',
           env: 'prod',
-        }),
-      )
-      // 2. staging folder query
-      .mockResolvedValueOnce(
-        jsonResponse({
-          files: [{ id: 'staging-prod-1' }],
-        }),
-      )
-      // 3. files.get fallback for doc without parentId
-      .mockResolvedValueOnce(
-        jsonResponse({
-          parents: ['staging-prod-1'],
-        }),
-      )
-      // 4. uploadType=multipart handoff write
-      .mockResolvedValueOnce(
-        jsonResponse({
-          id: 'handoff-1',
-        }),
-      );
+        });
+      }
+      if (url.includes('picker-staging')) {
+        return jsonResponse({ files: [{ id: 'staging-prod-1' }] });
+      }
+      if (url.includes('trashed%20%3D%20false') || url.includes('trashed+%3D+false')) {
+        return jsonResponse({ files: [{ id: 'stale-old-1' }] });
+      }
+      if (url.endsWith('/files/stale-old-1')) {
+        return jsonResponse({ id: 'stale-old-1', trashed: true });
+      }
+      if (url.includes('/files/doc-uploaded?')) {
+        return jsonResponse({ parents: ['staging-prod-1'] });
+      }
+      if (url.includes('uploadType=multipart')) {
+        return jsonResponse({ id: 'handoff-1' });
+      }
+      return jsonResponse({});
+    });
 
     const app = createPickerApp({
       locationSearch: '?contextKey=drive:items:item-9',
@@ -444,6 +457,7 @@ describe('createPickerApp', () => {
 
     await app.init();
     app.onLaunchClick();
+    expect(google.requestAccessToken).toHaveBeenCalledTimes(1);
 
     await google.tokenClientConfigs[0]!.callback({
       access_token: 'tok-valid',
@@ -472,7 +486,7 @@ describe('createPickerApp', () => {
     expect(google.pickerCalls.uploadViews).toEqual([{ parent: 'staging-prod-1' }]);
     expect(google.pickerCalls.visible).toBe(true);
 
-    // Simulate Picker PICKED event
+    // Simulate first Picker PICKED event (e.g. local upload + shared drive)
     await google.pickerCalls.callback?.({
       action: 'picked',
       docs: [
@@ -490,22 +504,74 @@ describe('createPickerApp', () => {
       ],
     });
 
-    expect(fetchMock).toHaveBeenCalledTimes(4);
-    const [uploadUrl, uploadInit] = fetchMock.mock.calls[3]!;
-    expect(String(uploadUrl)).toBe(
-      'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart',
-    );
-    const uploadBody = String(uploadInit?.body);
+    // Overlay stays open, handoff is NOT written yet
+    expect(closeWindow).not.toHaveBeenCalled();
+    expect(state.done).toBe(false);
+    expect(state.launchEnabled).toBe(true);
+    expect(state.confirmEnabled).toBe(true);
+    expect(state.stagedItems).toEqual([
+      { id: 'doc-shared', name: 'Shared.pdf', mimeType: 'application/pdf', origin: 'drive' },
+      { id: 'doc-uploaded', name: 'LocalUpload.pdf', mimeType: 'application/pdf', origin: 'uploaded' },
+    ]);
+
+    // Click Add More -> re-opens Picker with existing in-memory token (no second requestAccessToken)
+    app.onLaunchClick();
+    await Promise.resolve();
+    expect(google.requestAccessToken).toHaveBeenCalledTimes(1);
+
+    // Simulate second PICKED event with a duplicate + a new Drive file
+    await google.pickerCalls.callback?.({
+      action: 'picked',
+      docs: [
+        {
+          id: 'doc-shared',
+          name: 'Shared.pdf',
+          mimeType: 'application/pdf',
+          driveId: 'sd-123',
+        },
+        {
+          id: 'doc-mydrive',
+          name: 'MyDrive.docx',
+          mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          parentId: 'folder-abc',
+        },
+      ],
+    });
+
+    expect(state.stagedItems).toHaveLength(3);
+    expect(state.stagedItems.map((f) => f.id)).toEqual([
+      'doc-shared',
+      'doc-uploaded',
+      'doc-mydrive',
+    ]);
+
+    // Remove one item
+    app.onRemoveItemClick('doc-shared');
+    expect(state.stagedItems.map((f) => f.id)).toEqual(['doc-uploaded', 'doc-mydrive']);
+
+    // Confirm & Close -> writes one combined schemaVersion 1 handoff and closes
+    await app.onConfirmClick();
+
+    const uploadCall = fetchMock.mock.calls.find(([u]) => String(u).includes('uploadType=multipart'));
+    expect(uploadCall).toBeDefined();
+    const uploadBody = String(uploadCall![1]?.body);
     expect(uploadBody).toContain('"schemaVersion":1');
     expect(uploadBody).toContain('"contextKey":"drive:items:item-9"');
-    expect(uploadBody).toContain('"origin":"drive"');
-    expect(uploadBody).toContain('"origin":"uploaded"');
+    expect(uploadBody).toContain('"id":"doc-uploaded"');
+    expect(uploadBody).toContain('"id":"doc-mydrive"');
+    expect(uploadBody).not.toContain('"id":"doc-shared"');
     expect(closeWindow).toHaveBeenCalledTimes(1);
     expect(state.done).toBe(true);
+
+    // Verify background 24h sweep ran against staging-prod-1
+    const sweepPatchCall = fetchMock.mock.calls.find(
+      ([u, init]) => String(u).endsWith('/files/stale-old-1') && init?.method === 'PATCH',
+    );
+    expect(sweepPatchCall).toBeDefined();
   });
 
-  it('resets busy state and leaves handoff unwritten when Picker is canceled', async () => {
-    const { ui, state } = createUiSpy();
+  it('closes window immediately without writing handoff when Picker is canceled with no staged items', async () => {
+    const { ui } = createUiSpy();
     const google = createMockGoogle(true);
     const closeWindow = vi.fn();
 
@@ -543,8 +609,242 @@ describe('createPickerApp', () => {
 
     await google.pickerCalls.callback?.({ action: 'cancel' });
 
-    expect(state.launchEnabled).toBe(true);
+    expect(closeWindow).toHaveBeenCalledTimes(1);
+    const uploadCall = fetchMock.mock.calls.find(([u]) => String(u).includes('uploadType=multipart'));
+    expect(uploadCall).toBeUndefined();
+  });
+
+  it('returns to staged accumulator without closing or writing handoff when Picker is canceled with staged items', async () => {
+    const { ui, state } = createUiSpy();
+    const google = createMockGoogle(true);
+    const closeWindow = vi.fn();
+
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url === '/config.json') {
+        return jsonResponse({
+          clientId: 'client-1',
+          apiKey: 'api-key-1',
+          appId: 'app-1',
+          env: 'dev',
+        });
+      }
+      if (url.includes('picker-staging')) {
+        return jsonResponse({ files: [{ id: 'staging-dev-1' }] });
+      }
+      return jsonResponse({ files: [] });
+    });
+
+    const app = createPickerApp({
+      locationSearch: '?contextKey=drive:homepage',
+      fetchFn: fetchMock,
+      loadGisScript: async () => {},
+      loadPickerApi: async () => {},
+      getGoogleRuntime: () => google.runtime,
+      closeWindow,
+      ui,
+    });
+
+    await app.init();
+    app.onLaunchClick();
+    await google.tokenClientConfigs[0]!.callback({
+      access_token: 'tok-valid',
+    } as TokenResponse);
+
+    await google.pickerCalls.callback?.({
+      action: 'picked',
+      docs: [{ id: 'f1', name: 'A.pdf', mimeType: 'application/pdf', parentId: 'staging-dev-1' }],
+    });
+
+    app.onLaunchClick();
+    await Promise.resolve();
+    await google.pickerCalls.callback?.({ action: 'cancel' });
+
     expect(closeWindow).not.toHaveBeenCalled();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(state.launchEnabled).toBe(true);
+    expect(state.confirmEnabled).toBe(true);
+    expect(state.stagedItems).toHaveLength(1);
+  });
+
+  it('passes prompt: "consent" on Retry after auth/scope denial and retains staged items', async () => {
+    const { ui, state } = createUiSpy();
+    const google = createMockGoogle(false);
+    const closeWindow = vi.fn();
+
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      if (String(input) === '/config.json') {
+        return jsonResponse({
+          clientId: 'client-1',
+          apiKey: 'api-key-1',
+          appId: 'app-1',
+          env: 'dev',
+        });
+      }
+      return jsonResponse({});
+    });
+
+    const app = createPickerApp({
+      locationSearch: '?contextKey=drive:homepage',
+      fetchFn: fetchMock,
+      loadGisScript: async () => {},
+      loadPickerApi: async () => {},
+      getGoogleRuntime: () => google.runtime,
+      closeWindow,
+      ui,
+    });
+
+    await app.init();
+    app.onLaunchClick();
+
+    await google.tokenClientConfigs[0]!.callback({
+      access_token: 'tok-partial',
+      scope: 'email',
+    } as TokenResponse);
+
+    expect(state.error?.canRetry).toBe(true);
+    expect(google.requestAccessToken).toHaveBeenCalledTimes(1);
+
+    await app.onRetryClick();
+    expect(google.requestAccessToken).toHaveBeenCalledTimes(2);
+    expect(google.requestAccessToken).toHaveBeenLastCalledWith({ prompt: 'consent' });
+  });
+
+  it('retains staged items on handoff write 500 failure and retries only the handoff write', async () => {
+    const { ui, state } = createUiSpy();
+    const google = createMockGoogle(true);
+    const closeWindow = vi.fn();
+    let uploadAttempts = 0;
+
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input);
+      if (url === '/config.json') {
+        return jsonResponse({
+          clientId: 'client-1',
+          apiKey: 'api-key-1',
+          appId: 'app-1',
+          env: 'dev',
+        });
+      }
+      if (url.includes('picker-staging')) {
+        return jsonResponse({ files: [{ id: 'staging-dev-1' }] });
+      }
+      if (url.includes('uploadType=multipart')) {
+        uploadAttempts++;
+        if (uploadAttempts === 1) {
+          return jsonResponse({ error: 'backend error' }, 500);
+        }
+        return jsonResponse({ id: 'handoff-2' });
+      }
+      return jsonResponse({ files: [] });
+    });
+
+    const app = createPickerApp({
+      locationSearch: '?contextKey=drive:homepage',
+      fetchFn: fetchMock,
+      loadGisScript: async () => {},
+      loadPickerApi: async () => {},
+      getGoogleRuntime: () => google.runtime,
+      closeWindow,
+      ui,
+    });
+
+    await app.init();
+    app.onLaunchClick();
+    await google.tokenClientConfigs[0]!.callback({
+      access_token: 'tok-valid',
+    } as TokenResponse);
+
+    await google.pickerCalls.callback?.({
+      action: 'picked',
+      docs: [{ id: 'f1', name: 'A.pdf', mimeType: 'application/pdf', parentId: 'staging-dev-1' }],
+    });
+
+    await app.onConfirmClick();
+
+    expect(state.error?.canRetry).toBe(true);
+    expect(state.stagedItems).toHaveLength(1);
+    expect(closeWindow).not.toHaveBeenCalled();
+
+    // Retry writes handoff directly without re-acquiring token or re-opening Picker
+    await app.onRetryClick();
+
+    expect(uploadAttempts).toBe(2);
+    expect(google.requestAccessToken).toHaveBeenCalledTimes(1);
+    expect(state.done).toBe(true);
+    expect(closeWindow).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains staged items on handoff write 401 failure, re-acquires token on Retry, and writes handoff without re-opening Picker', async () => {
+    const { ui, state } = createUiSpy();
+    const google = createMockGoogle(true);
+    const closeWindow = vi.fn();
+    let uploadAttempts = 0;
+
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input);
+      if (url === '/config.json') {
+        return jsonResponse({
+          clientId: 'client-1',
+          apiKey: 'api-key-1',
+          appId: 'app-1',
+          env: 'dev',
+        });
+      }
+      if (url.includes('picker-staging')) {
+        return jsonResponse({ files: [{ id: 'staging-dev-1' }] });
+      }
+      if (url.includes('uploadType=multipart')) {
+        uploadAttempts++;
+        const auth = new Headers(init?.headers).get('Authorization');
+        if (auth === 'Bearer tok-expired') {
+          return jsonResponse({ error: 'unauthorized' }, 401);
+        }
+        return jsonResponse({ id: 'handoff-3' });
+      }
+      return jsonResponse({ files: [] });
+    });
+
+    const app = createPickerApp({
+      locationSearch: '?contextKey=drive:homepage',
+      fetchFn: fetchMock,
+      loadGisScript: async () => {},
+      loadPickerApi: async () => {},
+      getGoogleRuntime: () => google.runtime,
+      closeWindow,
+      ui,
+    });
+
+    await app.init();
+    app.onLaunchClick();
+    await google.tokenClientConfigs[0]!.callback({
+      access_token: 'tok-expired',
+    } as TokenResponse);
+
+    await google.pickerCalls.callback?.({
+      action: 'picked',
+      docs: [{ id: 'f1', name: 'A.pdf', mimeType: 'application/pdf', parentId: 'staging-dev-1' }],
+    });
+
+    await app.onConfirmClick();
+
+    expect(state.error?.canRetry).toBe(true);
+    expect(state.stagedItems).toHaveLength(1);
+    expect(closeWindow).not.toHaveBeenCalled();
+
+    // Retry re-acquires token synchronously
+    await app.onRetryClick();
+    expect(google.requestAccessToken).toHaveBeenCalledTimes(2);
+    expect(uploadAttempts).toBe(1);
+
+    // Token callback completes -> writes handoff directly without re-opening Picker
+    google.pickerCalls.visible = false;
+    await google.tokenClientConfigs[0]!.callback({
+      access_token: 'tok-fresh',
+    } as TokenResponse);
+
+    expect(google.pickerCalls.visible).toBe(false);
+    expect(uploadAttempts).toBe(2);
+    expect(state.done).toBe(true);
+    expect(closeWindow).toHaveBeenCalledTimes(1);
   });
 });
