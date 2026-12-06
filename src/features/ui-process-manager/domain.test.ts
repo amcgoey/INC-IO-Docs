@@ -37,6 +37,7 @@ import {
   isInCardAction,
   isResetOrInitialLoad,
   computePickerLaunch,
+  resolveMergedFileSelection,
   type ProcessUiStateInput,
 } from './domain';
 import {
@@ -3272,6 +3273,94 @@ describe('ui-process-manager domain', () => {
         contextKey: 'gmail:message:msg-root-1',
         host: 'gmail',
       });
+    });
+  });
+
+  describe('resolveMergedFileSelection', () => {
+    it('deduplicates host items against pickedFiles by ID, places picked first pre-checked, and leaves host unchecked on handoff', () => {
+      const result = resolveMergedFileSelection({
+        pickedFiles: [
+          { id: 'up-1', name: 'Uploaded.pdf', mimeType: 'application/pdf', origin: 'uploaded' },
+          { id: 'drv-1', name: 'DupDrive.pdf', mimeType: 'application/pdf', origin: 'drive' },
+        ],
+        hostItems: [
+          { id: 'drv-1', name: 'HostDup.pdf', mimeType: 'application/pdf', origin: 'drive' },
+          { id: 'drv-2', name: 'HostOnly.pdf', mimeType: 'application/pdf', origin: 'drive' },
+        ],
+        isResetOrInitial: true,
+        consumedHandoff: true,
+      });
+
+      expect(result.selectionItems).toEqual([
+        { text: 'Uploaded.pdf', value: 'up-1', selected: true },
+        { text: 'DupDrive.pdf', value: 'drv-1', selected: true },
+        { text: 'HostOnly.pdf', value: 'drv-2', selected: false },
+      ]);
+      expect(result.checkedItems.map((i) => ({ id: i.id, origin: i.origin }))).toEqual([
+        { id: 'up-1', origin: 'uploaded' },
+        { id: 'drv-1', origin: 'drive' },
+      ]);
+      expect(result.checkedFileIds).toEqual(['up-1', 'drv-1']);
+    });
+
+    it('preserves formData.SelectFiles check-states including all-unchecked across in-card actions', () => {
+      const pickedFiles = [
+        { id: 'up-1', name: 'Uploaded.pdf', mimeType: 'application/pdf', origin: 'uploaded' as const },
+      ];
+      const hostItems = [
+        { id: 'drv-2', name: 'HostOnly.pdf', mimeType: 'application/pdf', origin: 'drive' as const },
+      ];
+
+      const hostChecked = resolveMergedFileSelection({
+        pickedFiles,
+        hostItems,
+        formData: { [SELECT_FILES_KEY]: ['drv-2'] },
+        isResetOrInitial: false,
+      });
+      expect(hostChecked.selectionItems.map((i) => ({ value: i.value, selected: i.selected }))).toEqual([
+        { value: 'up-1', selected: false },
+        { value: 'drv-2', selected: true },
+      ]);
+
+      const allUnchecked = resolveMergedFileSelection({
+        pickedFiles,
+        hostItems,
+        formData: {},
+        isResetOrInitial: false,
+      });
+      expect(allUnchecked.checkedFileIds).toEqual([]);
+      expect(allUnchecked.selectionItems.every((i) => !i.selected)).toBe(true);
+    });
+
+    it('keeps newly switched email attachments unchecked when pickedFiles is non-empty and checked when empty', () => {
+      const withPicked = resolveMergedFileSelection({
+        pickedFiles: [
+          { id: 'up-1', name: 'Uploaded.pdf', mimeType: 'application/pdf', origin: 'uploaded' },
+        ],
+        hostItems: [
+          { id: 'att-new', name: 'NewAtt.pdf', mimeType: 'application/pdf', origin: 'gmail-attachment' },
+        ],
+        formData: { [SELECT_FILES_KEY]: ['up-1'] },
+        isResetOrInitial: false,
+        isEmailSwitch: true,
+      });
+      expect(withPicked.selectionItems).toEqual([
+        { text: 'Uploaded.pdf', value: 'up-1', selected: true },
+        { text: 'NewAtt.pdf', value: 'att-new', selected: false },
+      ]);
+
+      const withoutPicked = resolveMergedFileSelection({
+        pickedFiles: [],
+        hostItems: [
+          { id: 'att-new', name: 'NewAtt.pdf', mimeType: 'application/pdf', origin: 'gmail-attachment' },
+        ],
+        formData: {},
+        isResetOrInitial: false,
+        isEmailSwitch: true,
+      });
+      expect(withoutPicked.selectionItems).toEqual([
+        { text: 'NewAtt.pdf', value: 'att-new', selected: true },
+      ]);
     });
   });
 });

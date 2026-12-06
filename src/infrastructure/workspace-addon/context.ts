@@ -60,6 +60,7 @@ const workspaceRequestHeadersValidator = compileValidator(WorkspaceRequestHeader
 
 export interface WorkspaceExecutionContext {
   userOAuthToken?: string | undefined;
+  driveUserOAuthToken?: string | undefined;
   userEmail?: string | undefined;
   hostApp?: string | undefined;
   gmail?: {
@@ -145,9 +146,12 @@ export function extractWorkspaceExecutionContext(
   const headers: Record<string, string | string[] | undefined> =
     workspaceRequestHeadersValidator.check(rawHeaders) ? rawHeaders : {};
 
-  const userOAuthToken =
+  const driveUserOAuthToken =
     event.authorizationEventObject?.userOAuthToken ??
-    event.userOAuthToken ??
+    event.userOAuthToken;
+
+  const userOAuthToken =
+    driveUserOAuthToken ??
     event.gmail?.accessToken;
 
   let validationErrors: string[] | undefined;
@@ -194,6 +198,7 @@ export function extractWorkspaceExecutionContext(
 
   return {
     userOAuthToken: typeof userOAuthToken === 'string' ? userOAuthToken : undefined,
+    driveUserOAuthToken: typeof driveUserOAuthToken === 'string' ? driveUserOAuthToken : undefined,
     userEmail,
     hostApp: event.commonEventObject?.hostApp ?? event.hostApp,
     gmail: event.gmail

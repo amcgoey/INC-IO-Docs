@@ -63,9 +63,15 @@ export function extractSharedActionParameters(
       ? rawSelectedLogId.trim()
       : undefined;
 
+  const pickedFiles =
+    ctx.pickedFiles && ctx.pickedFiles.length > 0
+      ? JSON.stringify(ctx.pickedFiles)
+      : undefined;
+
   return {
     ...(previousSpaceId !== undefined ? { previousSpaceId } : {}),
     ...(previousSelectedLogId !== undefined ? { previousSelectedLogId } : {}),
+    ...(pickedFiles !== undefined ? { pickedFiles } : {}),
   };
 }
 
@@ -265,7 +271,12 @@ export function createWorkspaceAddonViewSchema(
     },
 
     // 5. Admin Section (always present)
-    admin: () => buildDocumentAdminSection(),
+    admin: (ctx: UiViewAdapterContext) => {
+      const actionParams = getMergedActionParameters(ctx);
+      return buildDocumentAdminSection(
+        actionParams ? { actionParameters: actionParams } : undefined
+      );
+    },
   };
 
   const compose: WorkspaceAddonViewComposer = (
