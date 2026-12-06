@@ -21,6 +21,7 @@ Operational and architectural reference for provisioning isolated Google Cloud P
 | **Pulumi State Bucket** | `gs://inc-io-docs-dev-pulumi-state` | `gs://inc-io-docs-prod-pulumi-state` |
 | **Pulumi Stack** | `dev` ([`infra/pulumi/Pulumi.dev.yaml`](../infra/pulumi/Pulumi.dev.yaml)) | `prod` ([`infra/pulumi/Pulumi.prod.yaml`](../infra/pulumi/Pulumi.prod.yaml)) |
 | **Cloud Run Service** | `inc-io-docs-dev` | `inc-io-docs-prod` |
+| **Picker Cloud Run Service** ([ADR-0030](adr/0030-public-static-picker-cloud-run-service.md)) | `inc-io-docs-picker-dev` | `inc-io-docs-picker-prod` |
 | **CI Deployer Identity** | `ci-deployer@inc-io-docs-dev.iam.gserviceaccount.com` | `ci-deployer@inc-io-docs-prod.iam.gserviceaccount.com` |
 | **Runtime Identity** | `addon-runtime@inc-io-docs-dev.iam.gserviceaccount.com` | `addon-runtime@inc-io-docs-prod.iam.gserviceaccount.com` |
 | **Invoker Identity** | `addon-invoker@inc-io-docs-dev.iam.gserviceaccount.com` | `addon-invoker@inc-io-docs-prod.iam.gserviceaccount.com` |
@@ -63,6 +64,30 @@ has(assertion.environment) && assertion.environment == '<Environment>' && assert
 
 ---
 
+### One-Time Pre-Deployment & Picker Credential Setup
+
+Before running the automated deployment pipeline for `dev` or `prod`:
+
+1. **Delete the `inc-io-docs-picker-dev` Feasibility-Spike Service (one-time `dev` cleanup)**:
+   Before the first `dev` Pulumi `up`, delete the temporary `inc-io-docs-picker-dev` Cloud Run service created during the feasibility spike so Pulumi can provision and own the resource without an existing-service collision:
+   ```bash
+   gcloud run services delete inc-io-docs-picker-dev \
+     --region=us-east4 \
+     --project=inc-io-docs-dev
+   ```
+2. **Provision Picker OAuth Client & Browser API Key (one-time per environment)**:
+   In Google Cloud Console for the target project (`inc-io-docs-dev` or `inc-io-docs-prod`):
+   - **OAuth 2.0 Client ID (`Web application`)**: Create a client for the Picker overlay and add the deployed Picker Cloud Run origin (`https://inc-io-docs-picker-<env>-...a.run.app` from `pulumi stack output pickerUrl`) to **Authorized JavaScript origins**.
+   - **Browser API Key**: Create an API key restricted to the **Google Picker API** (`picker.googleapis.com`) and **HTTP referrers** matching the Picker Cloud Run origin (`<pickerUrl>/*`).
+3. **Configure GitHub Environment Variables & Secrets (`dev` / `prod`)**:
+   Set the following on the target GitHub Environment (in addition to `infra/bootstrap.ps1` outputs):
+   - **Variables (`vars`)**: `WORKSPACE_ADDON_OAUTH_CLIENT_ID`, `PICKER_OAUTH_CLIENT_ID`
+   - **Secrets (`secrets`)**: `SUBMITTAL_COVER_SHEET_TEMPLATE_ID`, `PICKER_API_KEY`
+
+   `.github/workflows/deploy.yml` validates all four before running `pulumi up`.
+
+---
+
 ## 2. Pulumi Infrastructure as Code (`infra/pulumi/`)
 
 All project runtime infrastructure is managed declaratively by the shared `AppInfrastructure` (`custom:app:AppInfrastructure`) construct in [`infra/pulumi/app-infrastructure.ts`](../infra/pulumi/app-infrastructure.ts) and instantiated by [`infra/pulumi/index.ts`](../infra/pulumi/index.ts).
@@ -77,16 +102,24 @@ Both [`infra/pulumi/Pulumi.dev.yaml`](../infra/pulumi/Pulumi.dev.yaml) and [`inf
 | **`gcp:region`** | `us-east4` | `us-east4` | Target GCP region for Artifact Registry and Cloud Run. |
 | **`inc-io-docs-infra:repositoryName`** | `inc-io-docs` | `inc-io-docs` | Artifact Registry Docker repository ID (`repositoryName`). |
 | **`inc-io-docs-infra:serviceName`** | `inc-io-docs-dev` | `inc-io-docs-prod` | Cloud Run v2 service name (`serviceName`). |
+| **`inc-io-docs-infra:pickerServiceName`** | `inc-io-docs-picker-dev` | `inc-io-docs-picker-prod` | Public static Picker Cloud Run v2 service name (`pickerServiceName`, [ADR-0030](adr/0030-public-static-picker-cloud-run-service.md)). |
+| **`inc-io-docs-infra:pickerEnv`** | `dev` | `prod` | Environment passed as `PICKER_ENV` to both containers. |
 | **`inc-io-docs-infra:invokerName`** | `addon-invoker` | `addon-invoker` | Dedicated Cloud Run invoker service account ID (`invokerName`). |
-| **`inc-io-docs-infra:image`** *(CI override)* | `<region>-docker.pkg.dev/...:<imageTag>` | `<region>-docker.pkg.dev/...:<imageTag>` | Container image tag (`image` / `imageTag`) injected via Pulumi `config-map` during CI deployment. |
+| **`inc-io-docs-infra:image`** *(CI override)* | `<region>-docker.pkg.dev/...:<imageTag>` | `<region>-docker.pkg.dev/...:<imageTag>` | Main Add-on container image tag injected via Pulumi `config-map` during CI deployment. |
+| **`inc-io-docs-infra:pickerImage`** *(CI override)* | `<region>-docker.pkg.dev/.../inc-io-docs-picker:<imageTag>` | `<region>-docker.pkg.dev/.../inc-io-docs-picker:<imageTag>` | Picker static container image tag injected via Pulumi `config-map` during CI deployment. |
+| **`inc-io-docs-infra:workspaceAddonOauthClientId`** *(CI override)* | *(unset in YAML; CI `vars`)* | *(unset in YAML; CI `vars`)* | Add-on `userIdToken` audience (`WORKSPACE_ADDON_OAUTH_CLIENT_ID`, [ADR-0029](adr/0029-user-id-token-partitioning-for-cached-api-data.md)). |
+| **`inc-io-docs-infra:pickerOauthClientId`** *(CI override)* | *(unset in YAML; CI `vars`)* | *(unset in YAML; CI `vars`)* | Picker browser OAuth 2.0 Client ID (`PICKER_OAUTH_CLIENT_ID`). |
+| **`inc-io-docs-infra:pickerApiKey`** *(CI secret override)* | *(unset in YAML; CI `secret: true`)* | *(unset in YAML; CI `secret: true`)* | Picker browser API key (`PICKER_API_KEY`). |
 | **`inc-io-docs-infra:submittalCoverSheetTemplateId`** *(CI secret override)* | *(unset in YAML; CI `secret: true`)* | *(unset in YAML; CI `secret: true`)* | Confidential Google Drive file ID supplied from the GitHub Environment secret `SUBMITTAL_COVER_SHEET_TEMPLATE_ID` via Pulumi `config-map` (`secret: true`) and read via `infraConfig.getSecret("submittalCoverSheetTemplateId")` in [`infra/pulumi/index.ts`](../infra/pulumi/index.ts). Both `Pulumi.dev.yaml` and `Pulumi.prod.yaml` remain structurally identical and secret-free. |
 
 ### Provisioned Resources & Stack Outputs
 
-1. **Managed Project APIs (`gcp.projects.Service`)**: Enables `artifactregistry.googleapis.com`, `run.googleapis.com`, `compute.googleapis.com`, `drive.googleapis.com`, `appsmarket.googleapis.com`, `gsuiteaddons.googleapis.com`, `gmail.googleapis.com`, `docs.googleapis.com`, and `sheets.googleapis.com` with `disableOnDestroy: false`.
+1. **Managed Project APIs (`gcp.projects.Service`)**: Enables `artifactregistry.googleapis.com`, `run.googleapis.com`, `compute.googleapis.com`, `drive.googleapis.com`, `appsmarket.googleapis.com`, `gsuiteaddons.googleapis.com`, `gmail.googleapis.com`, `docs.googleapis.com`, `sheets.googleapis.com`, and `picker.googleapis.com` with `disableOnDestroy: false`.
 2. **Artifact Registry Repository (`gcp.artifactregistry.Repository`)**: Provisions the `DOCKER` repository `inc-io-docs` in `us-east4` and exports `repositoryUrl` (`us-east4-docker.pkg.dev/<project>/inc-io-docs`).
 3. **Service Accounts (`gcp.serviceaccount.Account`)**: Provisions `addon-invoker` (exporting `invokerServiceAccountEmail`) and the zero-privilege `addon-runtime` runtime identity.
-4. **Cloud Run v2 Service (`gcp.cloudrunv2.Service`)**: Deploys `inc-io-docs-dev` or `inc-io-docs-prod` bound to `template.serviceAccount = runtimeServiceAccount.email` (`addon-runtime`), listening on container port `8080` with `maxInstanceRequestConcurrency: 4` (configurable via `AppInfrastructureArgs.maxInstanceRequestConcurrency`) alongside `2` vCPU / `4Gi` memory limits and `NODE_OPTIONS=--max-old-space-size=3584` to bound peak in-memory PDF processing concurrency, plus environment variables `NODE_ENV=production` and `SKIP_SPACE_VALIDATION=true`. When `AppInfrastructureArgs.submittalCoverSheetTemplateId` is non-empty after trimming, `AppInfrastructure` conditionally injects `SUBMITTAL_COVER_SHEET_TEMPLATE_ID` into the Cloud Run container `envs`; when omitted or empty, it is excluded so initial bootstrap runs stay unblocked. Exports the HTTPS endpoint as `serviceUrl`.
+4. **Cloud Run v2 Services (`gcp.cloudrunv2.Service`)**:
+   - **Private Add-on Service (`inc-io-docs-dev` / `inc-io-docs-prod`)**: Bound to `template.serviceAccount = runtimeServiceAccount.email` (`addon-runtime`), port `8080`, `maxInstanceRequestConcurrency: 4`, `2` vCPU / `4Gi` memory limits, `NODE_OPTIONS=--max-old-space-size=3584`, `NODE_ENV=production`, `SKIP_SPACE_VALIDATION=true`, `PICKER_URL`, `PICKER_ENV`, and conditional `SUBMITTAL_COVER_SHEET_TEMPLATE_ID` / `WORKSPACE_ADDON_OAUTH_CLIENT_ID`. Exports `serviceUrl`.
+   - **Public Static Picker Service (`inc-io-docs-picker-dev` / `inc-io-docs-picker-prod`, [ADR-0030](adr/0030-public-static-picker-cloud-run-service.md))**: Bound to `addon-runtime` with `invokerIamDisabled: true`, `maxInstanceRequestConcurrency: 80`, `1` vCPU / `256Mi` memory limits, `PICKER_APP_ID` (project number), `PICKER_ENV`, and conditional `PICKER_OAUTH_CLIENT_ID` / `PICKER_API_KEY`. Exports `pickerUrl`.
 5. **`ServiceIdentity` & Cloud Run Invoker Bindings (`CloudRunInvokerBinding`)**: Provisions `gcp.projects.ServiceIdentity` for `gsuiteaddons.googleapis.com`, resolves the project number dynamically via `gcp.organizations.getProjectOutput`, and binds `roles/run.invoker` (`gcp.cloudrunv2.ServiceIamMember`) to both `addon-invoker` and `service-<projectNumber>@gcp-sa-gsuiteaddons.iam.gserviceaccount.com`.
 
 Run the infrastructure bootstrap (`test/infra/`) and Pulumi (`infra/pulumi/`) tests and TypeScript typechecks locally via:
@@ -104,9 +137,10 @@ npm run test:infra
 
 Rather than mutating a tracked deployment file in place, the repository tracks [`infra/deployment.template.json`](../infra/deployment.template.json) and gitignores the rendered `infra/deployment.json` output.
 
-`infra/deployment.template.json` declares the 5 required Google OAuth scopes (`drive`, `drive.addons.metadata.readonly`, `gmail.addons.execute`, `gmail.readonly`, `userinfo.email`) and three template tokens:
+`infra/deployment.template.json` declares the 5 required Google OAuth scopes (`drive`, `drive.addons.metadata.readonly`, `gmail.addons.execute`, `gmail.readonly`, `userinfo.email`) and four template tokens:
 - `{{ADDON_NAME}}`: Environment-specific display name (`"INC-IO Docs (Dev)"` for `dev`, `"INC-IO Docs"` for `prod`).
 - `{{LOGO_URL}}`: Companion icon HTTPS URL (`DEFAULT_DEV_LOGO_URL` pointing to [`assets/branding/icon-dev-48x48.png`](../assets/branding/icon-dev-48x48.png) on `develop`, or `DEFAULT_PROD_LOGO_URL` pointing to [`assets/branding/icon-48x48.png`](../assets/branding/icon-48x48.png) on `main`).
+- `{{PICKER_URL}}`: Normalized Picker Cloud Run HTTPS `pickerUrl` injected into `addOns.common.openLinkUrlPrefixes` as `["{{PICKER_URL}}/"]`.
 - `{{BASE_URL}}`: Normalized Cloud Run HTTPS `serviceUrl` injected into:
   - `addOns.common.homepageTrigger.runFunction`: `{{BASE_URL}}/workspace/homepage`
   - `addOns.drive.homepageTrigger.runFunction`: `{{BASE_URL}}/workspace/homepage`
@@ -117,13 +151,15 @@ Render and validate `infra/deployment.json` using [`infra/generate-deployment-ma
 
 ```bash
 # Render infra/deployment.json for development
-npm run generate:manifest -- --service-url https://inc-io-docs-dev-example.a.run.app --environment dev
+npm run generate:manifest -- --service-url https://inc-io-docs-dev-example.a.run.app --picker-url https://inc-io-docs-picker-dev-example.a.run.app --environment dev
 
 # Render infra/deployment.json for production
-npm run generate:manifest -- --service-url https://inc-io-docs-prod-example.a.run.app --environment prod
+npm run generate:manifest -- --service-url https://inc-io-docs-prod-example.a.run.app --picker-url https://inc-io-docs-picker-prod-example.a.run.app --environment prod
 ```
 
-`generateDeploymentManifest()` enforces `^https://` on `serviceUrl` and `logoUrl`, strips trailing slashes from `serviceUrl`, fails fast if any `{{...}}` token remains unresolved, and validates the rendered JSON against `DeploymentManifestSchema`.
+`generateDeploymentManifest()` enforces `^https://` on `serviceUrl`, `pickerUrl`, and `logoUrl`, strips trailing slashes, fails fast if any `{{...}}` token remains unresolved, and validates the rendered JSON against `DeploymentManifestSchema`.
+
+For local ngrok tunneling via [`infra/tunnel.ps1`](../infra/tunnel.ps1), supply the `dev` Picker origin via `-PickerUrl https://<picker-origin>`, `$env:PICKER_URL`, or `PICKER_URL=` (and `PICKER_ENV=dev`) in your repo-root `.env` (see [`.env.example`](../.env.example)).
 
 ### Deterministic PNG Branding Pipeline (`npm run generate:branding`)
 
@@ -184,16 +220,11 @@ npm run test:all
 
 The deployment workflow ([`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml)) converges Cloud Run and the `Workspace Addon` deployment for `develop` (`environment: dev` → `inc-io-docs-dev`) and `main` (`environment: prod` → `inc-io-docs-prod`):
 
-1. **Isolated Production Container Build**: Runs `docker build` before cloud mutations. The multi-stage `Dockerfile` compiles only runtime `src/**/*.ts` code via `npm run build` (`tsc -p tsconfig.build.json`), while `.dockerignore` excludes `infra/`, `test/`, `docs/`, `.agents/`, `.github/`, and `.env`.
+1. **Isolated Production Container Builds**: Runs `docker build` for both the root Add-on image (`./Dockerfile`) and the standalone Picker image (`./picker/Dockerfile`) before cloud mutations.
 2. **3-Way WIF Authentication**: Authenticates to GCP via `google-github-actions/auth@v3` using the GitHub Environment's `WIF_PROVIDER` and `GCP_SERVICE_ACCOUNT` secrets.
-3. **Bootstrap & Artifact Registry Convergence**: Resolves the currently deployed Cloud Run image (or falls back to `us-docker.pkg.dev/cloudrun/container/hello` on first run) and runs `pulumi up` on the target stack (`dev` or `prod` in `gs://<project>-pulumi-state`) so the Artifact Registry repository exists before pushing.
-4. **Image Push & Cloud Run Rollout**: Pushes the tagged container image (`:<github.sha>` and `:v0.5.0` / `:latest`) to `us-east4-docker.pkg.dev/<project>/inc-io-docs/inc-io-docs`, then executes `pulumi up` via `pulumi/actions@v7` with `config-map` passing both `image` (`IMAGE_SHA_TAG`) and `submittalCoverSheetTemplateId` (`${{ secrets.SUBMITTAL_COVER_SHEET_TEMPLATE_ID }}`, `secret: true`) from the target `dev` or `prod` GitHub Environment so `AppInfrastructure` rolls out the new Cloud Run v2 revision with `SUBMITTAL_COVER_SHEET_TEMPLATE_ID` injected without storing secrets in `Pulumi.dev.yaml` or `Pulumi.prod.yaml`.
-5. **Manifest Generation & Add-on Update**: Reads `serviceUrl` from `pulumi stack output serviceUrl`, executes `npm run generate:manifest -- --service-url "$SERVICE_URL" --environment <dev|prod>`, and updates the `Workspace Addon` deployment via:
-   ```bash
-   gcloud workspace-add-ons deployments replace inc-io-docs \
-     --deployment-file=infra/deployment.json \
-     --project="$PROJECT_ID"
-   ```
+3. **Bootstrap & Artifact Registry Convergence**: Runs `pulumi up` on first run if the Artifact Registry repository does not yet exist.
+4. **Image Push & Cloud Run Rollout**: Pushes both tagged container images (`inc-io-docs` and `inc-io-docs-picker`) to `us-east4-docker.pkg.dev/<project>/inc-io-docs/`, validates `SUBMITTAL_COVER_SHEET_TEMPLATE_ID`, `WORKSPACE_ADDON_OAUTH_CLIENT_ID`, `PICKER_OAUTH_CLIENT_ID`, and `PICKER_API_KEY`, then executes `pulumi up` via `pulumi/actions@v7` with `config-map` passing `image`, `pickerImage`, `submittalCoverSheetTemplateId` (`secret: true`), `workspaceAddonOauthClientId`, `pickerOauthClientId`, and `pickerApiKey` (`secret: true`).
+5. **Manifest Generation, Add-on Update & Readiness Smoke Test**: Reads `serviceUrl` and `pickerUrl` from Pulumi stack outputs, runs `npm run generate:manifest -- --service-url "$SERVICE_URL" --picker-url "$PICKER_URL" --environment <dev|prod>`, updates the `Workspace Addon` deployment (`gcloud workspace-add-ons deployments replace` / `create`), and runs `npm run verify:deployment -- --service-url "$SERVICE_URL" --picker-url "$PICKER_URL" ...` to verify Cloud Run, `openLinkUrlPrefixes`, IAM auth, and Picker `COOP`/`COEP` header omission.
 
 ### `v0.5.0` GitHub Release Pipeline on `main`
 
