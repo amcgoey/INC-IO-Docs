@@ -22,7 +22,7 @@
     "lint": "tsx infra/lint.ts",
     "lint:eslint": "eslint .",
     "lint:semgrep": "semgrep scan --config semgrep.yml --error",
-    "typecheck": "tsc --noEmit && npm --prefix infra/pulumi run typecheck",
+    "typecheck": "tsc --noEmit && npm --prefix infra/pulumi run typecheck && npm --prefix picker run typecheck",
     "typecheck:infra": "npm --prefix infra/pulumi run typecheck",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/src/app/server.js",

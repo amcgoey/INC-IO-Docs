@@ -37,6 +37,7 @@ jobs:
         run: |
           npm ci
           npm --prefix infra/pulumi ci
+          npm --prefix picker ci
 
       - name: Lint (ESLint + Semgrep + Knip)
         run: npm run lint
