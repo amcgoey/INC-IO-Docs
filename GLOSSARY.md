@@ -102,11 +102,11 @@ The immutable pipeline state carried across a workflow's **Activity** sequence s
 _Avoid_: PipelineState, WorkflowState, ExecutionBag
 
 **SourceFile**:
-A storage-agnostic descriptor for an input file or folder processed by an **Activity**, which a **DocumentType** may restrict to files only.
+A storage-agnostic descriptor for an input file or folder processed by an **Activity**, carrying a required per-item `origin` (`'drive' | 'uploaded' | 'gmail-attachment' | 'email-pdf'`) that distinguishes Drive items, staged uploads, Gmail attachments, and rendered email PDFs, which a **DocumentType** may restrict to files only.
 _Avoid_: SelectedItem, Attachment, RawFile
 
 **SourceContext**:
-A normalized representation of a source's metadata and structured content inspected by **SourceParser** to pre-populate UI state before filing.
+A normalized representation of a source's metadata, per-item `origin`-tagged `items`, optional `candidateSpaces`, and structured email content inspected by **SourceParser** to infer routing and pre-populate UI state before filing.
 _Avoid_: ParseInput, RawEventContext, SourcePayload
 
 **FileLocator**:
@@ -157,3 +157,15 @@ _Avoid_: GoogleCard, UiCard, JsonResponse
 
 **UiViewSchema**:
 A declarative layout within a driving adapter specifying which **UiBlock**s compose a **UiView**.
+
+**PickerOverlay**:
+The public static browser application launched from **Workspace Addon** via `openLink` (`OVERLAY` + `RELOAD`) to pick Google Drive items or upload local files into **StagingFolder**.
+
+**PickerHandoff**:
+An ephemeral, `appProperties`-tagged `schemaVersion: 1` JSON file written by **PickerOverlay** to **StagingFolder** and consumed once by **UiProcessManager** on card reload.
+
+**StagingFolder**:
+The `My Drive` root folder tagged with `incIoRole: 'picker-staging'` and `incIoEnv` where **PickerOverlay** stages uploaded local files and **PickerHandoff** payloads.
+
+**contextKey**:
+The deterministic root-trigger identifier (`drive:homepage`, `drive:items:<sorted-ids>`, or `gmail:message:<rootEventMessageId>`) binding a **PickerHandoff** to its originating **Workspace Addon** tab.
