@@ -438,7 +438,7 @@ describe('ui-process-manager.wiring (CQRS Loop)', () => {
           contact: 'Alice Corp',
           date: '260920',
         },
-        sourceFiles: [{ id: 'file-123' }],
+        sourceFiles: [{ id: 'file-123', origin: 'drive' }],
       },
       'onSubmit'
     );
@@ -1491,6 +1491,7 @@ describe('ui-process-manager.wiring (CQRS Loop)', () => {
               id: 'file-2',
               name: 'Second.png',
               mimeType: 'image/png',
+              origin: 'drive',
             },
           ],
         },
