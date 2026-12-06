@@ -67,6 +67,7 @@ export const WorkspaceAddonDeploymentDescriptorSchema = Type.Object({
               runFunction: Type.Optional(Type.String()),
             })
           ),
+          openLinkUrlPrefixes: Type.Optional(Type.Array(Type.String())),
         })
       ),
     })
@@ -88,9 +89,17 @@ export const WorkspaceCardResponseSchema = Type.Union([
   WorkspaceCardRenderActionsSchema,
 ]);
 
+const PickerConfigSchema = Type.Object({
+  env: Type.Union([Type.Literal('dev'), Type.Literal('prod')]),
+  clientId: Type.String({ minLength: 1 }),
+  apiKey: Type.String({ minLength: 1 }),
+  appId: Type.String({ minLength: 1 }),
+});
+
 export interface HttpProbeResponse {
   status: number;
   body: string;
+  headers: Record<string, string>;
 }
 
 export interface DeploymentReadinessPort {
@@ -107,6 +116,7 @@ export interface DeploymentReadinessPort {
     url: string;
     authorizationBearer?: string | undefined;
   }): Promise<HttpProbeResponse>;
+  getHttp(params: { url: string }): Promise<HttpProbeResponse>;
   log?: ((message: string) => void) | undefined;
 }
 
@@ -118,6 +128,7 @@ export interface VerifyDeploymentReadinessOptions {
   repoName: string;
   oidcBearerCredential: string;
   requiredTemplateEnvVars?: string[] | undefined;
+  pickerUrl?: string | undefined;
 }
 
 const DRIVE_FILE_ID_PATTERN = /^[A-Za-z0-9_-]{10,}$/;
@@ -140,26 +151,39 @@ export interface VerifyDeploymentReadinessResult {
   homepageTriggerUrl: string;
   unauthenticatedStatusCode: number;
   authenticatedStatusCode: number;
+  pickerIndexStatusCode?: number | undefined;
+  pickerConfigStatusCode?: number | undefined;
+}
+
+function normalizeHttpsUrl(url: string, fieldName: string): string {
+  const normalized = url.trim().replace(/\/+$/, '');
+  if (!normalized.startsWith('https://')) {
+    throw new Error(
+      `${fieldName} must be a valid HTTPS URL starting with "https://", received: "${url}"`
+    );
+  }
+  return normalized;
 }
 
 /**
- * Deep module that verifies post-deployment readiness across all 4 control-plane and HTTP checks:
+ * Deep module that verifies post-deployment readiness across all control-plane and HTTP checks:
  * 1. Cloud Run revision readiness (URI match, latestReady === latestCreated, Ready === True)
- * 2. Google Workspace Add-on deployment homepageTrigger alignment
+ * 2. Google Workspace Add-on deployment homepageTrigger (and optional openLinkUrlPrefixes) alignment
  * 3. Cloud Run IAM privacy check (unauthenticated POST rejected with 401 or 403)
  * 4. Live container & Workspace Addon execution check (OIDC-authenticated POST returns 200 + Card JSON)
+ * 5. Optional Picker service GET / check (200, COOP/COEP absent, CSP present)
+ * 6. Optional Picker service GET /config.json check (200, Cache-Control: no-store, valid config JSON)
  */
 export async function verifyDeploymentReadiness(
   options: VerifyDeploymentReadinessOptions,
   port: DeploymentReadinessPort
 ): Promise<VerifyDeploymentReadinessResult> {
   const log = port.log ?? ((msg: string) => console.log(msg));
-  const expectedUrl = options.serviceUrl.trim().replace(/\/+$/, '');
-  if (!expectedUrl.startsWith('https://')) {
-    throw new Error(
-      `serviceUrl must be a valid HTTPS URL starting with "https://", received: "${options.serviceUrl}"`
-    );
-  }
+  const expectedUrl = normalizeHttpsUrl(options.serviceUrl, 'serviceUrl');
+  const expectedPickerUrl =
+    options.pickerUrl !== undefined
+      ? normalizeHttpsUrl(options.pickerUrl, 'pickerUrl')
+      : undefined;
 
   // Check 1: Cloud Run Revision Readiness
   log('==> Check 1: Cloud Run Revision Readiness');
@@ -269,6 +293,17 @@ export async function verifyDeploymentReadiness(
 
   log(`✓ Workspace Add-on homepageTrigger verified: ${runFunction}`);
 
+  if (expectedPickerUrl) {
+    const expectedPrefix = `${expectedPickerUrl}/`;
+    const prefixes = rawAddon.addOns?.common?.openLinkUrlPrefixes ?? [];
+    if (!prefixes.includes(expectedPrefix)) {
+      throw new Error(
+        `Workspace Add-on openLinkUrlPrefixes mismatch: expected "${expectedPrefix}" in [${prefixes.join(', ')}]`
+      );
+    }
+    log(`✓ Workspace Add-on openLinkUrlPrefixes verified: ${expectedPrefix}`);
+  }
+
   // Check 3: Cloud Run IAM Privacy Check (Unauthenticated Probe)
   log('==> Check 3: Cloud Run IAM Privacy Check (Unauthenticated Probe)');
   const unauthResp = await port.postWorkspaceHomepage({
@@ -316,13 +351,97 @@ export async function verifyDeploymentReadiness(
 
   log('✓ Authenticated Workspace Add-on execution verified (valid Card JSON received)');
 
+  let pickerIndexStatusCode: number | undefined;
+  let pickerConfigStatusCode: number | undefined;
+
+  if (expectedPickerUrl) {
+    // Check 5: Picker Service HTML & Headers Probe (GET /)
+    log('==> Check 5: Picker Service HTML & Headers Probe');
+    const pickerIndexUrl = `${expectedPickerUrl}/`;
+    const pickerIndexResp = await port.getHttp({ url: pickerIndexUrl });
+    if (pickerIndexResp.status !== 200) {
+      throw new Error(
+        `Error: Picker index probe failed with HTTP ${pickerIndexResp.status} (expected 200)`
+      );
+    }
+    if ('cross-origin-opener-policy' in pickerIndexResp.headers) {
+      throw new Error(
+        'Error: Picker index response must not include Cross-Origin-Opener-Policy header'
+      );
+    }
+    if ('cross-origin-embedder-policy' in pickerIndexResp.headers) {
+      throw new Error(
+        'Error: Picker index response must not include Cross-Origin-Embedder-Policy header'
+      );
+    }
+    const csp = pickerIndexResp.headers['content-security-policy']?.trim();
+    if (!csp) {
+      throw new Error(
+        'Error: Picker index response is missing Content-Security-Policy header'
+      );
+    }
+    pickerIndexStatusCode = pickerIndexResp.status;
+    log('✓ Picker index HTML and security headers verified');
+
+    // Check 6: Picker Runtime Config Probe (GET /config.json)
+    log('==> Check 6: Picker Runtime Config Probe');
+    const pickerConfigUrl = `${expectedPickerUrl}/config.json`;
+    const pickerConfigResp = await port.getHttp({ url: pickerConfigUrl });
+    if (pickerConfigResp.status !== 200) {
+      throw new Error(
+        `Error: Picker config probe failed with HTTP ${pickerConfigResp.status} (expected 200)`
+      );
+    }
+    const cacheControl = pickerConfigResp.headers['cache-control'] ?? '';
+    const cacheDirectives = cacheControl
+      .toLowerCase()
+      .split(',')
+      .map((directive) => directive.trim());
+    if (!cacheDirectives.includes('no-store')) {
+      throw new Error(
+        `Error: Picker config response must include "Cache-Control: no-store", got "${cacheControl}"`
+      );
+    }
+    let parsedConfig: unknown;
+    try {
+      parsedConfig = JSON.parse(pickerConfigResp.body);
+    } catch (error) {
+      throw new Error(
+        `Picker config response is not valid JSON: ${pickerConfigResp.body}`,
+        { cause: error }
+      );
+    }
+    if (
+      !Value.Check(PickerConfigSchema, parsedConfig) ||
+      !parsedConfig.clientId.trim() ||
+      !parsedConfig.apiKey.trim() ||
+      !parsedConfig.appId.trim()
+    ) {
+      throw new Error(
+        `Picker config response failed validation: ${JSON.stringify(parsedConfig)}`
+      );
+    }
+    pickerConfigStatusCode = pickerConfigResp.status;
+    log(`✓ Picker runtime config verified (env=${parsedConfig.env})`);
+  }
+
   return {
     readyRevisionName: latestReady,
     serviceUri: uri,
     homepageTriggerUrl: runFunction,
     unauthenticatedStatusCode: unauthResp.status,
     authenticatedStatusCode: authResp.status,
+    pickerIndexStatusCode,
+    pickerConfigStatusCode,
   };
+}
+
+function normalizeHeaders(headers: Headers): Record<string, string> {
+  const normalized: Record<string, string> = {};
+  headers.forEach((value, key) => {
+    normalized[key.toLowerCase()] = value;
+  });
+  return normalized;
 }
 
 /**
@@ -380,6 +499,18 @@ export function createCliAndHttpReadinessAdapter(
       return {
         status: response.status,
         body,
+        headers: normalizeHeaders(response.headers),
+      };
+    },
+    async getHttp({ url }) {
+      const response = await fetch(url, {
+        method: 'GET',
+      });
+      const body = await response.text();
+      return {
+        status: response.status,
+        body,
+        headers: normalizeHeaders(response.headers),
       };
     },
   };
