@@ -186,7 +186,7 @@ describe.skipIf(!TEST_FOLDER_ID)(
       for (const entry of entries) {
         const service = await liveWiring.documentServiceFactory({
           selectedLogId: copiedSpreadsheetId,
-          sourceFiles: [{ id: entry.file.id, name: entry.file.name, mimeType: 'application/pdf' }],
+          sourceFiles: [{ id: entry.file.id, name: entry.file.name, mimeType: 'application/pdf', origin: 'drive' }],
         });
 
         const { result, counts } = await liveWiring.apiTracker.measure(() =>
@@ -194,7 +194,7 @@ describe.skipIf(!TEST_FOLDER_ID)(
             {
               type: 'submittal-ffe',
               space,
-              sourceFiles: [{ id: entry.file.id, name: entry.file.name, mimeType: 'application/pdf' }],
+              sourceFiles: [{ id: entry.file.id, name: entry.file.name, mimeType: 'application/pdf', origin: 'drive' }],
               data: entry.data,
             },
             'onSubmit'
@@ -779,7 +779,7 @@ describe.skipIf(!TEST_FOLDER_ID)(
 
         const optFfeService = await liveWiring.documentServiceFactory({
           selectedLogId: optSpreadsheetId,
-          sourceFiles: [{ id: optFfeFile.id, name: optFfeFile.name, mimeType: 'application/pdf' }],
+          sourceFiles: [{ id: optFfeFile.id, name: optFfeFile.name, mimeType: 'application/pdf', origin: 'drive' }],
         });
         const ffeSubmit = await optFfeService.processDocument(
           {

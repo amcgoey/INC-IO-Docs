@@ -125,7 +125,7 @@ describe.skipIf(!TEST_FOLDER_ID || !COVER_SHEET_TEMPLATE_ID)(
       const liveWiring = requireWiring();
       const service = await liveWiring.documentServiceFactory({
         selectedLogId: copiedSpreadsheetId,
-        sourceFiles: [{ id: archPdfFileId, name: archPdfFileName, mimeType: 'application/pdf' }],
+        sourceFiles: [{ id: archPdfFileId, name: archPdfFileName, mimeType: 'application/pdf', origin: 'drive' }],
       });
 
       const { result, counts } = await liveWiring.apiTracker.measure(() =>
@@ -133,7 +133,7 @@ describe.skipIf(!TEST_FOLDER_ID || !COVER_SHEET_TEMPLATE_ID)(
           {
             type: 'submittal-arch',
             space,
-            sourceFiles: [{ id: archPdfFileId, name: archPdfFileName, mimeType: 'application/pdf' }],
+            sourceFiles: [{ id: archPdfFileId, name: archPdfFileName, mimeType: 'application/pdf', origin: 'drive' }],
             data: {
               status: 'Open',
               section: '071200',
@@ -215,7 +215,7 @@ describe.skipIf(!TEST_FOLDER_ID || !COVER_SHEET_TEMPLATE_ID)(
       const liveWiring = requireWiring();
       const service = await liveWiring.documentServiceFactory({
         selectedLogId: copiedSpreadsheetId,
-        sourceFiles: [{ id: ffeTextFileId, name: ffeTextFileName, mimeType: 'text/plain' }],
+        sourceFiles: [{ id: ffeTextFileId, name: ffeTextFileName, mimeType: 'text/plain', origin: 'drive' }],
       });
 
       const { result, counts } = await liveWiring.apiTracker.measure(() =>
@@ -223,7 +223,7 @@ describe.skipIf(!TEST_FOLDER_ID || !COVER_SHEET_TEMPLATE_ID)(
           {
             type: 'submittal-ffe',
             space,
-            sourceFiles: [{ id: ffeTextFileId, name: ffeTextFileName, mimeType: 'text/plain' }],
+            sourceFiles: [{ id: ffeTextFileId, name: ffeTextFileName, mimeType: 'text/plain', origin: 'drive' }],
             data: {
               status: 'Open',
               specTag: 'AC102',

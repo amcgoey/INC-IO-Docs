@@ -212,11 +212,26 @@ describe('Document Ports & DTOs', () => {
       id: 'file-xyz-99',
       name: 'invoice.pdf',
       mimeType: 'application/pdf',
+      origin: 'drive',
     };
     expect(Value.Check(SourceFileSchema, validSourceFile)).toBe(true);
 
+    const missingOrigin = {
+      id: 'file-xyz-99',
+      name: 'invoice.pdf',
+      mimeType: 'application/pdf',
+    };
+    expect(Value.Check(SourceFileSchema, missingOrigin)).toBe(false);
+
+    const invalidOrigin = {
+      id: 'file-xyz-99',
+      origin: 'unknown-origin',
+    };
+    expect(Value.Check(SourceFileSchema, invalidOrigin)).toBe(false);
+
     const invalidSourceFile = {
       name: 'invoice.pdf',
+      origin: 'drive',
     };
     expect(Value.Check(SourceFileSchema, invalidSourceFile)).toBe(false);
   });
@@ -228,7 +243,7 @@ describe('Document Ports & DTOs', () => {
       },
     };
 
-    const result = await hydrator.hydrate([{ id: 'file-1', name: 'test.pdf' }]);
+    const result = await hydrator.hydrate([{ id: 'file-1', origin: 'drive', name: 'test.pdf' }]);
     expect(result).toHaveLength(1);
     expect(result[0].content).toEqual(new Uint8Array([1, 2, 3]));
   });

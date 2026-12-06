@@ -624,7 +624,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           },
           sourceFiles: [
             {
-              id: 'drive-item-123',
+              id: 'drive-item-123', origin: 'drive',
               name: 'File.pdf',
             },
           ],
@@ -924,7 +924,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           type: 'communication-project',
           sourceFiles: [
             {
-              id: '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms',
+              id: '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms', origin: 'drive',
               name: '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms',
             },
           ],
@@ -978,7 +978,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           type: 'communication-project',
           sourceFiles: [
             {
-              id: '1ABC_xyz-789',
+              id: '1ABC_xyz-789', origin: 'drive',
               name: '1ABC_xyz-789',
             },
           ],
@@ -1114,8 +1114,8 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       expect(mockDocumentRunner.processDocument).toHaveBeenCalledWith(
         expect.objectContaining({
           sourceFiles: [
-            { id: 'drive-file-2', name: 'File2.png', mimeType: 'image/png' },
-            { id: 'drive-file-3', name: 'File3.txt', mimeType: 'text/plain' },
+            { id: 'drive-file-2', origin: 'drive', name: 'File2.png', mimeType: 'image/png' },
+            { id: 'drive-file-3', origin: 'drive', name: 'File3.txt', mimeType: 'text/plain' },
           ],
         }),
         'onSubmit'
@@ -1161,8 +1161,8 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       expect(mockDocumentRunner.processDocument).toHaveBeenCalledWith(
         expect.objectContaining({
           sourceFiles: [
-            { id: 'file-empty-strings', name: '', mimeType: '' },
-            { id: 'file-undefined-fields' },
+            { id: 'file-empty-strings', origin: 'drive', name: '', mimeType: '' },
+            { id: 'file-undefined-fields', origin: 'drive' },
           ],
         }),
         'onSubmit'
@@ -1735,7 +1735,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           },
           sourceFiles: [
             {
-              id: 'drive-item-123',
+              id: 'drive-item-123', origin: 'drive',
               name: 'File.pdf',
             },
           ],
@@ -2801,7 +2801,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
         expect.objectContaining({
           sourceFiles: [
             {
-              id: 'att-1',
+              id: 'att-1', origin: 'gmail-attachment',
               name: 'Invoice.pdf',
               mimeType: 'application/pdf',
             },
@@ -2882,7 +2882,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
         expect.objectContaining({
           sourceFiles: [
             {
-              id: 'att-bare',
+              id: 'att-bare', origin: 'gmail-attachment',
             },
           ],
         }),
@@ -2935,7 +2935,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           expect.objectContaining({
             sourceFiles: [
               {
-                id: 'email-pdf-msg-save-pdf-1',
+                id: 'email-pdf-msg-save-pdf-1', origin: 'email-pdf',
                 mimeType: 'application/pdf',
               },
             ],
@@ -2985,12 +2985,12 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           expect.objectContaining({
             sourceFiles: [
               {
-                id: 'att-1',
+                id: 'att-1', origin: 'gmail-attachment',
                 name: 'Invoice.pdf',
                 mimeType: 'application/pdf',
               },
               {
-                id: 'email-pdf-msg-both-123',
+                id: 'email-pdf-msg-both-123', origin: 'email-pdf',
                 mimeType: 'application/pdf',
               },
             ],
@@ -3037,11 +3037,11 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           expect.objectContaining({
             sourceFiles: [
               {
-                id: '1A2B3C4D5E6F',
+                id: '1A2B3C4D5E6F', origin: 'drive',
                 name: '1A2B3C4D5E6F',
               },
               {
-                id: 'email-pdf-msg-drive-combo',
+                id: 'email-pdf-msg-drive-combo', origin: 'email-pdf',
                 mimeType: 'application/pdf',
               },
             ],
@@ -3196,7 +3196,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           expect.objectContaining({
             sourceFiles: [
               {
-                id: 'email-pdf-msg-save-only-pdf',
+                id: 'email-pdf-msg-save-only-pdf', origin: 'email-pdf',
                 mimeType: 'application/pdf',
               },
             ],
@@ -3358,12 +3358,12 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
             },
             sourceFiles: [
               {
-                id: 'att-2-part-a',
+                id: 'att-2-part-a', origin: 'gmail-attachment',
                 name: 'Email2A.pdf',
                 mimeType: 'application/pdf',
               },
               {
-                id: 'att-2-part-b',
+                id: 'att-2-part-b', origin: 'gmail-attachment',
                 name: 'Email2B.png',
                 mimeType: 'image/png',
               },
@@ -3433,7 +3433,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
             },
             sourceFiles: [
               {
-                id: 'email-pdf-msg-email-2',
+                id: 'email-pdf-msg-email-2', origin: 'email-pdf',
                 mimeType: 'application/pdf',
               },
             ],
@@ -3496,12 +3496,12 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
             },
             sourceFiles: [
               {
-                id: 'att-2-part-a',
+                id: 'att-2-part-a', origin: 'gmail-attachment',
                 name: 'Email2A.pdf',
                 mimeType: 'application/pdf',
               },
               {
-                id: 'email-pdf-msg-email-2',
+                id: 'email-pdf-msg-email-2', origin: 'email-pdf',
                 mimeType: 'application/pdf',
               },
             ],
@@ -7215,7 +7215,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       expect((res as UiProcessRenderResult).notification).toBeUndefined();
       expect(mockDocumentRunner.processDocument).toHaveBeenCalledWith(
         expect.objectContaining({
-          sourceFiles: [{ id: 'file-2', name: 'Two.pdf', mimeType: 'application/pdf' }],
+          sourceFiles: [{ id: 'file-2', origin: 'drive', name: 'Two.pdf', mimeType: 'application/pdf' }],
         }),
         'onSubmit'
       );
@@ -7362,9 +7362,9 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       expect(mockDocumentRunner.processDocument).toHaveBeenCalledWith(
         expect.objectContaining({
           sourceFiles: expect.arrayContaining([
-            expect.objectContaining({ id: 'att-1' }),
-            expect.objectContaining({ id: 'att-2' }),
-            expect.objectContaining({ id: 'email-pdf-msg-comm' }),
+            expect.objectContaining({ id: 'att-1', origin: 'gmail-attachment' }),
+            expect.objectContaining({ id: 'att-2', origin: 'gmail-attachment' }),
+            expect.objectContaining({ id: 'email-pdf-msg-comm', origin: 'email-pdf' }),
           ]),
         }),
         'onSubmit'

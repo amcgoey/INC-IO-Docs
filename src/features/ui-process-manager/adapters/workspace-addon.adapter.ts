@@ -224,7 +224,7 @@ function resolveActiveSourceFiles(params: {
       if (!parsed) {
         return { files: [], invalidDriveUrl: true };
       }
-      activeSourceFiles.push({ id: parsed.id, name: parsed.id });
+      activeSourceFiles.push({ id: parsed.id, name: parsed.id, origin: 'drive' });
     }
   } else if (isGmail) {
     const formAttachmentIds = extractSelectFilesSet(normalizedContext.formData, SELECT_ATTACHMENTS_KEY);
@@ -284,6 +284,7 @@ function resolveActiveSourceFiles(params: {
       const meta = metaMap.get(id);
       return {
         id,
+        origin: 'gmail-attachment' as const,
         ...(meta?.name !== undefined ? { name: meta.name } : {}),
         ...(meta?.mimeType !== undefined ? { mimeType: meta.mimeType } : {}),
       };
@@ -304,6 +305,7 @@ function resolveActiveSourceFiles(params: {
       .filter((item) => checkedFileIds.has(item.id.trim()))
       .map((item) => ({
         id: item.id,
+        origin: 'drive' as const,
         ...(item.title !== undefined ? { name: item.title } : {}),
         ...(item.mimeType !== undefined ? { mimeType: item.mimeType } : {}),
       }));
@@ -320,6 +322,7 @@ function resolveActiveSourceFiles(params: {
       activeSourceFiles.push({
         id: `email-pdf-${selectedMessageId}`,
         mimeType: 'application/pdf',
+        origin: 'email-pdf',
       });
     }
   }

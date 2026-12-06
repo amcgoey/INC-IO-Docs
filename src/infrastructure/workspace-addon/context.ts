@@ -76,6 +76,7 @@ export interface WorkspaceExecutionContext {
     name?: string | undefined;
     mimeType?: string | undefined;
     content?: Uint8Array | undefined;
+    origin: 'drive' | 'uploaded' | 'gmail-attachment' | 'email-pdf';
   }> | undefined;
   validationErrors?: string[] | undefined;
   formData?: Record<string, unknown> | undefined;

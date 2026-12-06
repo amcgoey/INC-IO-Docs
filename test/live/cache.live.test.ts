@@ -169,7 +169,7 @@ describe.skipIf(!TEST_FOLDER_ID)(
       const writeCtx = {
         principalKey: SYNTHETIC_PRINCIPAL_KEY,
         selectedLogId: copiedSpreadsheetId,
-        sourceFiles: [{ id: archFile.id, name: archFile.name, mimeType: 'application/pdf' }],
+        sourceFiles: [{ id: archFile.id, name: archFile.name, mimeType: 'application/pdf', origin: 'drive' as const }],
       };
       const service = await liveWiring.documentServiceFactory(writeCtx);
       const writeTurn = await liveWiring.apiTracker.measure(() =>
@@ -177,7 +177,7 @@ describe.skipIf(!TEST_FOLDER_ID)(
           {
             type: 'submittal-arch',
             space,
-            sourceFiles: [{ id: archFile.id, name: archFile.name, mimeType: 'application/pdf' }],
+            sourceFiles: [{ id: archFile.id, name: archFile.name, mimeType: 'application/pdf', origin: 'drive' as const }],
             data: {
               status: 'Closed',
               section: '033000',

@@ -79,6 +79,7 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
       nock('https://www.googleapis.com')
         .get(`/drive/v3/files/${fileId}`)
         .query(true)
+        .times(2)
         .reply(200, {
           id: fileId,
           name: 'Project_Contract.pdf',
@@ -149,6 +150,7 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
       nock('https://www.googleapis.com')
         .get(`/drive/v3/files/${folderId}`)
         .query(true)
+        .times(2)
         .reply(200, {
           id: folderId,
           name: 'Client_Assets',
@@ -219,6 +221,7 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
       nock('https://www.googleapis.com')
         .get(`/drive/v3/files/${folderId}`)
         .query(true)
+        .times(2)
         .reply(200, {
           id: folderId,
           name: 'MultiAccount_Assets',
@@ -404,7 +407,7 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
 
       const errorSection = updateCard!.sections.find((s) =>
         s.widgets?.some((w) =>
-          w.textParagraph?.text?.includes('The specified Google Drive file or folder was not found.')
+          w.textParagraph?.text?.includes('could not be accessed (it may have been deleted or trashed)')
         )
       );
       expect(errorSection).toBeDefined();
@@ -476,7 +479,7 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
       const errorSection = updateCard!.sections.find((s) =>
         s.widgets?.some((w) =>
           w.textParagraph?.text?.includes(
-            'Access denied. You do not have permission to access this Google Drive file or folder.'
+            'could not be accessed due to insufficient permissions'
           )
         )
       );
@@ -1002,6 +1005,7 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
       nock('https://www.googleapis.com')
         .get(`/drive/v3/files/${driveFileId}`)
         .query(true)
+        .times(2)
         .reply(200, {
           id: driveFileId,
           name: 'SharedPresentation.pdf',
@@ -1490,6 +1494,7 @@ describe('Workspace Gmail Filing Integration (Drive URL, Attachments, SaveEmailT
       nock('https://www.googleapis.com')
         .get(`/drive/v3/files/${driveFileId}`)
         .query(true)
+        .times(2)
         .reply(200, {
           id: driveFileId,
           name: collidingFilename,

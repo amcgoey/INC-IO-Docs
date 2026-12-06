@@ -1547,6 +1547,7 @@ describe('ui-process-manager.wiring (CQRS Loop)', () => {
           id: 'att-1',
           name: 'Invoice.pdf',
           mimeType: 'application/pdf',
+          origin: 'gmail-attachment',
         },
       ]);
     });

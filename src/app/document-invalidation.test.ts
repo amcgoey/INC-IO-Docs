@@ -63,7 +63,7 @@ describe('wrapDocumentServiceWithInvalidation', () => {
             typeId: 'projects',
             abstractStorageId: 'storage-1',
           },
-          sourceFiles: [{ id: 'src-1' }],
+          sourceFiles: [{ id: 'src-1', origin: 'drive' }],
         },
         activities: [],
         outputs: [],

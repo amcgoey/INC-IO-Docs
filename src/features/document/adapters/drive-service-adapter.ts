@@ -92,6 +92,7 @@ export interface DriveClientPort {
     stream: ReadableStream<Uint8Array>,
     saveOptions: DriveClientSaveOptions
   ): Promise<DriveClientFileMetadata>;
+  trash?(fileId: string): Promise<void>;
 }
 
 function mapMetadataToResult(metadata: DriveClientFileMetadata): DriveFileResult {
@@ -325,6 +326,17 @@ export class DriveServiceAdapter implements DriveServicePort {
       return mapMetadataToResult(metadata);
     } catch (error) {
       this.translateError('uploadStream', error);
+    }
+  }
+
+  async trash(fileId: string): Promise<void> {
+    if (!this.driveClient.trash) {
+      throw new DriveServiceError('DriveServiceAdapter: trash is not supported by the configured DriveClientPort');
+    }
+    try {
+      await this.driveClient.trash(fileId);
+    } catch (error) {
+      this.translateError('trash', error);
     }
   }
 }
