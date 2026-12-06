@@ -587,7 +587,6 @@ describe('Ticket #362 E2E (Workspace Addon + POST /documents): Reactive LinkedFi
       manifestProvider: new AppManifestProvider({ manifestPath: MANIFEST_PATH }),
       authVerifier: createAuthVerifier(),
       skipSpaceValidation: true,
-      lookupTimeoutMs: 120,
     });
     await app.initialize();
     nock.disableNetConnect();
@@ -606,8 +605,8 @@ describe('Ticket #362 E2E (Workspace Addon + POST /documents): Reactive LinkedFi
     mountSpreadsheetNock(sim);
     mockDriveForFfe([{ id: logId, name: `${SPACE_NAME} Document Log` }]);
 
-    const callOnChange = async (specTagValue: string) =>
-      app.server.inject({
+    const callOnChange = async (specTagValue: string, targetApp: AppInstance = app) =>
+      targetApp.server.inject({
         method: 'POST',
         url: '/workspace/on-form-change',
         headers: { authorization: 'Bearer valid-jwt' },
@@ -703,9 +702,16 @@ describe('Ticket #362 E2E (Workspace Addon + POST /documents): Reactive LinkedFi
       .persist()
       .get(`/v4/spreadsheets/${logId}`)
       .query(true)
-      .delay(300)
+      .delay(500)
       .reply(200, { spreadsheetId: logId, sheets: [], namedRanges: [] });
-    const timeoutRes = await callOnChange('AC102');
+    const timeoutApp = createApp({
+      manifestProvider: new AppManifestProvider({ manifestPath: MANIFEST_PATH }),
+      authVerifier: createAuthVerifier(),
+      skipSpaceValidation: true,
+      lookupTimeoutMs: 150,
+    });
+    await timeoutApp.initialize();
+    const timeoutRes = await callOnChange('AC102', timeoutApp);
     const timeoutSec = findSection(getCard(timeoutRes.payload, 'updateCard'), 'Document Data');
     expect(findDecoratedText(timeoutSec, 'Spec Title')).toBeUndefined();
     expect(findTextInput(timeoutSec, 'specTitle', 'submittal-ffe')).toBeDefined();
@@ -868,7 +874,6 @@ describe('Ticket #362 E2E (Workspace Addon + POST /documents): Reactive LinkedFi
       manifestProvider: new AppManifestProvider({ manifestPath: MANIFEST_PATH }),
       authVerifier: createAuthVerifier(),
       skipSpaceValidation: true,
-      lookupTimeoutMs: 120,
       activityEngine: {
         dispatch: async (activity, context) => {
           if (activity.type === 'WRITE_LOG' && context?.document) {

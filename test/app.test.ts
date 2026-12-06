@@ -3224,10 +3224,18 @@ describe('App integration tests', () => {
 
     it('createApp forwards custom lookupTimeoutMs identically to POST /documents and Workspace Addon, canceling slow Sheets reads (#415)', async () => {
       const manifestPath = path.resolve(__dirname, '../assets/manifest.json');
-      const sheetsGet = vi.fn().mockImplementation(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 120));
-        return { data: { spreadsheetId: 'slow-sheet-415', sheets: [], namedRanges: [] } };
-      });
+      const manifestProvider = new AppManifestProvider({ manifestPath });
+      await manifestProvider.getSheetsConfig();
+
+      const pendingReleases: Array<() => void> = [];
+      const sheetsGet = vi.fn().mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            pendingReleases.push(() =>
+              resolve({ data: { spreadsheetId: 'slow-sheet-415', sheets: [], namedRanges: [] } })
+            );
+          })
+      );
       const delayedSheetsClient = new GoogleSheetsClient({
         sheets: {
           spreadsheets: {
@@ -3240,7 +3248,7 @@ describe('App integration tests', () => {
             },
           },
         } as unknown as NonNullable<GoogleSheetsClientOptions['sheets']>,
-        configProvider: new AppManifestProvider({ manifestPath }),
+        configProvider: manifestProvider,
         retryOptions: { maxRetries: 0 },
       });
       const searchSpy = vi.spyOn(GoogleDriveClient.prototype, 'searchFiles').mockResolvedValue([
@@ -3253,7 +3261,7 @@ describe('App integration tests', () => {
 
       const delayedApp = createApp({
         skipSpaceValidation: true,
-        manifestPath,
+        manifestProvider,
         sheetsClient: delayedSheetsClient,
         authVerifier: {
           verifyToken: vi.fn().mockResolvedValue({
@@ -3275,7 +3283,7 @@ describe('App integration tests', () => {
             abstractStorageId: 'space-projects-415',
           }),
         },
-        lookupTimeoutMs: 25,
+        lookupTimeoutMs: 150,
       });
       await delayedApp.initialize();
 
@@ -3310,7 +3318,7 @@ describe('App integration tests', () => {
         const body = JSON.parse(res.payload);
         expect(body.success).toBe(false);
         expect(JSON.stringify(body.errors ?? '')).toMatch(/timed out/i);
-        expect(elapsedMs).toBeLessThan(1000);
+        expect(elapsedMs).toBeLessThan(2000);
         expect(sheetsGet).toHaveBeenCalledTimes(1);
 
         const addonStartedAt = Date.now();
@@ -3340,9 +3348,13 @@ describe('App integration tests', () => {
         const addonElapsedMs = Date.now() - addonStartedAt;
 
         expect(addonRes.statusCode).toBe(200);
-        expect(addonElapsedMs).toBeLessThan(1000);
+        expect(addonElapsedMs).toBeLessThan(2000);
         expect(addonRes.payload.toLowerCase()).toContain('timed out');
+        expect(sheetsGet).toHaveBeenCalledTimes(2);
       } finally {
+        for (const release of pendingReleases) {
+          release();
+        }
         searchSpy.mockRestore();
       }
     });

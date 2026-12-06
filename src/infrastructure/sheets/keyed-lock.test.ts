@@ -36,16 +36,28 @@ describe('KeyedAsyncLock', () => {
     const lock = new KeyedAsyncLock();
     const order: string[] = [];
 
+    let markTask1Started!: () => void;
+    const task1Started = new Promise<void>((resolve) => {
+      markTask1Started = resolve;
+    });
+    let releaseTask1!: () => void;
+    const task1Gate = new Promise<void>((resolve) => {
+      releaseTask1 = resolve;
+    });
+
     const task1 = lock.acquire('sheet-A', async () => {
       order.push('task1:start');
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      markTask1Started();
+      await task1Gate;
       order.push('task1:end');
     });
 
+    await task1Started;
+
     const task2 = lock.acquire('sheet-B', async () => {
       order.push('task2:start');
-      await new Promise((resolve) => setTimeout(resolve, 10));
       order.push('task2:end');
+      releaseTask1();
     });
 
     await Promise.all([task1, task2]);
