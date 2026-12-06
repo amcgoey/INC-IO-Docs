@@ -7,9 +7,34 @@
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
-    <main id="app">
-      <h1>INC-IO Docs Picker</h1>
-      <p id="status">Initializing...</p>
+    <main id="app" class="card">
+      <header class="card-header">
+        <h1 id="title">INC-IO Docs Picker</h1>
+        <p id="subtitle" class="subtitle">
+          Select files from Google Drive or upload local files from your computer.
+        </p>
+      </header>
+
+      <p id="status" class="status" role="status" aria-live="polite">Initializing...</p>
+
+      <section id="error-banner" class="error-banner" role="alert" hidden>
+        <p id="error-message" class="error-message"></p>
+        <div class="error-actions">
+          <button id="retry-btn" type="button" class="btn btn-secondary" hidden>Retry</button>
+          <button id="error-close-btn" type="button" class="btn btn-ghost">Close</button>
+        </div>
+      </section>
+
+      <section id="done-banner" class="done-banner" hidden>
+        <p>Files saved. You can close this window if it does not close automatically.</p>
+        <button id="done-close-btn" type="button" class="btn btn-secondary">Close Window</button>
+      </section>
+
+      <div class="actions">
+        <button id="launch-btn" type="button" class="btn btn-primary" disabled>
+          Open Google Picker
+        </button>
+      </div>
     </main>
     <script type="module" src="/main.js"></script>
   </body>

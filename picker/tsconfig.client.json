@@ -12,5 +12,6 @@
     "rootDir": "./src/client",
     "outDir": "./dist/client"
   },
-  "include": ["src/client/**/*.ts"]
+  "include": ["src/client/**/*.ts"],
+  "exclude": ["src/client/**/*.test.ts"]
 }

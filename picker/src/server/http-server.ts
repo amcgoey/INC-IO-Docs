@@ -37,6 +37,9 @@ const CONTENT_SECURITY_POLICY = [
 const ALLOWED_STATIC_ASSETS = new Map<string, StaticAssetSpec>([
   ['/', { fileName: 'index.html', contentType: 'text/html; charset=utf-8' }],
   ['/main.js', { fileName: 'main.js', contentType: 'application/javascript; charset=utf-8' }],
+  ['/picker-app.js', { fileName: 'picker-app.js', contentType: 'application/javascript; charset=utf-8' }],
+  ['/drive-api.js', { fileName: 'drive-api.js', contentType: 'application/javascript; charset=utf-8' }],
+  ['/query.js', { fileName: 'query.js', contentType: 'application/javascript; charset=utf-8' }],
   ['/styles.css', { fileName: 'styles.css', contentType: 'text/css; charset=utf-8' }],
 ]);
 
