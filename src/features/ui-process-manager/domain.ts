@@ -118,6 +118,17 @@ export const ProcessUiStateEventSchema = Type.Object({
 });
 export type ProcessUiStateEvent = Static<typeof ProcessUiStateEventSchema>;
 
+export const PickedFileEntrySchema = Type.Object(
+  {
+    id: Type.String({ minLength: 1 }),
+    name: Type.String(),
+    mimeType: Type.String(),
+    origin: Type.Union([Type.Literal('uploaded'), Type.Literal('drive')]),
+  },
+  { additionalProperties: false }
+);
+export type PickedFileEntry = Static<typeof PickedFileEntrySchema>;
+
 export const ProcessUiStateInputSchema = Type.Object({
   context: ProcessUiStateEventSchema,
   resolvedDocumentTypeKey: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
@@ -127,6 +138,8 @@ export const ProcessUiStateInputSchema = Type.Object({
   spaces: Type.Array(UiProcessSpaceItemSchema),
   threadMessages: Type.Optional(Type.Union([Type.Array(UiProcessGmailMessageDescriptorSchema), Type.Undefined()])),
   isResetOrInitial: Type.Optional(Type.Union([Type.Boolean(), Type.Undefined()])),
+  pickedFiles: Type.Optional(Type.Union([Type.Array(PickedFileEntrySchema), Type.Undefined()])),
+  consumedHandoff: Type.Optional(Type.Union([Type.Boolean(), Type.Undefined()])),
 });
 export type ProcessUiStateInput = Omit<Static<typeof ProcessUiStateInputSchema>, 'spaceTypes'> & {
   spaceTypes: readonly DeepReadonly<UiProcessSpaceType>[];
@@ -144,6 +157,9 @@ export const ProcessUiStateOutputSchema = Type.Object({
   selectedMessageId: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
 });
 export type ProcessUiStateOutput = Static<typeof ProcessUiStateOutputSchema>;
+
+export const PICKER_HANDOFF_LOAD_WARNING =
+  'Could not load files from Picker — please try again';
 
 export const DRIVE_WORKSPACE_ADDON_VIEW_ID = 'drive-document-process-card';
 export const GMAIL_WORKSPACE_ADDON_VIEW_ID = 'gmail-document-process-card';
@@ -389,35 +405,121 @@ export function extractSelectFilesSet(
   return set;
 }
 
-function isDriveFileSelected(
-  fileId: string,
-  resetOrInitialLoad: boolean,
-  selectedFilesSet: Set<string>
-): boolean {
-  return resetOrInitialLoad || selectedFilesSet.has(fileId);
+export interface MergedHostFileItem {
+  id: string;
+  name?: string | undefined;
+  mimeType?: string | undefined;
+  origin: 'drive' | 'gmail-attachment';
+}
+
+export interface MergedSelectedFileItem {
+  id: string;
+  name?: string | undefined;
+  mimeType?: string | undefined;
+  origin: 'drive' | 'uploaded' | 'gmail-attachment';
+  isPicked: boolean;
+  selected: boolean;
+}
+
+export interface MergedFileSelectionResult {
+  items: MergedSelectedFileItem[];
+  selectionItems: UiSelectionItem[];
+  checkedItems: MergedSelectedFileItem[];
+  checkedFileIds: string[];
 }
 
 /**
- * Resolves checked Drive items using the same SelectFiles semantics as evaluateProcessUiState:
- * initial load and refresh include all valid selectedItems; in-card actions treat an omitted
- * SelectFiles key as zero selected items.
+ * Consolidates picked/uploaded files and host items (Drive selectedItems or Gmail
+ * message attachments) into a single deduplicated, ordered list with consistent
+ * SelectFiles check-state semantics for card rendering, SourceContext, and processDocument.
  */
-export function resolveCheckedDriveItems<T extends { id?: string | undefined }>(params: {
-  selectedItems?: readonly T[] | undefined;
+export function resolveMergedFileSelection(params: {
+  pickedFiles?: readonly PickedFileEntry[] | undefined;
+  hostItems: readonly MergedHostFileItem[];
   formData?: Record<string, unknown> | undefined;
   isResetOrInitial: boolean;
-}): Array<T & { id: string }> {
-  const validItems = (params.selectedItems ?? []).filter(
-    (item): item is T & { id: string } =>
-      typeof item?.id === 'string' && item.id.trim().length > 0
-  );
-  if (params.isResetOrInitial) {
-    return validItems;
+  isRefresh?: boolean | undefined;
+  isEmailSwitch?: boolean | undefined;
+  consumedHandoff?: boolean | undefined;
+}): MergedFileSelectionResult {
+  const seenIds = new Set<string>();
+  const normalizedItems: Array<Omit<MergedSelectedFileItem, 'selected'>> = [];
+
+  for (const picked of params.pickedFiles ?? []) {
+    const id = typeof picked?.id === 'string' ? picked.id.trim() : '';
+    if (!id || seenIds.has(id)) {
+      continue;
+    }
+    seenIds.add(id);
+    normalizedItems.push({
+      id,
+      name: picked.name,
+      mimeType: picked.mimeType,
+      origin: picked.origin,
+      isPicked: true,
+    });
   }
+
+  const hasPickedFiles = normalizedItems.length > 0;
+
+  for (const host of params.hostItems) {
+    const id = typeof host?.id === 'string' ? host.id.trim() : '';
+    if (!id || seenIds.has(id)) {
+      continue;
+    }
+    seenIds.add(id);
+    normalizedItems.push({
+      id,
+      ...(host.name !== undefined ? { name: host.name } : {}),
+      ...(host.mimeType !== undefined ? { mimeType: host.mimeType } : {}),
+      origin: host.origin,
+      isPicked: false,
+    });
+  }
+
   const selectedFilesSet = extractSelectFilesSet(params.formData, SELECT_FILES_KEY);
-  return validItems.filter((item) =>
-    isDriveFileSelected(item.id.trim(), false, selectedFilesSet)
-  );
+
+  const items: MergedSelectedFileItem[] = normalizedItems.map((item) => {
+    let selected: boolean;
+    if (params.isRefresh) {
+      selected = true;
+    } else if (params.consumedHandoff) {
+      // nosemgrep: domain-pass-through-read
+      selected = item.isPicked;
+    } else if (params.isEmailSwitch) {
+      selected = hasPickedFiles
+        ? item.isPicked && selectedFilesSet.has(item.id)
+        : true;
+    } else if (params.isResetOrInitial) {
+      selected = hasPickedFiles ? item.isPicked : true;
+    } else {
+      selected = selectedFilesSet.has(item.id);
+    }
+
+    return {
+      ...item,
+      selected,
+    };
+  });
+
+  const selectionItems: UiSelectionItem[] = items.map((item) => {
+    const trimmedName = typeof item.name === 'string' ? item.name.trim() : '';
+    return {
+      text: trimmedName.length > 0 ? trimmedName : item.id,
+      value: item.id,
+      selected: item.selected,
+    };
+  });
+
+  const checkedItems = items.filter((item) => item.selected);
+  const checkedFileIds = checkedItems.map((item) => item.id);
+
+  return {
+    items,
+    selectionItems,
+    checkedItems,
+    checkedFileIds,
+  };
 }
 
 const NAMED_TIMEZONE_OFFSETS: Record<string, number> = {
@@ -1028,73 +1130,48 @@ export function evaluateProcessUiState(input: ProcessUiStateInput): ProcessUiSta
       typeof item?.id === 'string' && item.id.trim().length > 0
   );
 
-  const candidateGmailItems: Array<{ id: string; title?: string | undefined; mimeType?: string | undefined }> =
+  const hostItems: MergedHostFileItem[] =
     isGmailContextual && threadMessages && threadMessages.length > 0
       ? (matchedThreadMessage?.attachments ?? []).map((att) => ({
           id: resolveAttachmentId(att),
-          title: att.title,
+          name: att.title,
           mimeType: att.mimeType,
+          origin: 'gmail-attachment' as const,
         }))
-      : validSelectedItems;
+      : validSelectedItems.map((item) => ({
+          id: item.id.trim(),
+          name: item.title,
+          mimeType: item.mimeType,
+          origin: 'drive' as const,
+        }));
 
-  let files: UiSelectionItem[];
-  if (isGmailContextual) {
-    const isEmailSwitch =
-      !resetOrInitialLoad &&
-      (action === 'onEmailMessageChange' ||
-        Boolean(
-          context.parameters?.previousMessageId &&
-            context.parameters.previousMessageId !== selectedMessageId
-        ));
+  const isEmailSwitch =
+    isGmailContextual &&
+    !resetOrInitialLoad &&
+    (action === 'onEmailMessageChange' ||
+      Boolean(
+        context.parameters?.previousMessageId &&
+          context.parameters.previousMessageId !== selectedMessageId
+      ));
 
-    if (isEmailSwitch || isRefresh) {
-      effectiveFormData[SELECT_FILES_KEY] = candidateGmailItems.map((item) => item.id);
-      files = candidateGmailItems.map((item) => {
-        const trimmedTitle = typeof item.title === 'string' ? item.title.trim() : '';
-        const fileId = item.id.trim();
-        return {
-          text: trimmedTitle.length > 0 ? trimmedTitle : fileId,
-          value: item.id,
-          selected: true,
-        };
-      });
-    } else if (candidateGmailItems.length > 0) {
-      const hasFilesFormKey = context.formData?.[SELECT_FILES_KEY] !== undefined;
-      const selectedSet = hasFilesFormKey
-        ? extractSelectFilesSet(context.formData, SELECT_FILES_KEY)
-        : undefined;
+  const mergedSelection = resolveMergedFileSelection({
+    pickedFiles: input.pickedFiles,
+    hostItems,
+    formData: context.formData,
+    isResetOrInitial: resetOrInitialLoad,
+    isRefresh,
+    isEmailSwitch,
+    consumedHandoff: input.consumedHandoff,
+  });
 
-      files = candidateGmailItems.map((item) => {
-        const trimmedTitle = typeof item.title === 'string' ? item.title.trim() : '';
-        const fileId = item.id.trim();
-        let selected: boolean;
-        if (hasFilesFormKey) {
-          selected = selectedSet!.has(fileId) || selectedSet!.has(item.id);
-        } else {
-          // On initial load / reset, pre-select attachments; on in-card action, Google Workspace omits checkbox name when 0 checkboxes are checked
-          selected = resetOrInitialLoad;
-        }
-        return {
-          text: trimmedTitle.length > 0 ? trimmedTitle : fileId,
-          value: item.id,
-          selected,
-        };
-      });
-    } else {
-      effectiveFormData[SELECT_FILES_KEY] = [];
-      files = [];
-    }
-  } else {
-    const selectedFilesSet = extractSelectFilesSet(context.formData, SELECT_FILES_KEY);
-    files = validSelectedItems.map((item) => {
-      const trimmedTitle = typeof item.title === 'string' ? item.title.trim() : '';
-      const fileId = item.id.trim();
-      return {
-        text: trimmedTitle.length > 0 ? trimmedTitle : fileId,
-        value: item.id,
-        selected: isDriveFileSelected(fileId, resetOrInitialLoad, selectedFilesSet),
-      };
-    });
+  // nosemgrep: domain-pass-through-read
+  const files: UiSelectionItem[] = mergedSelection.selectionItems;
+  if (
+    input.consumedHandoff ||
+    (isGmailContextual && (isEmailSwitch || isRefresh || mergedSelection.items.length === 0))
+  ) {
+    // nosemgrep: domain-pass-through-read
+    effectiveFormData[SELECT_FILES_KEY] = mergedSelection.checkedFileIds;
   }
 
   const selectionState: UiSelectionState = {

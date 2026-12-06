@@ -2227,6 +2227,66 @@ describe('WorkspaceAddonAdapter', () => {
         });
         expect(countTotalWidgets(viewAtCap)).toBe(100);
       });
+
+      it('serializes pickedFiles across all in-card actions and viewJson, but never refresh (#513)', async () => {
+        const pickedFiles = [
+          { id: 'up-1', name: 'Uploaded.pdf', mimeType: 'application/pdf', origin: 'uploaded' as const },
+        ];
+        const expectedSerialized = JSON.stringify(pickedFiles);
+        const gmailAdapter = new GmailWorkspaceAddonAdapter();
+        const view = await gmailAdapter.composeView({
+          viewId: GMAIL_WORKSPACE_ADDON_VIEW_ID,
+          documentTypeKey: 'submittal-arch',
+          spaceId: 'proj-1',
+          pickedFiles,
+          selectionState: {
+            spaceTypes: [{ text: 'Projects', value: 'projects', selected: true }],
+            spaces: ['Harborview Hotel'],
+            documentTypes: [{ text: 'Submittal', value: 'submittal-arch', selected: true }],
+            threadMessages: [{ text: '(1) Alice | 261019', value: 'msg-1', selected: true }],
+            files: [{ text: 'Uploaded.pdf', value: 'up-1', selected: true }],
+          },
+          documentSchema: {
+            fields: [
+              { key: 'Title', type: 'string' },
+            ],
+          },
+          uiSchema: {
+            fields: {
+              Title: { onChange: true },
+            },
+          },
+        });
+        assertValidUiView(view);
+
+        // File Selection -> SelectEmailMessage onEmailMessageChange
+        const emailDropdown = view.sections[0].widgets[0].selectionInput;
+        expect(emailDropdown?.onChangeAction?.parameters?.pickedFiles).toBe(expectedSerialized);
+
+        // Document Type Selection -> onSpaceTypeChange, onFormChange (space), onDocumentTypeChange
+        const docTypeSection = view.sections[1];
+        expect(docTypeSection.widgets[0].selectionInput?.onChangeAction?.parameters?.pickedFiles).toBe(expectedSerialized);
+        expect(docTypeSection.widgets[1].textInput?.onChangeAction?.parameters?.pickedFiles).toBe(expectedSerialized);
+        expect(docTypeSection.widgets[2].selectionInput?.onChangeAction?.parameters?.pickedFiles).toBe(expectedSerialized);
+
+        // Document Data -> onFormChange & processDocument
+        const docDataSection = view.sections[2];
+        expect(docDataSection.widgets[0].textInput?.onChangeAction?.parameters?.pickedFiles).toBe(expectedSerialized);
+        const processBtnOnClick = docDataSection.widgets[1].buttonList?.buttons[0].onClick as
+          | { action?: string; parameters?: Record<string, unknown> }
+          | undefined;
+        expect(processBtnOnClick?.parameters?.pickedFiles).toBe(expectedSerialized);
+
+        // Admin -> refresh has NO parameters, viewJson has pickedFiles
+        const adminSection = view.sections[3];
+        const refreshBtn = adminSection.widgets[0].buttonList?.buttons[0];
+        const viewJsonBtnOnClick = adminSection.widgets[0].buttonList?.buttons[1].onClick as
+          | { action?: string; parameters?: Record<string, unknown> }
+          | undefined;
+        expect(refreshBtn?.onClick).toEqual({ action: 'refresh' });
+        expect(viewJsonBtnOnClick?.action).toBe('viewJson');
+        expect(viewJsonBtnOnClick?.parameters?.pickedFiles).toBe(expectedSerialized);
+      });
     });
   });
 });

@@ -24,7 +24,10 @@ import {
   type UiProcessExecutionFileLocator,
   type UiProcessExecutionLogWrite,
   type UiProcessExecutionStepResult,
+  type PickerHandoffPort,
 } from '../features/ui-process-manager';
+import { DrivePickerHandoffAdapter } from '../features/ui-process-manager/adapters/drive-picker-handoff.adapter';
+import { GoogleDriveClient } from '../infrastructure/drive/drive-client';
 import type { WorkspaceExecutionContext } from '../infrastructure/workspace-addon/context';
 import {
   createSchemaDrivenUiWiring,
@@ -56,7 +59,6 @@ import type {
   UiContextQueryPort,
   DocumentExecutionOutcome as SchemaDrivenDocumentExecutionOutcome,
 } from '../features/schema-driven-ui/ports';
-import type { GoogleDriveClient } from '../infrastructure/drive/drive-client';
 import { GoogleGmailClient } from '../infrastructure/gmail/gmail-client';
 import type { CacheSession } from '../infrastructure/cache/cache-session';
 import { createGmailPortForToken } from '../features/ui-process-manager/adapters/google-gmail.adapter';
@@ -597,6 +599,7 @@ export interface UiProcessManagerWiringOptions {
     | undefined;
   templateEvaluator?: unknown;
   pickerConfig?: PickerConfig | undefined;
+  pickerHandoffPort?: PickerHandoffPort | undefined;
 }
 
 export type UiProcessOrchestratorResolver = (
@@ -654,6 +657,7 @@ export function createUiProcessRequestWrapper(
       ...(pickerConfig !== undefined && intent.pickerLaunch !== undefined
         ? { pickerLaunch: intent.pickerLaunch }
         : {}),
+      ...(intent.pickedFiles !== undefined ? { pickedFiles: intent.pickedFiles } : {}),
       ...(intent.executionOutcome !== undefined
         ? { executionOutcome: mapUiProcessExecutionOutcomeToSchemaDrivenOutcome(intent.executionOutcome) }
         : {}),
@@ -818,6 +822,24 @@ export function createUiProcessManagerWiring(
     }
 
     const token = context.userOAuthToken ?? context.gmail?.accessToken;
+    const rawDriveToken =
+      'driveUserOAuthToken' in context
+        ? context.driveUserOAuthToken
+        : context.userOAuthToken && context.userOAuthToken !== context.gmail?.accessToken
+          ? context.userOAuthToken
+          : undefined;
+    const driveUserOAuthToken =
+      typeof rawDriveToken === 'string' && rawDriveToken.trim().length > 0
+        ? rawDriveToken.trim()
+        : undefined;
+    const reqPickerHandoffPort: PickerHandoffPort | undefined =
+      options.pickerHandoffPort ??
+      (options.pickerConfig && driveUserOAuthToken
+        ? new DrivePickerHandoffAdapter({
+            driveClient: new GoogleDriveClient({ auth: driveUserOAuthToken }),
+            env: options.pickerConfig.pickerEnv,
+          })
+        : undefined);
     const cacheSession = options.getCacheSession ? options.getCacheSession(context) : undefined;
     let baseGmailPort: UiProcessGmailPort;
     if (options.gmailPort) {
@@ -841,6 +863,7 @@ export function createUiProcessManagerWiring(
       !options.createDocumentLogPort &&
       !options.getLookupOptionsInvalidator &&
       !options.getCacheSession &&
+      !reqPickerHandoffPort &&
       !token
     ) {
       return orchestrator;
@@ -943,6 +966,9 @@ export function createUiProcessManagerWiring(
       ...(reqSourceParser !== undefined ? { sourceParser: reqSourceParser } : {}),
       ...(reqLockedFieldsResolver !== undefined
         ? { lockedFieldsResolver: reqLockedFieldsResolver }
+        : {}),
+      ...(reqPickerHandoffPort !== undefined
+        ? { pickerHandoffPort: reqPickerHandoffPort }
         : {}),
       ...(lookupInvalidator !== undefined
         ? { onLogCopied: (spaceId: string) => lookupInvalidator.invalidate({ spaceId }) }

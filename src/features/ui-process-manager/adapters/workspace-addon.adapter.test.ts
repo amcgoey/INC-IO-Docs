@@ -6800,6 +6800,208 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       });
     });
   });
+
+  describe('Picker handoff consumption & parameters.pickedFiles persistence (#513)', () => {
+    function buildAdapterWithHandoff(overrides?: {
+      consumeHandoff?: ReturnType<typeof vi.fn<import('../ports').PickerHandoffPort['consumeHandoff']>>;
+      processDocument?: ReturnType<typeof vi.fn<import('../ports').UiProcessDocumentRunnerPort['processDocument']>>;
+      getThreadMessages?: ReturnType<typeof vi.fn<NonNullable<UiProcessGmailPort['getThreadMessages']>>>;
+    }) {
+      const spaceProvider: UiProcessSpaceProviderPort = {
+        getAllTypes: () => [
+          {
+            id: 'projects',
+            displayName: 'Projects',
+            spaceSchema: { allowedDocumentTypes: ['submittal-arch'], defaultDocumentType: 'submittal-arch' },
+          },
+        ],
+        getCollection: vi.fn().mockResolvedValue({
+          spaces: [{ id: 'proj-1', name: 'Project Main', typeId: 'projects', abstractStorageId: 'proj-1' }],
+        }),
+      };
+      const configProvider: UiProcessConfigProviderPort = {
+        getWorkspaceConfig: vi.fn().mockResolvedValue({
+          defaultDocumentSpaceType: 'projects',
+          defaultDocumentType: 'submittal-arch',
+        }),
+      };
+      const manifestPort: UiProcessManifestPort = {
+        initialize: vi.fn(),
+        resolveDocumentTypeKey: vi.fn().mockResolvedValue('submittal-arch'),
+        getDocumentTypeSchemas: vi.fn().mockResolvedValue({ maxSourceFiles: 5 }),
+        getAllDocumentTypes: vi.fn().mockResolvedValue([]),
+      };
+      const pickerHandoffPort = {
+        consumeHandoff: overrides?.consumeHandoff ?? vi.fn().mockResolvedValue({}),
+      };
+      const documentRunner = {
+        processDocument:
+          overrides?.processDocument ??
+          vi.fn().mockResolvedValue({ success: true }),
+      };
+      const gmailPort: UiProcessGmailPort = {
+        getMessageAttachments: vi.fn().mockResolvedValue([]),
+        getThreadMessages:
+          overrides?.getThreadMessages ??
+          vi.fn().mockResolvedValue([
+            {
+              id: 'msg-1',
+              subject: 'Submittal 1',
+              from: 'a@b.com',
+              date: '2026-01-01',
+              attachments: [
+                { id: 'att-1', title: 'Msg1.pdf', mimeType: 'application/pdf' },
+              ],
+            },
+            {
+              id: 'msg-2',
+              subject: 'Submittal 2',
+              from: 'b@b.com',
+              date: '2026-01-02',
+              attachments: [
+                { id: 'att-2', title: 'Msg2.pdf', mimeType: 'application/pdf' },
+              ],
+            },
+          ]),
+      };
+
+      const adapter = new WorkspaceAddonAdapter({
+        spaceProvider,
+        configProvider,
+        manifestPort,
+        gmailPort,
+        documentRunner,
+        pickerHandoffPort,
+      });
+
+      return { adapter, pickerHandoffPort, documentRunner };
+    }
+
+    it('consumes handoff on root trigger (including invokedFunction), merges picked pre-checked ahead of unchecked host items, and emits pickedFiles', async () => {
+      const pickedFiles = [
+        { id: 'up-1', name: 'Upload.pdf', mimeType: 'application/pdf', origin: 'uploaded' as const },
+        { id: 'drv-1', name: 'PickedDup.pdf', mimeType: 'application/pdf', origin: 'drive' as const },
+      ];
+      const consumeHandoff = vi.fn().mockResolvedValue({ files: pickedFiles });
+      const { adapter } = buildAdapterWithHandoff({ consumeHandoff });
+
+      const res = (await adapter.processUiEvent({
+        actionName: 'onDriveItemsSelected',
+        hostApp: 'DRIVE',
+        selectedItems: [
+          { id: 'drv-1', title: 'HostDup.pdf', mimeType: 'application/pdf' },
+          { id: 'drv-2', title: 'HostOnly.pdf', mimeType: 'application/pdf' },
+        ],
+      })) as UiProcessRenderResult;
+
+      expect(consumeHandoff).toHaveBeenCalledWith({ contextKey: 'drive:items:drv-1,drv-2' });
+      expect(res.pickedFiles).toEqual(pickedFiles);
+      expect(res.selectionState?.files).toEqual([
+        { text: 'Upload.pdf', value: 'up-1', selected: true },
+        { text: 'PickedDup.pdf', value: 'drv-1', selected: true },
+        { text: 'HostOnly.pdf', value: 'drv-2', selected: false },
+      ]);
+    });
+
+    it('does not consume handoff on in-card actions, refresh, startOver, or when parameters.pickedFiles is present, and clears pickedFiles on refresh/startOver', async () => {
+      const pickedFiles = [
+        { id: 'up-1', name: 'Upload.pdf', mimeType: 'application/pdf', origin: 'uploaded' as const },
+      ];
+      const consumeHandoff = vi.fn().mockResolvedValue({ files: pickedFiles });
+      const { adapter } = buildAdapterWithHandoff({ consumeHandoff });
+
+      const inCard = (await adapter.processUiEvent({
+        actionName: 'onFormChange',
+        hostApp: 'DRIVE',
+        selectedItems: [{ id: 'drv-2', title: 'HostOnly.pdf', mimeType: 'application/pdf' }],
+        parameters: { pickedFiles: JSON.stringify(pickedFiles) },
+        formData: { SelectFiles: ['up-1'] },
+      })) as UiProcessRenderResult;
+      expect(consumeHandoff).not.toHaveBeenCalled();
+      expect(inCard.pickedFiles).toEqual(pickedFiles);
+
+      const refreshed = (await adapter.processUiEvent({
+        actionName: 'refresh',
+        hostApp: 'DRIVE',
+        selectedItems: [{ id: 'drv-2', title: 'HostOnly.pdf', mimeType: 'application/pdf' }],
+        parameters: { pickedFiles: JSON.stringify(pickedFiles) },
+      })) as UiProcessRenderResult;
+      expect(consumeHandoff).not.toHaveBeenCalled();
+      expect(refreshed.pickedFiles).toBeUndefined();
+      expect(refreshed.selectionState?.files).toEqual([
+        { text: 'HostOnly.pdf', value: 'drv-2', selected: true },
+      ]);
+
+      const startedOver = (await adapter.processUiEvent({
+        actionName: 'startOver',
+        hostApp: 'DRIVE',
+        selectedItems: [{ id: 'drv-2', title: 'HostOnly.pdf', mimeType: 'application/pdf' }],
+      })) as UiProcessRenderResult;
+      expect(consumeHandoff).not.toHaveBeenCalled();
+      expect(startedOver.pickedFiles).toBeUndefined();
+    });
+
+    it('preserves pickedFiles across onEmailMessageChange (keeping new attachments unchecked) and submits mixed-origin sourceFiles on processDocument', async () => {
+      const pickedFiles = [
+        { id: 'up-1', name: 'Upload.pdf', mimeType: 'application/pdf', origin: 'uploaded' as const },
+        { id: 'drv-1', name: 'DrivePick.pdf', mimeType: 'application/pdf', origin: 'drive' as const },
+      ];
+      const processDocument = vi.fn().mockResolvedValue({ success: true });
+      const { adapter, pickerHandoffPort } = buildAdapterWithHandoff({ processDocument });
+
+      const switched = (await adapter.processUiEvent({
+        actionName: 'onEmailMessageChange',
+        hostApp: 'GMAIL',
+        gmail: { messageId: 'msg-1', threadId: 'th-1' },
+        parameters: {
+          previousMessageId: 'msg-1',
+          pickedFiles: JSON.stringify(pickedFiles),
+        },
+        formData: {
+          SelectEmailMessage: 'msg-2',
+          SelectFiles: ['up-1', 'drv-1'],
+          SelectDocumentSpaceType: 'projects',
+          SelectDocumentSpace_projects: 'Project Main',
+          SelectDocumentType_projects: 'submittal-arch',
+        },
+      })) as UiProcessRenderResult;
+
+      expect(pickerHandoffPort.consumeHandoff).not.toHaveBeenCalled();
+      expect(switched.pickedFiles).toEqual(pickedFiles);
+      expect(switched.selectionState?.files).toEqual([
+        { text: 'Upload.pdf', value: 'up-1', selected: true },
+        { text: 'DrivePick.pdf', value: 'drv-1', selected: true },
+        { text: 'Msg2.pdf', value: 'att-2', selected: false },
+      ]);
+
+      await adapter.processUiEvent({
+        actionName: 'processDocument',
+        hostApp: 'GMAIL',
+        gmail: { messageId: 'msg-1', threadId: 'th-1' },
+        parameters: {
+          previousMessageId: 'msg-2',
+          pickedFiles: JSON.stringify(pickedFiles),
+        },
+        formData: {
+          SelectEmailMessage: 'msg-2',
+          SelectFiles: ['up-1', 'drv-1', 'att-2'],
+          SaveEmailToPdf: 'true',
+          SelectDocumentSpaceType: 'projects',
+          SelectDocumentSpace_projects: 'Project Main',
+          SelectDocumentType_projects: 'submittal-arch',
+        },
+      });
+
+      expect(processDocument).toHaveBeenCalledTimes(1);
+      const [docPayload] = processDocument.mock.calls[0];
+      expect(docPayload.sourceFiles).toEqual([
+        { id: 'up-1', name: 'Upload.pdf', mimeType: 'application/pdf', origin: 'uploaded' },
+        { id: 'drv-1', name: 'DrivePick.pdf', mimeType: 'application/pdf', origin: 'drive' },
+        { id: 'att-2', name: 'Msg2.pdf', mimeType: 'application/pdf', origin: 'gmail-attachment' },
+        { id: 'email-pdf-msg-2', mimeType: 'application/pdf', origin: 'email-pdf' },
+      ]);
+    });
+  });
 });
 
 

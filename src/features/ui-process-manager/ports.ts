@@ -24,6 +24,8 @@ import {
   type UiProcessGmailAttachmentDescriptor,
   UiProcessGmailMessageDescriptorSchema,
   type UiProcessGmailMessageDescriptor,
+  PickedFileEntrySchema,
+  type PickedFileEntry,
 } from './domain';
 
 export {
@@ -143,6 +145,9 @@ export const UiProcessResultSchema = Type.Object({
   popToRoot: Type.Optional(Type.Union([Type.Boolean(), Type.Undefined()])),
   notification: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
   pickerLaunch: Type.Optional(Type.Union([UiProcessPickerLaunchSchema, Type.Undefined()])),
+  pickedFiles: Type.Optional(
+    Type.Union([Type.Array(PickedFileEntrySchema), Type.Undefined()])
+  ),
   executionOutcome: Type.Optional(
     Type.Union([UiProcessDocumentExecutionOutcomeSchema, Type.Undefined()])
   ),
@@ -393,6 +398,19 @@ export interface UiProcessLockedFieldsPort {
     selectedLogId?: string | undefined;
     formData: Readonly<Record<string, unknown>>;
   }): Promise<Record<string, string>>;
+}
+
+export interface PickerHandoffConsumeResult {
+  files?: PickedFileEntry[] | undefined;
+  warning?: string | undefined;
+  consumedHandoffId?: string | undefined;
+}
+
+export interface PickerHandoffPort {
+  consumeHandoff(params: {
+    contextKey: string;
+    nowMs?: number | undefined;
+  }): Promise<PickerHandoffConsumeResult>;
 }
 
 // --- Driving Port ---

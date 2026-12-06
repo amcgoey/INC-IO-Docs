@@ -84,6 +84,16 @@ const GenerateViewPickerLaunchSchema = Type.Object(
   { additionalProperties: false }
 );
 
+const GenerateViewPickedFileSchema = Type.Object(
+  {
+    id: Type.String({ minLength: 1 }),
+    name: Type.String(),
+    mimeType: Type.String(),
+    origin: Type.Union([Type.Literal('uploaded'), Type.Literal('drive')]),
+  },
+  { additionalProperties: false }
+);
+
 export const GenerateViewRequestSchema = Type.Object({
   viewId: Type.String({ minLength: 1 }),
   documentTypeKey: Type.Optional(Type.String({ minLength: 1 })),
@@ -96,6 +106,9 @@ export const GenerateViewRequestSchema = Type.Object({
   lockedFields: Type.Optional(Type.Union([Type.Record(Type.String(), Type.String()), Type.Undefined()])),
   pickerLaunch: Type.Optional(
     Type.Union([GenerateViewPickerLaunchSchema, Type.Undefined()])
+  ),
+  pickedFiles: Type.Optional(
+    Type.Union([Type.Array(GenerateViewPickedFileSchema), Type.Undefined()])
   ),
   executionOutcome: Type.Optional(
     Type.Union([DocumentExecutionOutcomeSchema, Type.Undefined()])

@@ -3747,6 +3747,52 @@ describe('GoogleDriveClient', () => {
       expect(mockDrive.files.list).toHaveBeenCalledTimes(1);
     });
   });
+
+  describe('listHandoffFiles', () => {
+    it('queries non-trashed picker-handoff files in user drive ordered by createdTime desc', async () => {
+      (mockDrive.files.list as ReturnType<typeof vi.fn>).mockResolvedValue({
+        data: {
+          files: [
+            {
+              id: 'handoff-1',
+              name: 'picker-handoff-100-abc.json',
+              createdTime: '2026-12-06T06:00:00.000Z',
+              size: '420',
+            },
+            {
+              id: 'handoff-2',
+              name: 'picker-handoff-090-def.json',
+              createdTime: '2026-12-06T05:59:00.000Z',
+            },
+          ],
+        },
+      });
+
+      const result = await client.listHandoffFiles('dev');
+
+      expect(mockDrive.files.list).toHaveBeenCalledWith({
+        q: "trashed = false and appProperties has { key='incIoRole' and value='picker-handoff' } and appProperties has { key='incIoEnv' and value='dev' }",
+        spaces: 'drive',
+        corpora: 'user',
+        orderBy: 'createdTime desc',
+        pageSize: 5,
+        fields: 'files(id,name,createdTime,size)',
+      });
+      expect(result).toEqual([
+        {
+          id: 'handoff-1',
+          name: 'picker-handoff-100-abc.json',
+          createdTime: '2026-12-06T06:00:00.000Z',
+          size: 420,
+        },
+        {
+          id: 'handoff-2',
+          name: 'picker-handoff-090-def.json',
+          createdTime: '2026-12-06T05:59:00.000Z',
+        },
+      ]);
+    });
+  });
 });
 
 
