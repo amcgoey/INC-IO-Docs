@@ -71,9 +71,11 @@ export interface PickerCallbackData {
 
 export interface GoogleDocsView {
   setParent(parent: string): GoogleDocsView;
+  setOwnedByMe(ownedByMe: boolean): GoogleDocsView;
   setEnableDrives(enabled: boolean): GoogleDocsView;
   setIncludeFolders(include: boolean): GoogleDocsView;
   setSelectFolderEnabled(enabled: boolean): GoogleDocsView;
+  setLabel(label: string): GoogleDocsView;
 }
 
 export interface GoogleDocsUploadView {
@@ -108,6 +110,7 @@ export interface GoogleRuntime {
     };
     readonly Feature: {
       readonly MULTISELECT_ENABLED: string;
+      readonly SUPPORT_DRIVES: string;
     };
     readonly ViewId: {
       readonly DOCS: string;

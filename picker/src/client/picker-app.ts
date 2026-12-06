@@ -267,13 +267,16 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
       ui.setStatus('Google Picker is open...');
       const myDriveView = new pickerApi.DocsView(pickerApi.ViewId.DOCS)
         .setParent('root')
+        .setOwnedByMe(true)
         .setIncludeFolders(true)
-        .setSelectFolderEnabled(true);
+        .setSelectFolderEnabled(true)
+        .setLabel('My Drive');
 
       const sharedDrivesView = new pickerApi.DocsView(pickerApi.ViewId.DOCS)
         .setEnableDrives(true)
         .setIncludeFolders(true)
-        .setSelectFolderEnabled(true);
+        .setSelectFolderEnabled(true)
+        .setLabel('Shared drives');
 
       const uploadView = new pickerApi.DocsUploadView().setParent(folderId);
 
@@ -282,9 +285,10 @@ export function createPickerApp(deps: PickerAppDependencies): PickerAppControlle
         .setOAuthToken(activeToken)
         .setDeveloperKey(activeConfig.apiKey)
         .enableFeature(pickerApi.Feature.MULTISELECT_ENABLED)
+        .enableFeature(pickerApi.Feature.SUPPORT_DRIVES)
+        .addView(uploadView)
         .addView(myDriveView)
         .addView(sharedDrivesView)
-        .addView(uploadView)
         .setCallback((data) => handlePickerCallback(data, activeToken, folderId))
         .build();
 

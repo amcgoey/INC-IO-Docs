@@ -80,11 +80,14 @@ interface MockGoogleHarness {
     docsViews: Array<{
       viewId: string;
       parent?: string;
+      ownedByMe?: boolean;
       enableDrives?: boolean;
       includeFolders?: boolean;
       selectFolderEnabled?: boolean;
+      label?: string;
     }>;
     uploadViews: Array<{ parent?: string }>;
+    addedViews: string[];
     visible: boolean;
     callback?: (data: { action: string; docs?: Array<Record<string, unknown>> }) => void;
   };
@@ -99,11 +102,12 @@ function createMockGoogle(grantedScopes = true): MockGoogleHarness {
     features: [],
     docsViews: [],
     uploadViews: [],
+    addedViews: [],
     visible: false,
   };
 
   class MockDocsView {
-    private readonly record: MockGoogleHarness['pickerCalls']['docsViews'][number];
+    readonly record: MockGoogleHarness['pickerCalls']['docsViews'][number];
 
     constructor(viewId: string) {
       this.record = { viewId };
@@ -112,6 +116,11 @@ function createMockGoogle(grantedScopes = true): MockGoogleHarness {
 
     setParent(parent: string) {
       this.record.parent = parent;
+      return this;
+    }
+
+    setOwnedByMe(ownedByMe: boolean) {
+      this.record.ownedByMe = ownedByMe;
       return this;
     }
 
@@ -127,6 +136,11 @@ function createMockGoogle(grantedScopes = true): MockGoogleHarness {
 
     setSelectFolderEnabled(enabled: boolean) {
       this.record.selectFolderEnabled = enabled;
+      return this;
+    }
+
+    setLabel(label: string) {
+      this.record.label = label;
       return this;
     }
   }
@@ -165,7 +179,14 @@ function createMockGoogle(grantedScopes = true): MockGoogleHarness {
       return this;
     }
 
-    addView() {
+    addView(view: unknown) {
+      if (view instanceof MockDocsUploadView) {
+        pickerCalls.addedViews.push('upload');
+      } else if (view instanceof MockDocsView) {
+        pickerCalls.addedViews.push(view.record.label ?? 'docs');
+      } else {
+        pickerCalls.addedViews.push('unknown');
+      }
       return this;
     }
 
@@ -200,6 +221,7 @@ function createMockGoogle(grantedScopes = true): MockGoogleHarness {
       },
       Feature: {
         MULTISELECT_ENABLED: 'multiselect',
+        SUPPORT_DRIVES: 'support-drives',
       },
       ViewId: {
         DOCS: 'docs',
@@ -469,18 +491,23 @@ describe('createPickerApp', () => {
     expect(google.pickerCalls.oauthToken).toBe('tok-valid');
     expect(google.pickerCalls.developerKey).toBe('api-key-1');
     expect(google.pickerCalls.features).toContain('multiselect');
+    expect(google.pickerCalls.features).toContain('support-drives');
+    expect(google.pickerCalls.addedViews).toEqual(['upload', 'My Drive', 'Shared drives']);
     expect(google.pickerCalls.docsViews).toEqual([
       {
         viewId: 'docs',
         parent: 'root',
+        ownedByMe: true,
         includeFolders: true,
         selectFolderEnabled: true,
+        label: 'My Drive',
       },
       {
         viewId: 'docs',
         enableDrives: true,
         includeFolders: true,
         selectFolderEnabled: true,
+        label: 'Shared drives',
       },
     ]);
     expect(google.pickerCalls.uploadViews).toEqual([{ parent: 'staging-prod-1' }]);
