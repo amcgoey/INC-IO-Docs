@@ -3793,6 +3793,61 @@ describe('GoogleDriveClient', () => {
       ]);
     });
   });
+
+  describe('findPickerStagingFolderId', () => {
+    it('queries canonical picker-staging folder in root ordered by createdTime asc and selects files[0]', async () => {
+      (mockDrive.files.list as ReturnType<typeof vi.fn>).mockResolvedValue({
+        data: {
+          files: [
+            { id: 'staging-canonical', name: 'INC-IO Docs (Temp Staging - Dev)', createdTime: '2026-12-01T00:00:00.000Z' },
+            { id: 'staging-dup', name: 'INC-IO Docs (Temp Staging - Dev)', createdTime: '2026-12-02T00:00:00.000Z' },
+          ],
+        },
+      });
+
+      const folderId = await client.findPickerStagingFolderId('dev');
+
+      expect(mockDrive.files.list).toHaveBeenCalledWith({
+        q: "mimeType = 'application/vnd.google-apps.folder' and trashed = false and 'root' in parents and appProperties has { key='incIoRole' and value='picker-staging' } and appProperties has { key='incIoEnv' and value='dev' }",
+        spaces: 'drive',
+        corpora: 'user',
+        orderBy: 'createdTime asc',
+        pageSize: 10,
+        fields: 'files(id,name,createdTime)',
+      });
+      expect(folderId).toBe('staging-canonical');
+    });
+
+    it('returns undefined when no staging folder exists', async () => {
+      (mockDrive.files.list as ReturnType<typeof vi.fn>).mockResolvedValue({
+        data: { files: [] },
+      });
+
+      const folderId = await client.findPickerStagingFolderId('prod');
+      expect(folderId).toBeUndefined();
+    });
+  });
+
+  describe('listStaleStagingChildren', () => {
+    it('lists up to 10 non-trashed children of stagingFolderId older than cutoff', async () => {
+      (mockDrive.files.list as ReturnType<typeof vi.fn>).mockResolvedValue({
+        data: {
+          files: [{ id: 'stale-1' }, { id: 'stale-2' }, {}],
+        },
+      });
+
+      const ids = await client.listStaleStagingChildren('staging-1', '2026-12-05T06:00:00.000Z');
+
+      expect(mockDrive.files.list).toHaveBeenCalledWith({
+        q: "'staging-1' in parents and trashed = false and createdTime < '2026-12-05T06:00:00.000Z'",
+        spaces: 'drive',
+        corpora: 'user',
+        pageSize: 10,
+        fields: 'files(id)',
+      });
+      expect(ids).toEqual(['stale-1', 'stale-2']);
+    });
+  });
 });
 
 

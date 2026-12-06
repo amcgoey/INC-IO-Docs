@@ -7001,6 +7001,52 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
         { id: 'email-pdf-msg-2', mimeType: 'application/pdf', origin: 'email-pdf' },
       ]);
     });
+
+    it('truncates oversized handoff pickedFiles with non-blocking status warning and fails open on malformed parameters.pickedFiles (#514)', async () => {
+      const oversizedPicked = Array.from({ length: 30 }, (_, idx) => ({
+        id: `pick-${idx}`,
+        name: `Picked-${idx}.pdf`,
+        mimeType: 'application/pdf',
+        origin: 'uploaded' as const,
+      }));
+      const consumeHandoff = vi.fn().mockResolvedValue({ files: oversizedPicked });
+      const { adapter } = buildAdapterWithHandoff({ consumeHandoff });
+
+      const cappedRes = await adapter.processUiEvent({
+        hostApp: 'DRIVE',
+        selectedItems: [{ id: 'drv-1', title: 'Host.pdf', mimeType: 'application/pdf' }],
+      });
+
+      expect(cappedRes.pickedFiles).toHaveLength(25);
+      expect(cappedRes.statusMessages).toContain(
+        'Only the first subset of picked files was kept to stay within Workspace Add-on payload limits.'
+      );
+
+      // Malformed JSON
+      const badJsonRes = await adapter.processUiEvent({
+        hostApp: 'DRIVE',
+        selectedItems: [{ id: 'drv-1', title: 'Host.pdf', mimeType: 'application/pdf' }],
+        parameters: { action: 'onFormChange', pickedFiles: '{not-valid-json' },
+      });
+      expect(badJsonRes.pickedFiles).toBeUndefined();
+      expect(badJsonRes.statusMessages).toContain(
+        'Could not restore previously picked files — please select them again if needed.'
+      );
+
+      // Schema-invalid array
+      const badSchemaRes = await adapter.processUiEvent({
+        hostApp: 'DRIVE',
+        selectedItems: [{ id: 'drv-1', title: 'Host.pdf', mimeType: 'application/pdf' }],
+        parameters: {
+          action: 'onFormChange',
+          pickedFiles: JSON.stringify([{ id: 'x', origin: 'invalid-origin' }]),
+        },
+      });
+      expect(badSchemaRes.pickedFiles).toBeUndefined();
+      expect(badSchemaRes.statusMessages).toContain(
+        'Could not restore previously picked files — please select them again if needed.'
+      );
+    });
   });
 });
 

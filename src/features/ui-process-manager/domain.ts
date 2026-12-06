@@ -161,6 +161,39 @@ export type ProcessUiStateOutput = Static<typeof ProcessUiStateOutputSchema>;
 export const PICKER_HANDOFF_LOAD_WARNING =
   'Could not load files from Picker — please try again';
 
+export const PICKER_HANDOFF_TRUNCATED_WARNING =
+  'Only the first subset of picked files was kept to stay within Workspace Add-on payload limits.';
+
+export const MAX_PICKED_FILES_COUNT = 25;
+export const MAX_PICKED_FILES_SERIALIZED_BYTES = 4096;
+
+/**
+ * Deterministically truncates `PickedFileEntry[]` to fit within both item count
+ * and UTF-8 serialized JSON byte limits for Workspace Add-on action parameters.
+ */
+export function capPickedFiles(
+  files: readonly PickedFileEntry[],
+  options?: { maxCount?: number | undefined; maxBytes?: number | undefined }
+): { files: PickedFileEntry[]; truncated: boolean } {
+  const maxCount = options?.maxCount ?? MAX_PICKED_FILES_COUNT;
+  const maxBytes = options?.maxBytes ?? MAX_PICKED_FILES_SERIALIZED_BYTES;
+  const encoder = new TextEncoder();
+  const kept: PickedFileEntry[] = [];
+
+  for (const entry of files) {
+    if (kept.length >= maxCount) {
+      return { files: kept, truncated: true };
+    }
+    const candidate = [...kept, entry];
+    if (encoder.encode(JSON.stringify(candidate)).byteLength > maxBytes) {
+      return { files: kept, truncated: true };
+    }
+    kept.push(entry);
+  }
+
+  return { files: kept, truncated: false };
+}
+
 export const DRIVE_WORKSPACE_ADDON_VIEW_ID = 'drive-document-process-card';
 export const GMAIL_WORKSPACE_ADDON_VIEW_ID = 'gmail-document-process-card';
 export const DOCUMENT_SUCCESS_CARD_VIEW_ID = 'document-success-card';
