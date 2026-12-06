@@ -4,10 +4,10 @@ Unified static analysis runs ESLint, Semgrep, and two-pass Knip behind `npm run 
 
 ## Prerequisite: Root & Pulumi Dependencies
 
-Root Knip analyzes both `.` and `infra/pulumi`. In a fresh clone or `Workspace: "share"` worktree, install both manifests before running `npm run lint` or `npm run knip`:
+Root Knip analyzes `.`, `infra/pulumi`, and `picker`. In a fresh clone or `Workspace: "share"` worktree, install all manifests before running `npm run lint` or `npm run knip`:
 
 ```bash
-npm install && npm --prefix infra/pulumi install
+npm install && npm --prefix infra/pulumi install && npm --prefix picker install
 ```
 
 ## Parallel `lint` Seam (Local vs. CI)

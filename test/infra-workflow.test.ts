@@ -103,7 +103,9 @@ describe('Infrastructure and Build Isolation Workflow (#239)', () => {
       const pkg = JSON.parse(content);
 
       expect(pkg.scripts?.build).toBe('tsc -p tsconfig.build.json');
-      expect(pkg.scripts?.typecheck).toBe('tsc --noEmit && npm --prefix infra/pulumi run typecheck');
+      expect(pkg.scripts?.typecheck).toBe(
+        'tsc --noEmit && npm --prefix infra/pulumi run typecheck && npm --prefix picker run typecheck'
+      );
     });
   });
 
