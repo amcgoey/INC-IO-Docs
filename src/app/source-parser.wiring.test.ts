@@ -77,7 +77,7 @@ describe('source-parser.wiring', () => {
       driveContextClient: mockDriveContextClient,
     });
 
-    const result = await wiring.sourceParser.inferRouting({ items: [{ id: 'file-mock' }] });
+    const result = await wiring.sourceParser.inferRouting({ items: [{ id: 'file-mock', origin: 'drive' }] });
     expect(mockDriveContextClient.getFile).toHaveBeenCalledWith('file-mock');
     expect(result.spaceTypeId).toBe('projects');
     expect(result.spaceIdOrName).toBe('drive-mock');
@@ -132,7 +132,7 @@ describe('source-parser.wiring', () => {
     const parser = wiring.createSourceParser({});
     const extracted = await parser.extractFields({
       documentTypeKey: 'comm',
-      context: { items: [{ id: 'file-tz' }] },
+      context: { items: [{ id: 'file-tz', origin: 'drive' }] },
     });
 
     expect(mockWorkspaceConfigProvider.getWorkspaceConfig).toHaveBeenCalled();
@@ -199,7 +199,7 @@ describe('source-parser.wiring', () => {
       const req1Parser = wiring.createSourceParser({ userOAuthToken: 'token-1' });
       const res1 = await req1Parser.extractFields({
         documentTypeKey: 'submittal-arch',
-        context: { items: [{ id: 'pdf-1' }] },
+        context: { items: [{ id: 'pdf-1', origin: 'drive' }] },
       });
       expect(res1.fields.action).toBe('NET');
 
@@ -207,7 +207,7 @@ describe('source-parser.wiring', () => {
       const req2Parser = wiring.createSourceParser({ userOAuthToken: 'token-2' });
       const res2 = await req2Parser.extractFields({
         documentTypeKey: 'submittal-arch',
-        context: { items: [{ id: 'pdf-1' }] },
+        context: { items: [{ id: 'pdf-1', origin: 'drive' }] },
       });
       expect(res2.fields.action).toBe('NET');
       expect(getFileSpy).toHaveBeenCalledTimes(2);
@@ -237,7 +237,7 @@ describe('source-parser.wiring', () => {
       await docsWiring.parseSchemaRegistry.initialize();
       const docsRes = await docsWiring.createSourceParser({}).extractFields({
         documentTypeKey: 'submittal-arch',
-        context: { items: [{ id: 'gdoc-1' }] },
+        context: { items: [{ id: 'gdoc-1', origin: 'drive' }] },
       });
       expect(docsRes.fields.action).toBe('NET');
       expect(googleDocsFormReader.extractDocumentFormFields).toHaveBeenCalledWith('gdoc-1');
@@ -266,7 +266,7 @@ describe('source-parser.wiring', () => {
       await overrideWiring.parseSchemaRegistry.initialize();
       const overrideRes = await overrideWiring.createSourceParser({}).extractFields({
         documentTypeKey: 'submittal-arch',
-        context: { items: [{ id: 'pdf-override' }] },
+        context: { items: [{ id: 'pdf-override', origin: 'drive' }] },
       });
       expect(overrideRes.fields.action).toBe('NET');
       expect(overrideExtractor.extractFormFields).toHaveBeenCalledWith({
@@ -399,7 +399,7 @@ describe('source-parser.wiring', () => {
       .createSourceParser({ userOAuthToken: 'ya29.override-cred' })
       .extractFields({
         documentTypeKey: 'submittal-arch',
-        context: { items: [{ id: 'gdoc-override-1' }] },
+        context: { items: [{ id: 'gdoc-override-1', origin: 'drive' }] },
       });
     expect(overrideRes.fields).toEqual({
       section: '071200',
@@ -489,7 +489,7 @@ describe('source-parser.wiring', () => {
 
       const res = await wiring.createSourceParser({}).extractFields({
         documentTypeKey: 'submittal-arch',
-        context: { items: [{ id: 'oversized-pdf-1' }] },
+        context: { items: [{ id: 'oversized-pdf-1', origin: 'drive' }] },
       });
 
       expect(res.statusMessages).toEqual([
@@ -524,8 +524,8 @@ describe('source-parser.wiring', () => {
     const parser1 = wiring.createSourceParser({ principalKey: 'user:alice', userOAuthToken: 'tok-1' });
     const parser2 = wiring.createSourceParser({ principalKey: 'user:alice', userOAuthToken: 'tok-2' });
 
-    await parser1.inferRouting({ items: [{ id: 'file-1' }] });
-    await parser2.inferRouting({ items: [{ id: 'file-1' }] });
+    await parser1.inferRouting({ items: [{ id: 'file-1', origin: 'drive' }] });
+    await parser2.inferRouting({ items: [{ id: 'file-1', origin: 'drive' }] });
 
     expect(driveContextClient.getFile).toHaveBeenCalledTimes(1);
     expect(driveContextClient.listSharedDrives).toHaveBeenCalledTimes(1);
@@ -590,15 +590,15 @@ describe('source-parser.wiring', () => {
 
       const r1 = await alice1.extractFields({
         documentTypeKey: 'submittal-arch',
-        context: { items: [{ id: 'pdf-cached-1' }] },
+        context: { items: [{ id: 'pdf-cached-1', origin: 'drive' }] },
       });
       const r2 = await alice2.extractFields({
         documentTypeKey: 'submittal-arch',
-        context: { items: [{ id: 'pdf-cached-1' }] },
+        context: { items: [{ id: 'pdf-cached-1', origin: 'drive' }] },
       });
       const r3 = await bob1.extractFields({
         documentTypeKey: 'submittal-arch',
-        context: { items: [{ id: 'pdf-cached-1' }] },
+        context: { items: [{ id: 'pdf-cached-1', origin: 'drive' }] },
       });
 
       expect(r1.fields.action).toBe('NET');
@@ -629,10 +629,10 @@ describe('source-parser.wiring', () => {
     const o1 = overrideWiring.createSourceParser({ principalKey: 'user:carol' });
     const o2 = overrideWiring.createSourceParser({ principalKey: 'user:carol' });
     expect(
-      (await o1.extractFields({ documentTypeKey: 'submittal-arch', context: { items: [{ id: 'pdf-cached-1' }] } })).fields.action
+      (await o1.extractFields({ documentTypeKey: 'submittal-arch', context: { items: [{ id: 'pdf-cached-1', origin: 'drive' }] } })).fields.action
     ).toBe('OverrideNET');
     expect(
-      (await o2.extractFields({ documentTypeKey: 'submittal-arch', context: { items: [{ id: 'pdf-cached-1' }] } })).fields.action
+      (await o2.extractFields({ documentTypeKey: 'submittal-arch', context: { items: [{ id: 'pdf-cached-1', origin: 'drive' }] } })).fields.action
     ).toBe('OverrideNET');
     expect(overrideExtractor.extractFormFields).toHaveBeenCalledTimes(1);
   });

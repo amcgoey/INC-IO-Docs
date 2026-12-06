@@ -77,8 +77,34 @@ describe('SourceParser ports and schemas', () => {
         id: 'item-1',
         name: 'Note.docx',
         mimeType: 'application/vnd.google-apps.document',
+        origin: 'drive',
       })
     ).toBe(true);
+
+    for (const validOrigin of ['drive', 'uploaded', 'gmail-attachment', 'email-pdf'] as const) {
+      expect(
+        Value.Check(SourceItemDescriptorSchema, {
+          id: 'item-1',
+          origin: validOrigin,
+        })
+      ).toBe(true);
+    }
+
+    expect(
+      Value.Check(SourceItemDescriptorSchema, {
+        id: 'item-1',
+        name: 'MissingOrigin.pdf',
+      })
+    ).toBe(false);
+
+    expect(
+      Value.Check(SourceItemDescriptorSchema, {
+        id: 'item-1',
+        origin: 'unknown',
+      })
+    ).toBe(false);
+
+    expect('isDriveUrl' in SourceContextSchema.properties).toBe(false);
 
     expect(
       Value.Check(CandidateSpaceDescriptorSchema, {
@@ -156,7 +182,7 @@ describe('SourceParser ports and schemas', () => {
   it('validates SourceContextSchema including email metadata (Ticket #292)', () => {
     expect(
       Value.Check(SourceContextSchema, {
-        items: [{ id: 'file-1', name: 'Doc.pdf' }],
+        items: [{ id: 'file-1', name: 'Doc.pdf', origin: 'drive' }],
         candidateSpaces: [{ id: 'sp-1', name: 'Space 1' }],
         email: {
           id: 'msg-1',

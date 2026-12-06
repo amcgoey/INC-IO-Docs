@@ -315,6 +315,12 @@ export const UiProcessSourceContextItemSchema = Type.Object({
   id: Type.String({ minLength: 1 }),
   name: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
   mimeType: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
+  origin: Type.Union([
+    Type.Literal('drive'),
+    Type.Literal('uploaded'),
+    Type.Literal('gmail-attachment'),
+    Type.Literal('email-pdf'),
+  ]),
 });
 export type UiProcessSourceContextItem = Static<typeof UiProcessSourceContextItemSchema>;
 
@@ -350,7 +356,6 @@ export const UiProcessSourceContextSchema = Type.Object({
   items: Type.Optional(Type.Union([Type.Array(UiProcessSourceContextItemSchema), Type.Undefined()])),
   candidateSpaces: Type.Optional(Type.Union([Type.Array(UiProcessCandidateSpaceDescriptorSchema), Type.Undefined()])),
   email: Type.Optional(Type.Union([UiProcessSourceEmailDescriptorSchema, Type.Undefined()])),
-  isDriveUrl: Type.Optional(Type.Union([Type.Boolean(), Type.Undefined()])),
 });
 export type UiProcessSourceContext = Static<typeof UiProcessSourceContextSchema>;
 

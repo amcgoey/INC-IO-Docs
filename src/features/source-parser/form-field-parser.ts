@@ -600,10 +600,6 @@ export async function extractFormExtractorFields(params: {
 
   const emptyResult = { fields: {}, statusMessages: [] };
 
-  if (request.context.email && request.context.isDriveUrl !== true) {
-    return emptyResult;
-  }
-
   if (validItemIds.length === 0 || !formExtractor) {
     return emptyResult;
   }
