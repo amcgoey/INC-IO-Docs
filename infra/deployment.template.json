@@ -10,6 +10,9 @@
     "common": {
       "name": "{{ADDON_NAME}}",
       "logoUrl": "{{LOGO_URL}}",
+      "openLinkUrlPrefixes": [
+        "{{PICKER_URL}}/"
+      ],
       "homepageTrigger": {
         "runFunction": "{{BASE_URL}}/workspace/homepage"
       }
