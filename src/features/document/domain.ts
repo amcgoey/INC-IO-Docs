@@ -59,6 +59,12 @@ export const SourceFileSchema = Type.Object({
   name: Type.Optional(Type.String()),
   mimeType: Type.Optional(Type.String()),
   content: Type.Optional(Type.Uint8Array()),
+  origin: Type.Union([
+    Type.Literal('drive'),
+    Type.Literal('uploaded'),
+    Type.Literal('gmail-attachment'),
+    Type.Literal('email-pdf'),
+  ]),
 });
 
 export type SourceFile = Static<typeof SourceFileSchema>;
@@ -807,7 +813,6 @@ export class DocumentService implements DocumentServicePort {
     private readonly validationMessageFormatter?: DynamicValidationMessageFormatter,
     private readonly selectedLogId?: string,
     private readonly driveService?: DriveServicePort,
-    private readonly isEmailAttachmentSource?: boolean,
     private readonly optionTablePort?: DocumentOptionTablePort,
     private readonly templateRegistry?: TemplateRegistryPort
   ) {}
@@ -1087,8 +1092,7 @@ export class DocumentService implements DocumentServicePort {
   ): Promise<{ ok: true; file: SourceFile } | { ok: false; error: string }> {
     const isDriveItem =
       !(file.content instanceof Uint8Array) &&
-      !file.id.startsWith('email-pdf-') &&
-      !this.isEmailAttachmentSource;
+      (file.origin === 'drive' || file.origin === 'uploaded');
 
     if (!isDriveItem || !this.driveService) {
       return { ok: true, file: { ...file } };
@@ -1108,14 +1112,34 @@ export class DocumentService implements DocumentServicePort {
       try {
         resolvedMeta = await this.driveService.getFile(currentId);
       } catch (error) {
+        const fileLabel = file.name ? `"${file.name}" (${file.id})` : file.id;
+        const rawMsg = error instanceof Error ? error.message : String(error);
+        if (
+          (error instanceof Error && error.name === 'FileNotFoundError') ||
+          /404|not found|trashed/i.test(rawMsg)
+        ) {
+          return {
+            ok: false,
+            error: `Source file ${fileLabel} could not be accessed (it may have been deleted or trashed). ${rawMsg}`,
+          };
+        }
+        if (/403|access denied|insufficient permissions/i.test(rawMsg)) {
+          return {
+            ok: false,
+            error: `Source file ${fileLabel} could not be accessed due to insufficient permissions. ${rawMsg}`,
+          };
+        }
         return {
           ok: false,
-          error: error instanceof Error ? error.message : String(error),
+          error: `Failed to resolve source file ${fileLabel}: ${rawMsg}`,
         };
       }
 
       if (resolvedMeta.mimeType !== GOOGLE_SHORTCUT_MIME_TYPE) {
-        if (resolvedMeta.mimeType === GOOGLE_FOLDER_MIME_TYPE) {
+        if (
+          documentType.maxSourceFiles !== undefined &&
+          resolvedMeta.mimeType === GOOGLE_FOLDER_MIME_TYPE
+        ) {
           return {
             ok: false,
             error: `DocumentType "${documentType.key}" does not accept folders ("${resolvedMeta.name || currentId}"). Please select a single file instead.`,
@@ -1125,6 +1149,7 @@ export class DocumentService implements DocumentServicePort {
           ok: true,
           file: {
             id: resolvedMeta.id,
+            origin: file.origin,
             ...(resolvedMeta.name
               ? { name: resolvedMeta.name }
               : file.name !== undefined
@@ -1146,7 +1171,10 @@ export class DocumentService implements DocumentServicePort {
           error: `Drive shortcut "${resolvedMeta.name || currentId}" has no targetId and cannot be resolved.`,
         };
       }
-      if (targetMimeType === GOOGLE_FOLDER_MIME_TYPE) {
+      if (
+        documentType.maxSourceFiles !== undefined &&
+        targetMimeType === GOOGLE_FOLDER_MIME_TYPE
+      ) {
         return {
           ok: false,
           error: `DocumentType "${documentType.key}" does not accept folders ("${resolvedMeta.name || currentId}"). Please select a single file instead.`,
@@ -1186,11 +1214,10 @@ export class DocumentService implements DocumentServicePort {
       };
     }
 
-    if (documentType.maxSourceFiles === undefined) {
-      return { ok: true, sourceFiles: [...sourceFiles] };
-    }
-
-    if (sourceFiles.length > documentType.maxSourceFiles) {
+    if (
+      documentType.maxSourceFiles !== undefined &&
+      sourceFiles.length > documentType.maxSourceFiles
+    ) {
       return {
         ok: false,
         errors: [
@@ -1201,7 +1228,10 @@ export class DocumentService implements DocumentServicePort {
 
     const resolvedFiles: SourceFile[] = [];
     for (const file of sourceFiles) {
-      if (file.mimeType === GOOGLE_FOLDER_MIME_TYPE) {
+      if (
+        documentType.maxSourceFiles !== undefined &&
+        file.mimeType === GOOGLE_FOLDER_MIME_TYPE
+      ) {
         return {
           ok: false,
           errors: [

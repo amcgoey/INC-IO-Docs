@@ -229,6 +229,7 @@ function toDocumentSourceFiles(
   }
   return sourceFiles.map((file) => ({
     id: file.id,
+    origin: file.origin,
     ...(file.name !== undefined ? { name: file.name } : {}),
     ...(file.mimeType !== undefined ? { mimeType: file.mimeType } : {}),
     ...(file.content !== undefined ? { content: file.content } : {}),

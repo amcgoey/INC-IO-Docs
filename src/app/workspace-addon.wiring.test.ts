@@ -268,6 +268,11 @@ describe('workspace-addon.wiring (S3)', () => {
     } as unknown as DocumentSpaceService;
 
     const mockDriveClient = {
+      getFile: vi.fn().mockResolvedValue({
+        id: 'file-1',
+        name: 'Notes.pdf',
+        mimeType: 'application/pdf',
+      }),
       searchFiles: vi.fn().mockResolvedValue([
         {
           id: 'log-sheet-1',
@@ -763,6 +768,11 @@ describe('workspace-addon.wiring (S3)', () => {
     );
 
     const mockDriveClient = {
+      getFile: vi.fn().mockResolvedValue({
+        id: 'file-1',
+        name: 'Notes.pdf',
+        mimeType: 'application/pdf',
+      }),
       searchFiles: vi.fn().mockResolvedValue([
         {
           id: 'log-sheet-1',

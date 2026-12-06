@@ -8,7 +8,6 @@ export interface GmailSourceFileHydratorAdapterOptions {
   gmailClient?: GoogleGmailClient | undefined;
   auth?: string | undefined;
   messageId?: string | undefined;
-  isFileSourceEmailAttachments?: boolean | undefined;
   pdfProcessor?: PdfProcessor | undefined;
 }
 
@@ -17,7 +16,6 @@ export class GmailSourceFileHydratorAdapter implements SourceFileHydratorPort {
   private readonly pdfProcessor?: PdfProcessor | undefined;
   public readonly auth?: string | undefined;
   public readonly messageId?: string | undefined;
-  public readonly isFileSourceEmailAttachments?: boolean | undefined;
 
   constructor(
     clientOrOptions: GoogleGmailClient | GmailSourceFileHydratorAdapterOptions,
@@ -27,7 +25,6 @@ export class GmailSourceFileHydratorAdapter implements SourceFileHydratorPort {
       this.gmailClient = clientOrOptions;
       this.auth = options?.auth;
       this.messageId = options?.messageId;
-      this.isFileSourceEmailAttachments = options?.isFileSourceEmailAttachments;
       this.pdfProcessor = options?.pdfProcessor;
     } else {
       if (!clientOrOptions.gmailClient) {
@@ -36,7 +33,6 @@ export class GmailSourceFileHydratorAdapter implements SourceFileHydratorPort {
       this.gmailClient = clientOrOptions.gmailClient;
       this.auth = clientOrOptions.auth;
       this.messageId = clientOrOptions.messageId;
-      this.isFileSourceEmailAttachments = clientOrOptions.isFileSourceEmailAttachments;
       this.pdfProcessor = clientOrOptions.pdfProcessor;
     }
   }
@@ -47,28 +43,27 @@ export class GmailSourceFileHydratorAdapter implements SourceFileHydratorPort {
     }
 
     const candidates = sourceFiles.filter(
-      (file) => !(file.content instanceof Uint8Array)
+      (file) =>
+        !(file.content instanceof Uint8Array) &&
+        (file.origin === 'gmail-attachment' || file.origin === 'email-pdf')
     );
 
     if (candidates.length === 0) {
       return [...sourceFiles];
     }
 
-    const hasEmailPdf = candidates.some((f) => f.id.startsWith('email-pdf-'));
-    const canHydrateAttachments = this.isFileSourceEmailAttachments !== false;
-    const hasAttachmentCandidates =
-      canHydrateAttachments && candidates.some((f) => !f.id.startsWith('email-pdf-'));
+    const hasEmailPdf = candidates.some((f) => f.origin === 'email-pdf');
+    const hasAttachmentCandidates = candidates.some((f) => f.origin === 'gmail-attachment');
 
-    if (!hasEmailPdf && !hasAttachmentCandidates) {
-      return [...sourceFiles];
-    }
-
+    const emailPdfCandidate = candidates.find((f) => f.origin === 'email-pdf');
     const messageId =
       this.messageId ??
-      sourceFiles.find((f) => f.id.startsWith('email-pdf-'))?.id.slice('email-pdf-'.length);
+      (emailPdfCandidate?.id.startsWith('email-pdf-')
+        ? emailPdfCandidate.id.slice('email-pdf-'.length)
+        : undefined);
 
     if (!messageId) {
-      if (this.isFileSourceEmailAttachments === true && hasAttachmentCandidates) {
+      if (hasAttachmentCandidates) {
         throw new DriveServiceError(
           'Could not retrieve the selected email attachment(s) from Gmail. Please refresh the add-on and try again.'
         );
@@ -164,8 +159,14 @@ export class GmailSourceFileHydratorAdapter implements SourceFileHydratorPort {
         continue;
       }
 
-      if (file.id.startsWith('email-pdf-')) {
-        const emailMessageId = file.id.slice('email-pdf-'.length) || messageId;
+      if (file.origin === 'drive' || file.origin === 'uploaded') {
+        hydrated.push(file);
+        continue;
+      }
+
+      if (file.origin === 'email-pdf') {
+        const emailMessageId =
+          (file.id.startsWith('email-pdf-') ? file.id.slice('email-pdf-'.length) : '') || messageId;
         const msgDetails = await fetchMessage(emailMessageId, false);
 
         const resolvedInlineImages: EmailPdfInlineImage[] = [];
@@ -227,6 +228,7 @@ export class GmailSourceFileHydratorAdapter implements SourceFileHydratorPort {
 
         hydrated.push({
           id: file.id,
+          origin: 'email-pdf',
           name: pdfFileName,
           mimeType: 'application/pdf',
           content: pdfBytes,
@@ -234,7 +236,7 @@ export class GmailSourceFileHydratorAdapter implements SourceFileHydratorPort {
         continue;
       }
 
-      if (canHydrateAttachments) {
+      if (file.origin === 'gmail-attachment') {
         const fileId = file.id.trim();
         const fileName = file.name?.trim();
 
@@ -246,7 +248,7 @@ export class GmailSourceFileHydratorAdapter implements SourceFileHydratorPort {
           matchedAtt = attachmentIdMap.get(fileId);
         }
 
-        if (!matchedAtt && this.isFileSourceEmailAttachments === true && fileName) {
+        if (!matchedAtt && fileName) {
           matchedAtt = uniqueFilenameMap.get(fileName);
         }
 
@@ -255,8 +257,7 @@ export class GmailSourceFileHydratorAdapter implements SourceFileHydratorPort {
           const isInline =
             matchedAtt.data instanceof Uint8Array ||
             matchedAtt.attachmentId?.startsWith('inline-') ||
-            matchedAtt.partId?.startsWith('inline-') ||
-            fileId.startsWith('inline-');
+            matchedAtt.partId?.startsWith('inline-');
 
           if (!content && !isInline) {
             if (!matchedAtt.attachmentId) {
@@ -283,6 +284,7 @@ export class GmailSourceFileHydratorAdapter implements SourceFileHydratorPort {
 
           hydrated.push({
             id: file.id,
+            origin: 'gmail-attachment',
             name: file.name || matchedAtt.filename,
             mimeType: file.mimeType || matchedAtt.mimeType,
             ...(content !== undefined ? { content } : {}),
@@ -290,11 +292,9 @@ export class GmailSourceFileHydratorAdapter implements SourceFileHydratorPort {
           continue;
         }
 
-        if (this.isFileSourceEmailAttachments === true) {
-          throw new DriveServiceError(
-            'Could not retrieve the selected email attachment(s) from Gmail. Please refresh the add-on and try again.'
-          );
-        }
+        throw new DriveServiceError(
+          'Could not retrieve the selected email attachment(s) from Gmail. Please refresh the add-on and try again.'
+        );
       }
 
       hydrated.push(file);

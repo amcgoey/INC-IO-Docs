@@ -29,7 +29,6 @@ export interface DriveActivityHandlerOptions {
   primaryTargetId?: string | undefined;
   sourceFiles?: SourceFile[] | undefined;
   sourceFileHydrator?: SourceFileHydratorPort | undefined;
-  isFileSourceEmailAttachments?: boolean | undefined;
 }
 
 const MIME_TYPE_EXTENSION_MAP: Readonly<Record<string, string>> = {
@@ -174,7 +173,6 @@ export class DriveActivityHandler implements ActivityHandler {
   private readonly options: DriveActivityHandlerOptions;
   private readonly sourceFiles?: SourceFile[] | undefined;
   private readonly sourceFileHydrator?: SourceFileHydratorPort | undefined;
-  private readonly isFileSourceEmailAttachments?: boolean | undefined;
 
   constructor(
     private readonly driveService: DriveServicePort,
@@ -189,55 +187,13 @@ export class DriveActivityHandler implements ActivityHandler {
       ...(validatedTargetId !== undefined ? { primaryTargetId: validatedTargetId } : {}),
     };
     this.sourceFileHydrator = options?.sourceFileHydrator;
-    this.isFileSourceEmailAttachments = options?.isFileSourceEmailAttachments;
     if (options?.sourceFiles !== undefined) {
       this.sourceFiles = options.sourceFiles;
     } else if (validatedTargetId) {
-      this.sourceFiles = [{ id: validatedTargetId }];
+      this.sourceFiles = [{ id: validatedTargetId, origin: 'drive' }];
     } else {
       this.sourceFiles = undefined;
     }
-  }
-
-  private isEmailPdf(sourceFile: SourceFile): boolean {
-    return (
-      sourceFile.id.startsWith('email-pdf-') &&
-      !(sourceFile.content instanceof Uint8Array)
-    );
-  }
-
-  private isUnhydratedEmailAttachment(
-    sourceFile: SourceFile,
-    payload?: Record<string, unknown>
-  ): boolean {
-    if (sourceFile.content instanceof Uint8Array) {
-      return false;
-    }
-    if (this.isEmailPdf(sourceFile)) {
-      return false;
-    }
-    let isFileSourceEmailAttachments = this.options.isFileSourceEmailAttachments;
-    if (isFileSourceEmailAttachments === undefined && payload) {
-      if (payload.SelectFileSource !== undefined) {
-        isFileSourceEmailAttachments = payload.SelectFileSource === 'Email Attachments';
-      } else if (payload.fileSource !== undefined) {
-        isFileSourceEmailAttachments = payload.fileSource === 'Email Attachments';
-      } else if (payload.isFileSourceEmailAttachments !== undefined) {
-        isFileSourceEmailAttachments = Boolean(payload.isFileSourceEmailAttachments);
-      }
-    }
-
-    if (isFileSourceEmailAttachments === false) {
-      return false;
-    }
-
-    const id = sourceFile.id;
-    return (
-      id.startsWith('inline-') ||
-      id.startsWith('part-') ||
-      id.startsWith('att-') ||
-      isFileSourceEmailAttachments === true
-    );
   }
 
   canHandle(activity: Activity): boolean {
@@ -480,6 +436,7 @@ export class DriveActivityHandler implements ActivityHandler {
     return stepFiles.map((file) => ({
       id: file.id,
       name: file.name,
+      origin: 'drive' as const,
       ...(file.mimeType !== undefined ? { mimeType: file.mimeType } : {}),
     }));
   }
@@ -541,9 +498,13 @@ export class DriveActivityHandler implements ActivityHandler {
       throw new Error(
         'DriveActivityHandler: Cannot create destination folder for binary file filing because rootStorageId is missing or unresolved in activity payload'
       );
+    } else if (firstSourceFile.origin === 'uploaded') {
+      throw new Error(
+        'DriveActivityHandler: Cannot create destination folder for uploaded file because rootStorageId is missing or unresolved in activity payload'
+      );
     } else if (
-      this.isEmailPdf(firstSourceFile) ||
-      this.isUnhydratedEmailAttachment(firstSourceFile, payload)
+      firstSourceFile.origin === 'email-pdf' ||
+      firstSourceFile.origin === 'gmail-attachment'
     ) {
       throw new Error(
         'DriveActivityHandler: Cannot create destination folder for unhydrated email item because rootStorageId is missing or unresolved in activity payload'
@@ -597,7 +558,11 @@ export class DriveActivityHandler implements ActivityHandler {
     return applyNonDoublingPrefix(baseName, fileNamePrefix);
   }
 
-  private mapFileLoopError(error: unknown, processedFiles: FileLocator[]): ActivityOutput {
+  private mapFileLoopError(
+    error: unknown,
+    processedFiles: FileLocator[],
+    sourceFile?: SourceFile
+  ): ActivityOutput {
     if (isFileNotFoundError(error)) {
       return {
         success: false,
@@ -607,9 +572,13 @@ export class DriveActivityHandler implements ActivityHandler {
     }
 
     if (isAccessDeniedError(error)) {
+      const errorMessage =
+        sourceFile?.origin === 'uploaded'
+          ? 'Access denied. Moving uploaded files into a Shared Drive requires Content Manager or Manager access.'
+          : 'Access denied. You do not have permission to access this Google Drive file or folder.';
       return {
         success: false,
-        error: 'Access denied. You do not have permission to access this Google Drive file or folder.',
+        error: errorMessage,
         files: processedFiles,
       };
     }
@@ -672,20 +641,19 @@ export class DriveActivityHandler implements ActivityHandler {
   private validateRemoteSourceFileHydration(
     sourceFile: SourceFile,
     isFromContextSourceFiles: boolean,
-    payload: Record<string, unknown>,
     processedFiles: FileLocator[]
   ): ActivityOutput | undefined {
-    if (!isFromContextSourceFiles) {
+    if (!isFromContextSourceFiles || sourceFile.content instanceof Uint8Array) {
       return undefined;
     }
-    if (this.isEmailPdf(sourceFile)) {
+    if (sourceFile.origin === 'email-pdf') {
       return {
         success: false,
         error: 'Could not generate the Email PDF. Please try again.',
         files: processedFiles,
       };
     }
-    if (this.isUnhydratedEmailAttachment(sourceFile, payload)) {
+    if (sourceFile.origin === 'gmail-attachment') {
       return {
         success: false,
         error:
@@ -781,7 +749,7 @@ export class DriveActivityHandler implements ActivityHandler {
       targetSourceFiles = [...this.sourceFiles];
       isFromContextSourceFiles = true;
     } else if (payloadFileId) {
-      targetSourceFiles = [{ id: payloadFileId }];
+      targetSourceFiles = [{ id: payloadFileId, origin: 'drive' }];
     } else {
       const searchQuery = this.extractSearchQuery(payload, { includeFileName: false });
       if (searchQuery) {
@@ -794,7 +762,7 @@ export class DriveActivityHandler implements ActivityHandler {
             `AmbiguousFileError: Query for target '${searchQuery.targetName}' returned ${results.length} matches and could not be uniquely resolved.`
           );
         }
-        targetSourceFiles = [{ id: results[0].id }];
+        targetSourceFiles = [{ id: results[0].id, origin: 'drive' }];
       }
     }
 
@@ -863,7 +831,6 @@ export class DriveActivityHandler implements ActivityHandler {
           const hydrationError = this.validateRemoteSourceFileHydration(
             sourceFile,
             isFromContextSourceFiles,
-            payload,
             movedFiles
           );
           if (hydrationError) {
@@ -909,7 +876,7 @@ export class DriveActivityHandler implements ActivityHandler {
           movedFiles.push(fileLocator);
         }
       } catch (error) {
-        return this.mapFileLoopError(error, movedFiles);
+        return this.mapFileLoopError(error, movedFiles, sourceFile);
       }
     }
 
@@ -945,11 +912,12 @@ export class DriveActivityHandler implements ActivityHandler {
     if (payload.fileSourceStepId !== undefined) {
       targetSourceFiles = this.resolveStepSourceFiles('DUPLICATE_FILE', payload, context);
     } else if (payloadFileId) {
-      targetSourceFiles = [{ id: payloadFileId }];
+      targetSourceFiles = [{ id: payloadFileId, origin: 'drive' }];
     } else if (context && context.files.length > 0) {
       targetSourceFiles = context.files.map((file) => ({
         id: file.id,
         name: file.name,
+        origin: 'drive' as const,
         ...(file.mimeType !== undefined ? { mimeType: file.mimeType } : {}),
       }));
     } else if (context?.document?.sourceFiles !== undefined && context.document.sourceFiles.length > 0) {
@@ -970,7 +938,7 @@ export class DriveActivityHandler implements ActivityHandler {
             `AmbiguousFileError: Query for target '${searchQuery.targetName}' returned ${results.length} matches and could not be uniquely resolved.`
           );
         }
-        targetSourceFiles = [{ id: results[0].id }];
+        targetSourceFiles = [{ id: results[0].id, origin: 'drive' }];
       }
     }
 
@@ -1022,7 +990,6 @@ export class DriveActivityHandler implements ActivityHandler {
         const hydrationError = this.validateRemoteSourceFileHydration(
           sourceFile,
           isFromContextSourceFiles,
-          payload,
           duplicatedFiles
         );
         if (hydrationError) {
@@ -1037,29 +1004,48 @@ export class DriveActivityHandler implements ActivityHandler {
           true
         );
 
-        const duplicateOptions = {
-          ...(leafFolder ? { targetFolderId: leafFolder.id } : {}),
-          ...(newName !== undefined ? { newName } : {}),
-        };
+        const shouldMoveUploaded =
+          isFromContextSourceFiles && sourceFile.origin === 'uploaded';
 
-        const duplicatedFile =
-          Object.keys(duplicateOptions).length > 0
-            ? await this.driveService.duplicate(sourceFile.id, duplicateOptions)
-            : await this.driveService.duplicate(sourceFile.id);
+        let resultFile: DriveFileResult;
+        if (shouldMoveUploaded && leafFolder) {
+          resultFile =
+            newName !== undefined
+              ? await this.driveService.move(sourceFile.id, leafFolder.id, { newName })
+              : await this.driveService.move(sourceFile.id, leafFolder.id);
+        } else {
+          const duplicateOptions = {
+            ...(leafFolder ? { targetFolderId: leafFolder.id } : {}),
+            ...(newName !== undefined ? { newName } : {}),
+          };
+
+          resultFile =
+            Object.keys(duplicateOptions).length > 0
+              ? await this.driveService.duplicate(sourceFile.id, duplicateOptions)
+              : await this.driveService.duplicate(sourceFile.id);
+
+          if (shouldMoveUploaded && this.driveService.trash) {
+            try {
+              await this.driveService.trash(sourceFile.id);
+            } catch {
+              // Best-effort cleanup of temporary staging file
+            }
+          }
+        }
 
         const { name, mimeType, uri } = await this.enrichFileMetadataIfIncomplete(
-          duplicatedFile.id,
-          duplicatedFile,
+          resultFile.id,
+          resultFile,
           newName
         );
 
-        const resolvedParentId = leafFolder?.id ?? duplicatedFile.parents?.[0];
+        const resolvedParentId = leafFolder?.id ?? resultFile.parents?.[0];
         let parentName: string | undefined;
         let parentWebViewLink: string | undefined;
         if (leafFolder) {
           parentName = leafFolder.name;
           parentWebViewLink =
-            (duplicatedFile.parents?.[0] ?? leafFolder.id) === leafFolder.id
+            (resultFile.parents?.[0] ?? leafFolder.id) === leafFolder.id
               ? leafFolder.webViewLink
               : undefined;
         } else if (resolvedParentId) {
@@ -1072,9 +1058,9 @@ export class DriveActivityHandler implements ActivityHandler {
         }
         const fileLocator = this.createFileLocator(
           {
-            id: duplicatedFile.id,
+            id: resultFile.id,
             name,
-            parents: duplicatedFile.parents,
+            parents: resultFile.parents,
             mimeType,
             webViewLink: uri,
           },
@@ -1088,7 +1074,7 @@ export class DriveActivityHandler implements ActivityHandler {
         );
         duplicatedFiles.push(fileLocator);
       } catch (error) {
-        return this.mapFileLoopError(error, duplicatedFiles);
+        return this.mapFileLoopError(error, duplicatedFiles, sourceFile);
       }
     }
 

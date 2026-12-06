@@ -1380,7 +1380,7 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace + SourceParser)', ()
           typeId: 'projects',
           abstractStorageId: 'folder-projects-1',
         },
-        sourceFiles: [{ id: 'drive-file-001' }],
+        sourceFiles: [{ id: 'drive-file-001', origin: 'drive' }],
       },
       activities: [],
       outputs: [],
@@ -1562,7 +1562,7 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace + SourceParser)', ()
           typeId: 'projects',
           abstractStorageId: 'folder-projects-1',
         },
-        sourceFiles: [{ id: 'drive-file-001' }],
+        sourceFiles: [{ id: 'drive-file-001', origin: 'drive' }],
       },
       activities: [],
       outputs: [],
@@ -1581,7 +1581,7 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace + SourceParser)', ()
           typeId: 'projects',
           abstractStorageId: 'folder-projects-1',
         },
-        sourceFiles: [{ id: 'drive-file-001' }],
+        sourceFiles: [{ id: 'drive-file-001', origin: 'drive' }],
       },
     });
     expect(postDocRes.statusCode).toBe(200);
@@ -1657,7 +1657,7 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace + SourceParser)', ()
           typeId: 'projects',
           abstractStorageId: 'folder-projects-1',
         },
-        sourceFiles: [{ id: 'drive-file-001' }],
+        sourceFiles: [{ id: 'drive-file-001', origin: 'drive' }],
       },
     });
     expect(invalidRes.statusCode).toBe(400);
@@ -1690,7 +1690,7 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace + SourceParser)', ()
         typeId: 'projects',
         abstractStorageId: 'folder-projects-1',
       },
-      sourceFiles: [{ id: 'drive-file-001' }],
+      sourceFiles: [{ id: 'drive-file-001', origin: 'drive' }],
     };
 
     const failedWorkflowRes = await app.server.inject({
@@ -2725,7 +2725,7 @@ describe('Workspace Addon Live API Cache E2E (DocumentSpace + SourceParser)', ()
           typeId: 'projects',
           abstractStorageId: 'folder-projects-1',
         },
-        sourceFiles: [{ id: 'drive-file-001', name: 'Spec.pdf' }],
+        sourceFiles: [{ id: 'drive-file-001', name: 'Spec.pdf', origin: 'drive' }],
       };
       const aliceWrite = await app.server.inject({
         method: 'POST',

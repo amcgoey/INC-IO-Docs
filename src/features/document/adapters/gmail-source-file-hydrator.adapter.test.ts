@@ -28,7 +28,7 @@ describe('GmailSourceFileHydratorAdapter', () => {
     const hydrator = new GmailSourceFileHydratorAdapter(mockGmailClient, {
       auth: 'ya29.auth',
     });
-    const files: SourceFile[] = [{ id: 'drive-file-1', name: 'File.pdf' }];
+    const files: SourceFile[] = [{ id: 'drive-file-1', origin: 'drive', name: 'File.pdf' }];
     const result = await hydrator.hydrate(files);
     expect(result).toEqual(files);
     expect(mockGmailClient.getMessage).not.toHaveBeenCalled();
@@ -42,10 +42,9 @@ describe('GmailSourceFileHydratorAdapter', () => {
 
     const hydrator = new GmailSourceFileHydratorAdapter(mockGmailClient, {
       messageId: 'msg-123',
-      isFileSourceEmailAttachments: true,
     });
     const files: SourceFile[] = [
-      { id: 'att-1', content: new Uint8Array([1, 2, 3]) },
+      { id: 'att-1', origin: 'gmail-attachment', content: new Uint8Array([1, 2, 3]) },
     ];
     const result = await hydrator.hydrate(files);
     expect(result).toEqual(files);
@@ -60,9 +59,8 @@ describe('GmailSourceFileHydratorAdapter', () => {
 
     const hydrator = new GmailSourceFileHydratorAdapter(mockGmailClient, {
       messageId: 'msg-123',
-      isFileSourceEmailAttachments: false,
     });
-    const files: SourceFile[] = [{ id: 'drive-file-999', name: 'DriveDoc.pdf' }];
+    const files: SourceFile[] = [{ id: 'drive-file-999', origin: 'drive', name: 'DriveDoc.pdf' }];
     const result = await hydrator.hydrate(files);
     expect(result).toEqual(files);
     expect(mockGmailClient.getMessage).not.toHaveBeenCalled();
@@ -92,10 +90,9 @@ describe('GmailSourceFileHydratorAdapter', () => {
     const hydrator = new GmailSourceFileHydratorAdapter(mockGmailClient, {
       messageId: 'msg-123',
       auth: 'ya29.user-token',
-      isFileSourceEmailAttachments: true,
     });
     const files: SourceFile[] = [
-      { id: 'att-1' },
+      { id: 'att-1', origin: 'gmail-attachment' },
     ];
 
     const result = await hydrator.hydrate(files);
@@ -110,7 +107,7 @@ describe('GmailSourceFileHydratorAdapter', () => {
 
     expect(result).toEqual([
       {
-        id: 'att-1',
+        id: 'att-1', origin: 'gmail-attachment',
         name: 'Invoice.pdf',
         mimeType: 'application/pdf',
         content: attachmentBytes,
@@ -138,21 +135,21 @@ describe('GmailSourceFileHydratorAdapter', () => {
       messageId: 'msg-123',
     });
     const files: SourceFile[] = [
-      { id: 'att-1' },
-      { id: 'drive-folder-456', name: 'Existing Folder' },
+      { id: 'att-1', origin: 'gmail-attachment' },
+      { id: 'drive-folder-456', origin: 'drive', name: 'Existing Folder' },
     ];
 
     const result = await hydrator.hydrate(files);
 
     expect(result).toEqual([
       {
-        id: 'att-1',
+        id: 'att-1', origin: 'gmail-attachment',
         name: 'Invoice.pdf',
         mimeType: 'application/pdf',
         content: attachmentBytes,
       },
       {
-        id: 'drive-folder-456',
+        id: 'drive-folder-456', origin: 'drive',
         name: 'Existing Folder',
       },
     ]);
@@ -176,17 +173,16 @@ describe('GmailSourceFileHydratorAdapter', () => {
 
     const hydrator = new GmailSourceFileHydratorAdapter(mockGmailClient, {
       messageId: 'msg-123',
-      isFileSourceEmailAttachments: true,
     });
     const files: SourceFile[] = [
-      { id: 'att-1', name: 'CustomRenamed.pdf', mimeType: 'application/x-custom' },
+      { id: 'att-1', origin: 'gmail-attachment', name: 'CustomRenamed.pdf', mimeType: 'application/x-custom' },
     ];
 
     const result = await hydrator.hydrate(files);
 
     expect(result).toEqual([
       {
-        id: 'att-1',
+        id: 'att-1', origin: 'gmail-attachment',
         name: 'CustomRenamed.pdf',
         mimeType: 'application/x-custom',
         content: attachmentBytes,
@@ -246,7 +242,7 @@ describe('GmailSourceFileHydratorAdapter', () => {
         pdfProcessor: mockPdfProcessor as unknown as PdfProcessor,
       });
       const files: SourceFile[] = [
-        { id: 'email-pdf-msg-abc', mimeType: 'application/pdf' },
+        { id: 'email-pdf-msg-abc', origin: 'email-pdf', mimeType: 'application/pdf' },
       ];
 
       const result = await hydrator.hydrate(files);
@@ -288,7 +284,7 @@ describe('GmailSourceFileHydratorAdapter', () => {
 
       expect(result).toEqual([
         {
-          id: 'email-pdf-msg-abc',
+          id: 'email-pdf-msg-abc', origin: 'email-pdf',
           name: 'Email - Weekly Project Status.pdf',
           mimeType: 'application/pdf',
           content: generatedPdfBytes,
@@ -318,7 +314,7 @@ describe('GmailSourceFileHydratorAdapter', () => {
         pdfProcessor: mockPdfProcessor as unknown as PdfProcessor,
       });
       const files: SourceFile[] = [
-        { id: 'email-pdf-msg-no-subject', mimeType: 'application/pdf' },
+        { id: 'email-pdf-msg-no-subject', origin: 'email-pdf', mimeType: 'application/pdf' },
       ];
 
       const result = await hydrator.hydrate(files);
@@ -353,12 +349,11 @@ describe('GmailSourceFileHydratorAdapter', () => {
 
       const hydrator = new GmailSourceFileHydratorAdapter(mockGmailClient, {
         messageId: 'msg-combo',
-        isFileSourceEmailAttachments: true,
         pdfProcessor: mockPdfProcessor as unknown as PdfProcessor,
       });
       const files: SourceFile[] = [
-        { id: 'att-1' },
-        { id: 'email-pdf-msg-combo', mimeType: 'application/pdf' },
+        { id: 'att-1', origin: 'gmail-attachment' },
+        { id: 'email-pdf-msg-combo', origin: 'email-pdf', mimeType: 'application/pdf' },
       ];
 
       const result = await hydrator.hydrate(files);
@@ -366,13 +361,13 @@ describe('GmailSourceFileHydratorAdapter', () => {
       expect(mockGmailClient.getMessage).toHaveBeenCalledTimes(1);
       expect(result).toHaveLength(2);
       expect(result[0]).toEqual({
-        id: 'att-1',
+        id: 'att-1', origin: 'gmail-attachment',
         name: 'Estimate.pdf',
         mimeType: 'application/pdf',
         content: attachmentBytes,
       });
       expect(result[1]).toEqual({
-        id: 'email-pdf-msg-combo',
+        id: 'email-pdf-msg-combo', origin: 'email-pdf',
         name: 'Email - Project Combo.pdf',
         mimeType: 'application/pdf',
         content: generatedPdfBytes,
@@ -404,12 +399,11 @@ describe('GmailSourceFileHydratorAdapter', () => {
 
       const hydrator = new GmailSourceFileHydratorAdapter(mockGmailClient, {
         messageId: 'msg-drive-and-pdf',
-        isFileSourceEmailAttachments: false,
         pdfProcessor: mockPdfProcessor as unknown as PdfProcessor,
       });
       const files: SourceFile[] = [
-        { id: 'drive-file-abc', name: 'GoogleDoc.gdoc' },
-        { id: 'email-pdf-msg-drive-and-pdf', mimeType: 'application/pdf' },
+        { id: 'drive-file-abc', origin: 'drive', name: 'GoogleDoc.gdoc' },
+        { id: 'email-pdf-msg-drive-and-pdf', origin: 'email-pdf', mimeType: 'application/pdf' },
       ];
 
       const result = await hydrator.hydrate(files);
@@ -417,11 +411,11 @@ describe('GmailSourceFileHydratorAdapter', () => {
       expect(mockGmailClient.getAttachment).not.toHaveBeenCalled();
       expect(result).toHaveLength(2);
       expect(result[0]).toEqual({
-        id: 'drive-file-abc',
+        id: 'drive-file-abc', origin: 'drive',
         name: 'GoogleDoc.gdoc',
       });
       expect(result[1]).toEqual({
-        id: 'email-pdf-msg-drive-and-pdf',
+        id: 'email-pdf-msg-drive-and-pdf', origin: 'email-pdf',
         name: 'Email - Drive and PDF.pdf',
         mimeType: 'application/pdf',
         content: generatedPdfBytes,
@@ -448,11 +442,10 @@ describe('GmailSourceFileHydratorAdapter', () => {
       const hydrator = new GmailSourceFileHydratorAdapter(mockGmailClient, {
         messageId: 'msg-fresh-token',
         auth: 'ya29.auth',
-        isFileSourceEmailAttachments: true,
       });
 
       // SourceFile.id has partId 'part-0.1'
-      const files: SourceFile[] = [{ id: 'part-0.1', name: 'Report.pdf' }];
+      const files: SourceFile[] = [{ id: 'part-0.1', origin: 'gmail-attachment', name: 'Report.pdf' }];
 
       const result = await hydrator.hydrate(files);
 
@@ -463,7 +456,7 @@ describe('GmailSourceFileHydratorAdapter', () => {
       );
       expect(result).toEqual([
         {
-          id: 'part-0.1',
+          id: 'part-0.1', origin: 'gmail-attachment',
           name: 'Report.pdf',
           mimeType: 'application/pdf',
           content: attachmentBytes,
@@ -502,12 +495,11 @@ describe('GmailSourceFileHydratorAdapter', () => {
 
       const hydrator = new GmailSourceFileHydratorAdapter(mockGmailClient, {
         messageId: 'msg-duplicate-names',
-        isFileSourceEmailAttachments: true,
       });
 
       const files: SourceFile[] = [
-        { id: 'part-0', name: 'invoice.pdf' },
-        { id: 'part-1', name: 'invoice.pdf' },
+        { id: 'part-0', origin: 'gmail-attachment', name: 'invoice.pdf' },
+        { id: 'part-1', origin: 'gmail-attachment', name: 'invoice.pdf' },
       ];
 
       const result = await hydrator.hydrate(files);
@@ -518,13 +510,13 @@ describe('GmailSourceFileHydratorAdapter', () => {
 
       expect(result).toEqual([
         {
-          id: 'part-0',
+          id: 'part-0', origin: 'gmail-attachment',
           name: 'invoice.pdf',
           mimeType: 'application/pdf',
           content: bytes1,
         },
         {
-          id: 'part-1',
+          id: 'part-1', origin: 'gmail-attachment',
           name: 'invoice.pdf',
           mimeType: 'application/pdf',
           content: bytes2,
@@ -551,11 +543,10 @@ describe('GmailSourceFileHydratorAdapter', () => {
 
       const hydrator = new GmailSourceFileHydratorAdapter(mockGmailClient, {
         messageId: 'msg-unique-fallback',
-        isFileSourceEmailAttachments: true,
       });
 
       // File has legacy / mismatched id but matching unique filename
-      const files: SourceFile[] = [{ id: 'legacy-id-or-stale-token', name: 'UniqueContract.pdf' }];
+      const files: SourceFile[] = [{ id: 'legacy-id-or-stale-token', origin: 'gmail-attachment', name: 'UniqueContract.pdf' }];
 
       const result = await hydrator.hydrate(files);
 
@@ -587,11 +578,10 @@ describe('GmailSourceFileHydratorAdapter', () => {
 
       const hydrator = new GmailSourceFileHydratorAdapter(mockGmailClient, {
         messageId: 'msg-ambiguous-names',
-        isFileSourceEmailAttachments: true,
       });
 
       // An unidentifiable file with id 'unknown' and non-unique name 'photo.jpg'
-      const files: SourceFile[] = [{ id: 'unknown', name: 'photo.jpg' }];
+      const files: SourceFile[] = [{ id: 'unknown', origin: 'gmail-attachment', name: 'photo.jpg' }];
 
       await expect(hydrator.hydrate(files)).rejects.toThrow(
         'Could not retrieve the selected email attachment(s) from Gmail. Please refresh the add-on and try again.'
@@ -619,10 +609,9 @@ describe('GmailSourceFileHydratorAdapter', () => {
 
       const hydrator = new GmailSourceFileHydratorAdapter(mockGmailClient, {
         messageId: 'msg-unique-fallback-no-opt',
-        // isFileSourceEmailAttachments is undefined
       });
 
-      const files: SourceFile[] = [{ id: 'drive-file-id-123', name: 'UniqueContract.pdf' }];
+      const files: SourceFile[] = [{ id: 'drive-file-id-123', origin: 'drive', name: 'UniqueContract.pdf' }];
 
       const result = await hydrator.hydrate(files);
 
@@ -649,11 +638,10 @@ describe('GmailSourceFileHydratorAdapter', () => {
 
       const hydrator = new GmailSourceFileHydratorAdapter(mockGmailClient, {
         messageId: 'msg-fileid-not-filename',
-        isFileSourceEmailAttachments: true,
       });
 
       // fileId matches the attachment filename, but name is undefined / different
-      const files: SourceFile[] = [{ id: 'UniqueContract.pdf' }];
+      const files: SourceFile[] = [{ id: 'UniqueContract.pdf', origin: 'gmail-attachment' }];
 
       await expect(hydrator.hydrate(files)).rejects.toThrow(
         'Could not retrieve the selected email attachment(s) from Gmail. Please refresh the add-on and try again.'
@@ -677,7 +665,7 @@ describe('GmailSourceFileHydratorAdapter', () => {
         // pdfProcessor omitted
       });
 
-      const files: SourceFile[] = [{ id: 'email-pdf-msg-no-pdf-processor' }];
+      const files: SourceFile[] = [{ id: 'email-pdf-msg-no-pdf-processor', origin: 'email-pdf' }];
 
       await expect(hydrator.hydrate(files)).rejects.toThrow(
         'Could not generate the Email PDF. Please try again.'
@@ -722,14 +710,13 @@ describe('GmailSourceFileHydratorAdapter', () => {
 
       const hydrator = new GmailSourceFileHydratorAdapter(mockGmailClient, {
         messageId: 'msg-seq',
-        isFileSourceEmailAttachments: true,
         pdfProcessor: mockPdfProcessor as unknown as PdfProcessor,
       });
 
       const files: SourceFile[] = [
-        { id: 'part-1' },
-        { id: 'email-pdf-msg-seq', mimeType: 'application/pdf' },
-        { id: 'part-2' },
+        { id: 'part-1', origin: 'gmail-attachment' },
+        { id: 'email-pdf-msg-seq', origin: 'email-pdf', mimeType: 'application/pdf' },
+        { id: 'part-2', origin: 'gmail-attachment' },
       ];
 
       await hydrator.hydrate(files);
@@ -758,10 +745,9 @@ describe('GmailSourceFileHydratorAdapter', () => {
 
         const hydrator = new GmailSourceFileHydratorAdapter(mockGmailClient, {
           messageId: 'msg-inline-hydrator',
-          isFileSourceEmailAttachments: true,
         });
 
-        const files: SourceFile[] = [{ id: 'part-inline-1' }];
+        const files: SourceFile[] = [{ id: 'part-inline-1', origin: 'gmail-attachment' }];
         const result = await hydrator.hydrate(files);
 
         expect(mockGmailClient.getMessage).toHaveBeenCalledWith('msg-inline-hydrator', {
@@ -770,7 +756,7 @@ describe('GmailSourceFileHydratorAdapter', () => {
         expect(mockGmailClient.getAttachment).not.toHaveBeenCalled();
         expect(result).toEqual([
           {
-            id: 'part-inline-1',
+            id: 'part-inline-1', origin: 'gmail-attachment',
             name: 'inline-note.txt',
             mimeType: 'text/plain',
             content: inlineBytes,
@@ -798,10 +784,9 @@ describe('GmailSourceFileHydratorAdapter', () => {
 
         const hydrator = new GmailSourceFileHydratorAdapter(mockGmailClient, {
           messageId: 'msg-inline-nodata',
-          isFileSourceEmailAttachments: true,
         });
 
-        const files: SourceFile[] = [{ id: 'part-inline-nodata' }];
+        const files: SourceFile[] = [{ id: 'part-inline-nodata', origin: 'gmail-attachment' }];
         await expect(hydrator.hydrate(files)).rejects.toThrow(
           'Could not retrieve the selected email attachment(s) from Gmail. Please refresh the add-on and try again.'
         );
@@ -830,11 +815,10 @@ describe('GmailSourceFileHydratorAdapter', () => {
 
         const hydrator = new GmailSourceFileHydratorAdapter(mockGmailClient, {
           messageId: 'msg-unique-filename-inline',
-          isFileSourceEmailAttachments: true,
         });
 
         // Request file with non-partId id but matching unique filename
-        const files: SourceFile[] = [{ id: 'legacy-form-item-id', name: 'manifest.json' }];
+        const files: SourceFile[] = [{ id: 'legacy-form-item-id', origin: 'gmail-attachment', name: 'manifest.json' }];
         const result = await hydrator.hydrate(files);
 
         expect(mockGmailClient.getAttachment).not.toHaveBeenCalled();
@@ -853,10 +837,9 @@ describe('GmailSourceFileHydratorAdapter', () => {
 
       const hydrator = new GmailSourceFileHydratorAdapter(mockGmailClient, {
         messageId: 'msg-err',
-        isFileSourceEmailAttachments: true,
       });
 
-      await expect(hydrator.hydrate([{ id: 'att-1' }])).rejects.toThrow(
+      await expect(hydrator.hydrate([{ id: 'att-1', origin: 'gmail-attachment' }])).rejects.toThrow(
         'Could not retrieve the selected email attachment(s) from Gmail. Please refresh the add-on and try again.'
       );
     });
@@ -878,10 +861,9 @@ describe('GmailSourceFileHydratorAdapter', () => {
 
       const hydrator = new GmailSourceFileHydratorAdapter(mockGmailClient, {
         messageId: 'msg-ok',
-        isFileSourceEmailAttachments: true,
       });
 
-      await expect(hydrator.hydrate([{ id: 'att-fail' }])).rejects.toThrow(
+      await expect(hydrator.hydrate([{ id: 'att-fail', origin: 'gmail-attachment' }])).rejects.toThrow(
         'Could not retrieve the selected email attachment(s) from Gmail. Please refresh the add-on and try again.'
       );
     });
@@ -903,10 +885,9 @@ describe('GmailSourceFileHydratorAdapter', () => {
 
       const hydrator = new GmailSourceFileHydratorAdapter(mockGmailClient, {
         messageId: 'msg-ok',
-        isFileSourceEmailAttachments: true,
       });
 
-      await expect(hydrator.hydrate([{ id: 'att-unmatched' }])).rejects.toThrow(
+      await expect(hydrator.hydrate([{ id: 'att-unmatched', origin: 'gmail-attachment' }])).rejects.toThrow(
         'Could not retrieve the selected email attachment(s) from Gmail. Please refresh the add-on and try again.'
       );
     });
@@ -928,10 +909,9 @@ describe('GmailSourceFileHydratorAdapter', () => {
 
       const hydrator = new GmailSourceFileHydratorAdapter(mockGmailClient, {
         messageId: 'msg-ok',
-        isFileSourceEmailAttachments: true,
       });
 
-      await expect(hydrator.hydrate([{ id: 'att-bad-content' }])).rejects.toThrow(
+      await expect(hydrator.hydrate([{ id: 'att-bad-content', origin: 'gmail-attachment' }])).rejects.toThrow(
         'Could not retrieve the selected email attachment(s) from Gmail. Please refresh the add-on and try again.'
       );
     });
@@ -946,7 +926,7 @@ describe('GmailSourceFileHydratorAdapter', () => {
         messageId: 'msg-missing',
       });
 
-      await expect(hydrator.hydrate([{ id: 'email-pdf-msg-missing' }])).rejects.toThrow(
+      await expect(hydrator.hydrate([{ id: 'email-pdf-msg-missing', origin: 'email-pdf' }])).rejects.toThrow(
         'Could not generate the Email PDF. Please try again.'
       );
     });
@@ -971,7 +951,7 @@ describe('GmailSourceFileHydratorAdapter', () => {
         messageId: 'msg-with-inline',
       });
 
-      await expect(hydrator.hydrate([{ id: 'email-pdf-msg-with-inline' }])).rejects.toThrow(
+      await expect(hydrator.hydrate([{ id: 'email-pdf-msg-with-inline', origin: 'email-pdf' }])).rejects.toThrow(
         'Could not generate the Email PDF. Please try again.'
       );
     });
@@ -994,9 +974,71 @@ describe('GmailSourceFileHydratorAdapter', () => {
         pdfProcessor: mockPdfProcessor as unknown as PdfProcessor,
       });
 
-      await expect(hydrator.hydrate([{ id: 'email-pdf-msg-pdf-fail' }])).rejects.toThrow(
+      await expect(hydrator.hydrate([{ id: 'email-pdf-msg-pdf-fail', origin: 'email-pdf' }])).rejects.toThrow(
         'Could not generate the Email PDF. Please try again.'
       );
+    });
+  });
+
+  describe('Mixed-origin routing (#509)', () => {
+    it('hydrates strictly gmail-attachment and email-pdf items and passes drive and uploaded items through untouched regardless of id prefixes', async () => {
+      const attachmentBytes = new Uint8Array([1, 2, 3]);
+      const pdfBytes = new Uint8Array([4, 5, 6]);
+      const mockGmailClient = {
+        getMessage: vi.fn().mockResolvedValue({
+          id: 'msg-mixed',
+          subject: 'Mixed Origin',
+          plainTextBody: 'Body',
+          attachments: [
+            {
+              partId: 'part-1',
+              attachmentId: 'att-real-1',
+              filename: 'Contract.pdf',
+              mimeType: 'application/pdf',
+            },
+          ],
+          inlineImages: [],
+        }),
+        getAttachment: vi.fn().mockResolvedValue(attachmentBytes),
+      } as unknown as GoogleGmailClient;
+
+      const mockPdfProcessor = {
+        generateEmailPdf: vi.fn().mockResolvedValue(pdfBytes),
+      };
+
+      const hydrator = new GmailSourceFileHydratorAdapter(mockGmailClient, {
+        messageId: 'msg-mixed',
+        pdfProcessor: mockPdfProcessor as unknown as PdfProcessor,
+      });
+
+      const files: SourceFile[] = [
+        { id: 'email-pdf-lookalike', origin: 'drive', name: 'NotAnEmail.pdf' },
+        { id: 'att-lookalike', origin: 'uploaded', name: 'Uploaded.pdf' },
+        { id: 'part-1', origin: 'gmail-attachment', name: 'Contract.pdf' },
+        { id: 'email-pdf-msg-mixed', origin: 'email-pdf', mimeType: 'application/pdf' },
+      ];
+
+      const result = await hydrator.hydrate(files);
+
+      expect(mockGmailClient.getAttachment).toHaveBeenCalledTimes(1);
+      expect(result).toEqual([
+        { id: 'email-pdf-lookalike', origin: 'drive', name: 'NotAnEmail.pdf' },
+        { id: 'att-lookalike', origin: 'uploaded', name: 'Uploaded.pdf' },
+        {
+          id: 'part-1',
+          origin: 'gmail-attachment',
+          name: 'Contract.pdf',
+          mimeType: 'application/pdf',
+          content: attachmentBytes,
+        },
+        {
+          id: 'email-pdf-msg-mixed',
+          origin: 'email-pdf',
+          name: 'Email - Mixed Origin.pdf',
+          mimeType: 'application/pdf',
+          content: pdfBytes,
+        },
+      ]);
     });
   });
 });

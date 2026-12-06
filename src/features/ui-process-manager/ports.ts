@@ -209,6 +209,12 @@ export const UiProcessSourceFileDtoSchema = Type.Object({
   name: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
   mimeType: Type.Optional(Type.Union([Type.String(), Type.Undefined()])),
   content: Type.Optional(Type.Union([Type.Uint8Array(), Type.Undefined()])),
+  origin: Type.Union([
+    Type.Literal('drive'),
+    Type.Literal('uploaded'),
+    Type.Literal('gmail-attachment'),
+    Type.Literal('email-pdf'),
+  ]),
 });
 export type UiProcessSourceFileDto = Static<typeof UiProcessSourceFileDtoSchema>;
 

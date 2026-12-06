@@ -571,7 +571,7 @@ describe('DriveActivityHandler', () => {
         });
 
         const sfHandler = new DriveActivityHandler(mockDriveService, {
-          sourceFiles: [{ id: 'sf-1', name: 'Original_Report.pdf', mimeType: 'application/pdf' }],
+          sourceFiles: [{ id: 'sf-1', origin: 'drive', name: 'Original_Report.pdf', mimeType: 'application/pdf' }],
         });
 
         const activity: Activity = {
@@ -618,7 +618,7 @@ describe('DriveActivityHandler', () => {
         });
 
         const sfHandler = new DriveActivityHandler(mockDriveService, {
-          sourceFiles: [{ id: 'shortcut-1', name: 'Shortcut.pdf' }],
+          sourceFiles: [{ id: 'shortcut-1', origin: 'drive', name: 'Shortcut.pdf' }],
         });
 
         const result = await sfHandler.handle(
@@ -633,7 +633,7 @@ describe('DriveActivityHandler', () => {
             document: {
               type: 'submittal-arch',
               data: {},
-              sourceFiles: [{ id: 'resolved-target-1', name: 'Resolved.pdf', mimeType: 'application/pdf' }],
+              sourceFiles: [{ id: 'resolved-target-1', origin: 'drive', name: 'Resolved.pdf', mimeType: 'application/pdf' }],
             },
             files: [],
             stepOutputs: {},
@@ -682,8 +682,8 @@ describe('DriveActivityHandler', () => {
 
         const multiHandler = new DriveActivityHandler(mockDriveService, {
           sourceFiles: [
-            { id: 'sf-1', name: 'Doc1.pdf' },
-            { id: 'sf-2', name: 'Doc2.pdf' },
+            { id: 'sf-1', origin: 'drive', name: 'Doc1.pdf' },
+            { id: 'sf-2', origin: 'drive', name: 'Doc2.pdf' },
           ],
         });
 
@@ -746,9 +746,9 @@ describe('DriveActivityHandler', () => {
 
         const multiHandler = new DriveActivityHandler(mockDriveService, {
           sourceFiles: [
-            { id: 'sf-1', name: 'Doc1.pdf' },
-            { id: 'sf-2', name: 'Doc2.pdf' },
-            { id: 'sf-3', name: 'Doc3.pdf' },
+            { id: 'sf-1', origin: 'drive', name: 'Doc1.pdf' },
+            { id: 'sf-2', origin: 'drive', name: 'Doc2.pdf' },
+            { id: 'sf-3', origin: 'drive', name: 'Doc3.pdf' },
           ],
         });
 
@@ -787,7 +787,7 @@ describe('DriveActivityHandler', () => {
         );
 
         const sfHandler = new DriveActivityHandler(mockDriveService, {
-          sourceFiles: [{ id: 'sf-1' }],
+          sourceFiles: [{ id: 'sf-1', origin: 'drive' }],
         });
 
         const activity: Activity = {
@@ -817,7 +817,7 @@ describe('DriveActivityHandler', () => {
         );
 
         const sfHandler = new DriveActivityHandler(mockDriveService, {
-          sourceFiles: [{ id: 'sf-1' }],
+          sourceFiles: [{ id: 'sf-1', origin: 'drive' }],
         });
 
         const activity: Activity = {
@@ -839,7 +839,7 @@ describe('DriveActivityHandler', () => {
 
       it('validates that resolved folder path segments are non-empty before initiating folder creation', async () => {
         const sfHandler = new DriveActivityHandler(mockDriveService, {
-          sourceFiles: [{ id: 'sf-1' }],
+          sourceFiles: [{ id: 'sf-1', origin: 'drive' }],
         });
 
         const activity: Activity = {
@@ -941,7 +941,7 @@ describe('DriveActivityHandler', () => {
     describe('Google Drive file/folder move & resilient 404/403 error mapping', () => {
       it('moves file ID via move and returns FileLocator on success', async () => {
         const fileHandler = new DriveActivityHandler(mockDriveService, {
-          sourceFiles: [{ id: 'file-doc-123', name: 'Document.docx' }],
+          sourceFiles: [{ id: 'file-doc-123', origin: 'drive', name: 'Document.docx' }],
         });
 
         (mockDriveService.findOrCreateFolder as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -985,7 +985,7 @@ describe('DriveActivityHandler', () => {
 
       it('moves folder ID via move and returns FileLocator on success', async () => {
         const folderHandler = new DriveActivityHandler(mockDriveService, {
-          sourceFiles: [{ id: 'folder-sub-456', name: 'SubFolder' }],
+          sourceFiles: [{ id: 'folder-sub-456', origin: 'drive', name: 'SubFolder' }],
         });
 
         (mockDriveService.findOrCreateFolder as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -1029,7 +1029,7 @@ describe('DriveActivityHandler', () => {
 
       it('catches FileNotFoundError during move and returns mapped error "The specified Google Drive file or folder was not found."', async () => {
         const notFoundHandler = new DriveActivityHandler(mockDriveService, {
-          sourceFiles: [{ id: 'non-existent-id', name: 'Missing' }],
+          sourceFiles: [{ id: 'non-existent-id', origin: 'drive', name: 'Missing' }],
         });
 
         (mockDriveService.findOrCreateFolder as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -1059,7 +1059,7 @@ describe('DriveActivityHandler', () => {
 
       it('catches 403 error during move and returns mapped error "Access denied. You do not have permission to access this Google Drive file or folder."', async () => {
         const forbiddenHandler = new DriveActivityHandler(mockDriveService, {
-          sourceFiles: [{ id: 'forbidden-id', name: 'Restricted' }],
+          sourceFiles: [{ id: 'forbidden-id', origin: 'drive', name: 'Restricted' }],
         });
 
         (mockDriveService.findOrCreateFolder as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -1089,7 +1089,7 @@ describe('DriveActivityHandler', () => {
 
       it('catches error containing "Access denied" or "insufficient permissions" and maps to friendly error', async () => {
         const deniedHandler = new DriveActivityHandler(mockDriveService, {
-          sourceFiles: [{ id: 'denied-id', name: 'NoAccess' }],
+          sourceFiles: [{ id: 'denied-id', origin: 'drive', name: 'NoAccess' }],
         });
 
         (mockDriveService.findOrCreateFolder as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -1124,7 +1124,7 @@ describe('DriveActivityHandler', () => {
         const binaryHandler = new DriveActivityHandler(mockDriveService, {
           sourceFiles: [
             {
-              id: 'att-1',
+              id: 'att-1', origin: 'gmail-attachment',
               name: 'Invoice.pdf',
               mimeType: 'application/pdf',
               content: binaryContent,
@@ -1181,7 +1181,7 @@ describe('DriveActivityHandler', () => {
         const binaryHandler = new DriveActivityHandler(mockDriveService, {
           sourceFiles: [
             {
-              id: 'att-unnamed',
+              id: 'att-unnamed', origin: 'gmail-attachment',
               mimeType: 'image/png',
               content: binaryContent,
             },
@@ -1222,7 +1222,7 @@ describe('DriveActivityHandler', () => {
         const binaryHandler = new DriveActivityHandler(mockDriveService, {
           sourceFiles: [
             {
-              id: 'att-binary-no-parent',
+              id: 'att-binary-no-parent', origin: 'gmail-attachment',
               name: 'Invoice.pdf',
               content: new Uint8Array([1, 2]),
             },
@@ -1247,13 +1247,13 @@ describe('DriveActivityHandler', () => {
         const mixedHandler = new DriveActivityHandler(mockDriveService, {
           sourceFiles: [
             {
-              id: 'att-binary',
+              id: 'att-binary', origin: 'gmail-attachment',
               name: 'Attachment.pdf',
               mimeType: 'application/pdf',
               content: binaryContent,
             },
             {
-              id: 'drive-item-123',
+              id: 'drive-item-123', origin: 'drive',
               name: 'ExistingDoc.docx',
             },
           ],
@@ -1331,7 +1331,7 @@ describe('DriveActivityHandler', () => {
           });
 
           const hydratorHandler = new DriveActivityHandler(mockDriveService, {
-            sourceFiles: [{ id: 'att-raw-1' }],
+            sourceFiles: [{ id: 'att-raw-1', origin: 'gmail-attachment' }],
             sourceFileHydrator: mockHydrator,
           });
 
@@ -1346,7 +1346,7 @@ describe('DriveActivityHandler', () => {
           const result = await hydratorHandler.handle(activity);
 
           expect(callOrder).toEqual(['findOrCreateFolder', 'hydrate', 'saveBuffer']);
-          expect(mockHydrator.hydrate).toHaveBeenCalledWith([{ id: 'att-raw-1' }]);
+          expect(mockHydrator.hydrate).toHaveBeenCalledWith([{ id: 'att-raw-1', origin: 'gmail-attachment' }]);
           expect(mockDriveService.saveBuffer).toHaveBeenCalledWith(hydratedBytes, {
             action: 'create',
             targetFolderId: 'target-folder-id',
@@ -1366,7 +1366,7 @@ describe('DriveActivityHandler', () => {
           };
 
           const hydratorHandler = new DriveActivityHandler(mockDriveService, {
-            sourceFiles: [{ id: 'att-raw-1' }],
+            sourceFiles: [{ id: 'att-raw-1', origin: 'gmail-attachment' }],
             sourceFileHydrator: mockHydrator,
           });
 
@@ -1400,7 +1400,7 @@ describe('DriveActivityHandler', () => {
 
           const binaryContent = new Uint8Array([1, 2]);
           const hydratorHandler = new DriveActivityHandler(mockDriveService, {
-            sourceFiles: [{ id: 'already-binary', content: binaryContent, name: 'AlreadyBinary.pdf' }],
+            sourceFiles: [{ id: 'already-binary', origin: 'drive', content: binaryContent, name: 'AlreadyBinary.pdf' }],
             sourceFileHydrator: mockHydrator,
           });
 
@@ -1428,7 +1428,7 @@ describe('DriveActivityHandler', () => {
           });
 
           const handler = new DriveActivityHandler(mockDriveService, {
-            sourceFiles: [{ id: 'email-pdf-msg-123' }],
+            sourceFiles: [{ id: 'email-pdf-msg-123', origin: 'email-pdf' }],
           });
 
           const activity: Activity = {
@@ -1448,15 +1448,14 @@ describe('DriveActivityHandler', () => {
           expect(mockDriveService.move).not.toHaveBeenCalled();
         });
 
-        it('returns error without calling driveService.move when an unhydrated email attachment reaches the move loop with isFileSourceEmailAttachments: true', async () => {
+        it('returns error without calling driveService.move when an unhydrated gmail-attachment reaches the move loop', async () => {
           (mockDriveService.findOrCreateFolder as ReturnType<typeof vi.fn>).mockResolvedValue({
             id: 'target-folder-id',
             name: 'Target Folder',
           });
 
           const handler = new DriveActivityHandler(mockDriveService, {
-            sourceFiles: [{ id: 'some-att-id', name: 'Invoice.pdf' }],
-            isFileSourceEmailAttachments: true,
+            sourceFiles: [{ id: 'some-att-id', origin: 'gmail-attachment', name: 'Invoice.pdf' }],
           });
 
           const activity: Activity = {
@@ -1478,14 +1477,20 @@ describe('DriveActivityHandler', () => {
           expect(mockDriveService.move).not.toHaveBeenCalled();
         });
 
-        it('returns error without calling driveService.move when an unhydrated email attachment has part- prefix', async () => {
+        it('routes part- prefixed drive item to Drive APIs instead of sniffing as email attachment', async () => {
           (mockDriveService.findOrCreateFolder as ReturnType<typeof vi.fn>).mockResolvedValue({
             id: 'target-folder-id',
             name: 'Target Folder',
           });
+          (mockDriveService.move as ReturnType<typeof vi.fn>).mockResolvedValue({
+            id: 'part-0.1',
+            name: 'Receipt.pdf',
+            parents: ['target-folder-id'],
+            mimeType: 'application/pdf',
+          });
 
           const handler = new DriveActivityHandler(mockDriveService, {
-            sourceFiles: [{ id: 'part-0.1', name: 'Receipt.pdf' }],
+            sourceFiles: [{ id: 'part-0.1', origin: 'drive', name: 'Receipt.pdf' }],
           });
 
           const activity: Activity = {
@@ -1498,23 +1503,24 @@ describe('DriveActivityHandler', () => {
 
           const result = await handler.handle(activity);
 
-          expect(result.success).toBe(false);
-          expect(result.error).toBe(
-            'Could not retrieve the selected email attachment(s) from Gmail. Please refresh the add-on and try again.'
-          );
-          expect(result.files).toEqual([]);
-          expect(mockDriveService.findOrCreateFolder).toHaveBeenCalled();
-          expect(mockDriveService.move).not.toHaveBeenCalled();
+          expect(result.success).toBe(true);
+          expect(mockDriveService.move).toHaveBeenCalledWith('part-0.1', 'target-folder-id');
         });
 
-        it('returns error without calling driveService.move when an unhydrated email attachment has inline- prefix', async () => {
+        it('routes inline- prefixed uploaded item to Drive APIs instead of sniffing as email attachment', async () => {
           (mockDriveService.findOrCreateFolder as ReturnType<typeof vi.fn>).mockResolvedValue({
             id: 'target-folder-id',
             name: 'Target Folder',
           });
+          (mockDriveService.move as ReturnType<typeof vi.fn>).mockResolvedValue({
+            id: 'inline-part-0.2',
+            name: 'small-photo.png',
+            parents: ['target-folder-id'],
+            mimeType: 'image/png',
+          });
 
           const handler = new DriveActivityHandler(mockDriveService, {
-            sourceFiles: [{ id: 'inline-part-0.2', name: 'small-photo.png' }],
+            sourceFiles: [{ id: 'inline-part-0.2', origin: 'uploaded', name: 'small-photo.png' }],
           });
 
           const activity: Activity = {
@@ -1527,13 +1533,8 @@ describe('DriveActivityHandler', () => {
 
           const result = await handler.handle(activity);
 
-          expect(result.success).toBe(false);
-          expect(result.error).toBe(
-            'Could not retrieve the selected email attachment(s) from Gmail. Please refresh the add-on and try again.'
-          );
-          expect(result.files).toEqual([]);
-          expect(mockDriveService.findOrCreateFolder).toHaveBeenCalled();
-          expect(mockDriveService.move).not.toHaveBeenCalled();
+          expect(result.success).toBe(true);
+          expect(mockDriveService.move).toHaveBeenCalledWith('inline-part-0.2', 'target-folder-id');
         });
 
         it('preserves created folder and already-saved files when an unhydrated email-pdf follows a successfully saved binary file', async () => {
@@ -1551,8 +1552,8 @@ describe('DriveActivityHandler', () => {
           const binaryBytes = new Uint8Array([1, 2, 3]);
           const handler = new DriveActivityHandler(mockDriveService, {
             sourceFiles: [
-              { id: 'att-1', name: 'Invoice.pdf', content: binaryBytes, mimeType: 'application/pdf' },
-              { id: 'email-pdf-msg-123' },
+              { id: 'att-1', origin: 'gmail-attachment', name: 'Invoice.pdf', content: binaryBytes, mimeType: 'application/pdf' },
+              { id: 'email-pdf-msg-123', origin: 'email-pdf' },
             ],
           });
 
@@ -1597,8 +1598,8 @@ describe('DriveActivityHandler', () => {
           const binaryBytes = new Uint8Array([1, 2, 3]);
           const handler = new DriveActivityHandler(mockDriveService, {
             sourceFiles: [
-              { id: 'att-1', name: 'Invoice.pdf', content: binaryBytes, mimeType: 'application/pdf' },
-              { id: 'part-2', name: 'SecondAttachment.pdf' },
+              { id: 'att-1', origin: 'gmail-attachment', name: 'Invoice.pdf', content: binaryBytes, mimeType: 'application/pdf' },
+              { id: 'part-2', origin: 'gmail-attachment', name: 'SecondAttachment.pdf' },
             ],
           });
 
@@ -1637,7 +1638,7 @@ describe('DriveActivityHandler', () => {
           };
 
           const handler = new DriveActivityHandler(mockDriveService, {
-            sourceFiles: [{ id: 'att-1' }],
+            sourceFiles: [{ id: 'att-1', origin: 'gmail-attachment' }],
             sourceFileHydrator: mockHydrator,
           });
 
@@ -1678,7 +1679,7 @@ describe('DriveActivityHandler', () => {
 
           const renameHandler = new DriveActivityHandler(mockDriveService, {
             sourceFiles: [
-              { id: 'file-arch-1', name: 'Original Upload.pdf', mimeType: 'application/pdf' },
+              { id: 'file-arch-1', origin: 'drive', name: 'Original Upload.pdf', mimeType: 'application/pdf' },
             ],
           });
 
@@ -1729,7 +1730,7 @@ describe('DriveActivityHandler', () => {
           });
 
           const renameHandler = new DriveActivityHandler(mockDriveService, {
-            sourceFiles: [{ id: 'file-meta-1' }],
+            sourceFiles: [{ id: 'file-meta-1', origin: 'drive' }],
           });
 
           const result = await renameHandler.handle({
@@ -1825,7 +1826,7 @@ describe('DriveActivityHandler', () => {
           });
 
           const caseHandler = new DriveActivityHandler(mockDriveService, {
-            sourceFiles: [{ id: 'file-case-1', name: sourceName, ...(mimeType ? { mimeType } : {}) }],
+            sourceFiles: [{ id: 'file-case-1', origin: 'drive', name: sourceName, ...(mimeType ? { mimeType } : {}) }],
           });
 
           const result = await caseHandler.handle({
@@ -1860,7 +1861,7 @@ describe('DriveActivityHandler', () => {
           const binaryRenameHandler = new DriveActivityHandler(mockDriveService, {
             sourceFiles: [
               {
-                id: 'att-1',
+                id: 'att-1', origin: 'gmail-attachment',
                 name: '07.12.00 - Waterproofing',
                 mimeType: 'application/pdf',
                 content: bytes,
@@ -1897,7 +1898,7 @@ describe('DriveActivityHandler', () => {
             name: 'Dest',
           });
           const renameHandler = new DriveActivityHandler(mockDriveService, {
-            sourceFiles: [{ id: 'file-1', name: 'Doc.pdf', mimeType: 'application/pdf' }],
+            sourceFiles: [{ id: 'file-1', origin: 'drive', name: 'Doc.pdf', mimeType: 'application/pdf' }],
           });
 
           const result = await renameHandler.handle({
@@ -2304,9 +2305,8 @@ describe('DriveActivityHandler', () => {
           });
 
           const gmailHandler = new DriveActivityHandler(mockDriveService, {
-            sourceFiles: [{ id: 'part-arch-1', name: 'Upload.pdf' }],
+            sourceFiles: [{ id: 'part-arch-1', origin: 'gmail-attachment', name: 'Upload.pdf' }],
             sourceFileHydrator: mockHydrator,
-            isFileSourceEmailAttachments: true,
           });
 
           const result = await gmailHandler.handle(
@@ -2389,7 +2389,7 @@ describe('DriveActivityHandler', () => {
           const binaryHandler = new DriveActivityHandler(mockDriveService, {
             sourceFiles: [
               {
-                id: 'att-1',
+                id: 'att-1', origin: 'gmail-attachment',
                 name: 'Attachment.pdf',
                 mimeType: 'application/pdf',
                 content: new Uint8Array([1, 2, 3]),
@@ -2549,6 +2549,108 @@ describe('DriveActivityHandler', () => {
             ],
           });
           expect(mockDriveService.move).not.toHaveBeenCalled();
+        });
+      });
+
+      describe('Uploaded origin routing (#509)', () => {
+        it('rejects MOVE_FILE for uploaded file when rootStorageId is absent instead of falling back to staging parent', async () => {
+          const handler = new DriveActivityHandler(mockDriveService, {
+            sourceFiles: [{ id: 'uploaded-1', origin: 'uploaded', name: 'LocalUpload.pdf' }],
+          });
+
+          await expect(
+            handler.handle({
+              type: 'MOVE_FILE',
+              payload: { folderName: 'Target Folder' },
+            })
+          ).rejects.toThrow(/uploaded file.*rootStorageId/i);
+          expect(mockDriveService.getFile).not.toHaveBeenCalled();
+          expect(mockDriveService.move).not.toHaveBeenCalled();
+        });
+
+        it('maps 403 cross-drive move error on uploaded item to actionable Shared Drive Content Manager/Manager message', async () => {
+          (mockDriveService.findOrCreateFolder as ReturnType<typeof vi.fn>).mockResolvedValue({
+            id: 'shared-dest-1',
+            name: 'Submittals',
+          });
+          (mockDriveService.move as ReturnType<typeof vi.fn>).mockRejectedValue(
+            new DriveServiceError('Drive service error (403) in move: Insufficient permissions')
+          );
+
+          const handler = new DriveActivityHandler(mockDriveService, {
+            sourceFiles: [{ id: 'uploaded-2', origin: 'uploaded', name: 'Upload.pdf' }],
+          });
+
+          const result = await handler.handle({
+            type: 'MOVE_FILE',
+            payload: { rootStorageId: 'shared-drive-1', folderName: 'Submittals' },
+          });
+
+          expect(result.success).toBe(false);
+          expect(result.error).toContain('Content Manager or Manager');
+        });
+
+        it('DUPLICATE_FILE moves uploaded context file into leafFolder when leafFolder is present', async () => {
+          (mockDriveService.findOrCreateFolder as ReturnType<typeof vi.fn>).mockResolvedValue({
+            id: 'leaf-folder-1',
+            name: 'Submittals',
+          });
+          (mockDriveService.move as ReturnType<typeof vi.fn>).mockResolvedValue({
+            id: 'uploaded-3',
+            name: '_Upload.pdf',
+            parents: ['leaf-folder-1'],
+            mimeType: 'application/pdf',
+          });
+
+          const handler = new DriveActivityHandler(mockDriveService, {
+            sourceFiles: [{ id: 'uploaded-3', origin: 'uploaded', name: 'Upload.pdf', mimeType: 'application/pdf' }],
+          });
+
+          const result = await handler.handle({
+            type: 'DUPLICATE_FILE',
+            payload: {
+              rootStorageId: 'drive-root-1',
+              folderName: 'Submittals',
+              fileNamePrefix: '_',
+            },
+          });
+
+          expect(result.success).toBe(true);
+          expect(mockDriveService.move).toHaveBeenCalledWith('uploaded-3', 'leaf-folder-1', {
+            newName: '_Upload.pdf',
+          });
+          expect(mockDriveService.duplicate).not.toHaveBeenCalled();
+        });
+
+        it('DUPLICATE_FILE duplicates and trashes uploaded context file when leafFolder is absent', async () => {
+          const trashSpy = vi.fn().mockResolvedValue(undefined);
+          const driveWithTrash = {
+            ...mockDriveService,
+            trash: trashSpy,
+          };
+          (driveWithTrash.duplicate as ReturnType<typeof vi.fn>).mockResolvedValue({
+            id: 'dup-uploaded-4',
+            name: '_Upload.pdf',
+            parents: ['staging-folder-1'],
+            mimeType: 'application/pdf',
+          });
+
+          const handler = new DriveActivityHandler(driveWithTrash, {
+            sourceFiles: [{ id: 'uploaded-4', origin: 'uploaded', name: 'Upload.pdf', mimeType: 'application/pdf' }],
+          });
+
+          const result = await handler.handle({
+            type: 'DUPLICATE_FILE',
+            payload: {
+              fileNamePrefix: '_',
+            },
+          });
+
+          expect(result.success).toBe(true);
+          expect(driveWithTrash.duplicate).toHaveBeenCalledWith('uploaded-4', {
+            newName: '_Upload.pdf',
+          });
+          expect(trashSpy).toHaveBeenCalledWith('uploaded-4');
         });
       });
 

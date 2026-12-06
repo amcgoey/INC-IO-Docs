@@ -1285,7 +1285,7 @@ describe('App integration tests', () => {
           url: '/documents?eventName=onSubmit',
           payload: {
             ...basePayload,
-            sourceFiles: [{ id: 'file-1' }, { id: 'file-2' }],
+            sourceFiles: [{ id: 'file-1', origin: 'drive' }, { id: 'file-2', origin: 'drive' }],
           },
         });
         expect(multiRes.statusCode).toBe(400);
@@ -1313,7 +1313,7 @@ describe('App integration tests', () => {
           url: '/documents?eventName=onSubmit',
           payload: {
             ...basePayload,
-            sourceFiles: [{ id: 'folder-submittal' }],
+            sourceFiles: [{ id: 'folder-submittal', origin: 'drive' }],
           },
         });
         expect(folderRes.statusCode).toBe(400);
@@ -1326,7 +1326,7 @@ describe('App integration tests', () => {
           url: '/documents?eventName=onSubmit',
           payload: {
             ...basePayload,
-            sourceFiles: [{ id: 'shortcut-to-folder' }],
+            sourceFiles: [{ id: 'shortcut-to-folder', origin: 'drive' }],
           },
         });
         expect(shortcutFolderRes.statusCode).toBe(400);
@@ -1339,14 +1339,14 @@ describe('App integration tests', () => {
           url: '/documents?eventName=onSubmit',
           payload: {
             ...basePayload,
-            sourceFiles: [{ id: 'shortcut-to-pdf' }],
+            sourceFiles: [{ id: 'shortcut-to-pdf', origin: 'drive' }],
           },
         });
         expect(shortcutFileRes.statusCode).toBe(200);
         const shortcutFileBody = JSON.parse(shortcutFileRes.payload);
         expect(shortcutFileBody.success).toBe(true);
         expect(shortcutFileBody.data.sourceFiles).toEqual([
-          { id: 'real-submittal-pdf', name: 'Submittal.pdf', mimeType: 'application/pdf' },
+          { id: 'real-submittal-pdf', name: 'Submittal.pdf', mimeType: 'application/pdf', origin: 'drive' },
         ]);
         expect(mockDispatcher.dispatch).toHaveBeenCalled();
       } finally {
