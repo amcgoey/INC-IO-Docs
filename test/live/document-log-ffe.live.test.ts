@@ -390,7 +390,6 @@ describe.skipIf(!TEST_FOLDER_ID)(
               spaceId: spSpace.abstractStorageId,
               selectedLogId: spSpreadsheetId,
               context: {
-                isDriveUrl: false,
                 email: {
                   id: `msg-ffe-seeded-${runId}`,
                   subject: 'CG104-0 Bed Spec Submittal',
@@ -496,7 +495,6 @@ describe.skipIf(!TEST_FOLDER_ID)(
               spaceId: spSpace.abstractStorageId,
               selectedLogId: spSpreadsheetId,
               context: {
-                isDriveUrl: false,
                 email: {
                   id: `msg-ffe-dup-csv-${runId}`,
                   subject: 'ZZ888-0 Berman, "Custom" Falk Submittal',
@@ -520,7 +518,6 @@ describe.skipIf(!TEST_FOLDER_ID)(
             spaceId: spSpace.abstractStorageId,
             selectedLogId: spSpreadsheetId,
             context: {
-              isDriveUrl: false,
               email: {
                 id: `msg-ffe-tier3-vendor-${runId}`,
                 subject: 'CG104-0 Lounge Bed',
@@ -536,7 +533,6 @@ describe.skipIf(!TEST_FOLDER_ID)(
             spaceId: spSpace.abstractStorageId,
             selectedLogId: spSpreadsheetId,
             context: {
-              isDriveUrl: false,
               email: {
                 id: `msg-ffe-tier3-contact-${runId}`,
                 subject: 'CG104-0 Lounge Bed',
@@ -552,7 +548,6 @@ describe.skipIf(!TEST_FOLDER_ID)(
             spaceId: spSpace.abstractStorageId,
             selectedLogId: spSpreadsheetId,
             context: {
-              isDriveUrl: false,
               email: {
                 id: `msg-ffe-override-${runId}`,
                 subject: 'CG104-0 Lounge Bed',
@@ -568,7 +563,6 @@ describe.skipIf(!TEST_FOLDER_ID)(
             spaceId: spSpace.abstractStorageId,
             selectedLogId: spSpreadsheetId,
             context: {
-              isDriveUrl: false,
               email: {
                 id: `msg-ffe-al-${runId}`,
                 subject: 'CG104-0 Lounge Bed',

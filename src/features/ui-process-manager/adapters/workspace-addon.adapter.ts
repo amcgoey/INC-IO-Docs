@@ -135,7 +135,6 @@ function resolveGmailDriveSelection(
 
 function buildSourceContextItems(params: {
   isGmail: boolean;
-  isDriveUrlMode?: boolean | undefined;
   driveUrlId?: string | undefined;
   activeMsg?: UiProcessGmailMessageDescriptor | undefined;
   selectedItems?: UiProcessEventContext['selectedItems'];
@@ -143,15 +142,13 @@ function buildSourceContextItems(params: {
   formData?: Record<string, unknown> | undefined;
 }): UiProcessSourceContextItem[] {
   if (params.driveUrlId !== undefined) {
-    return [{ id: params.driveUrlId }];
-  }
-  if (params.isDriveUrlMode) {
-    return [];
+    return [{ id: params.driveUrlId, origin: 'drive' }];
   }
   if (params.isGmail) {
     return (params.activeMsg?.attachments ?? []).map((att) => ({
       id: resolveAttachmentId(att),
       name: att.title,
+      origin: 'gmail-attachment' as const,
       ...(att.mimeType !== undefined ? { mimeType: att.mimeType } : {}),
     }));
   }
@@ -161,6 +158,7 @@ function buildSourceContextItems(params: {
     isResetOrInitial: params.isResetOrInitial,
   }).map((item) => ({
     id: item.id.trim(),
+    origin: 'drive' as const,
     ...(item.title !== undefined ? { name: item.title } : {}),
     ...(item.mimeType !== undefined ? { mimeType: item.mimeType } : {}),
   }));
@@ -833,7 +831,6 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
 
       const pass2CandidateItems = buildSourceContextItems({
         isGmail,
-        isDriveUrlMode: isGmailDriveUrlMode,
         driveUrlId: isGmailDriveUrlMode ? gmailDriveSelection.parsedCurrentDriveUrl?.id : undefined,
         activeMsg,
         selectedItems: effectiveContext.selectedItems,
@@ -844,9 +841,10 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
       const pass2EmailContext = buildSourceEmailDescriptor(activeMsg);
 
       const pass2Context: UiProcessSourceContext = {
-        items: pass2CandidateItems,
+        items: isGmailDriveUrlMode && !gmailDriveSelection.parsedCurrentDriveUrl?.id
+          ? []
+          : pass2CandidateItems,
         ...(pass2EmailContext ? { email: pass2EmailContext } : {}),
-        ...(isGmailDriveUrlMode ? { isDriveUrl: true } : {}),
       };
 
       const pass2SelectedLogId =
@@ -1664,7 +1662,6 @@ export class WorkspaceAddonAdapter implements UiProcessOrchestratorPort {
           items: candidateItems,
           ...(emailContext ? { email: emailContext } : {}),
           candidateSpaces,
-          ...(isGmailDriveUrlPass1Event ? { isDriveUrl: true } : {}),
         });
       } catch (e) {
         console.warn('SourceParser Pass 1 inferRouting error in Gmail:', e);

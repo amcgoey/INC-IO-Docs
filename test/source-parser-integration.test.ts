@@ -79,7 +79,7 @@ describe('SourceParser + DriveSourceContextAdapter integration', () => {
 
     // Pass 1 fails on broken shortcut (calls getFile('shortcut-broken') and getFile('target-missing') once each)
     const routing = await service.inferRouting({
-      items: [{ id: 'shortcut-broken' }],
+      items: [{ id: 'shortcut-broken', origin: 'drive' }],
     });
     expect(routing.statusMessages).toEqual([
       'Could not inspect Google Drive folder hierarchy; please verify Document Space and Document Type.',
@@ -89,8 +89,7 @@ describe('SourceParser + DriveSourceContextAdapter integration', () => {
     const extracted = await service.extractFields({
       documentTypeKey: 'communication-project',
       context: {
-        isDriveUrl: true,
-        items: [{ id: 'shortcut-broken' }],
+        items: [{ id: 'shortcut-broken', origin: 'drive' }],
         email: {
           id: 'msg-1',
           subject: 'Weekly Update',

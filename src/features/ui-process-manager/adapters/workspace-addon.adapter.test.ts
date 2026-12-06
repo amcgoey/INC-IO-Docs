@@ -3577,7 +3577,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
         const renderResult = response as UiProcessRenderResult;
 
         expect(mockSourceParser.inferRouting).toHaveBeenCalledWith({
-          items: [{ id: 'file-prop-1', name: 'Proposal.pdf', mimeType: 'application/pdf' }],
+          items: [{ id: 'file-prop-1', name: 'Proposal.pdf', mimeType: 'application/pdf', origin: 'drive' }],
         });
 
         expect(renderResult.formData?.SelectDocumentSpaceType).toBe('proposals');
@@ -3740,8 +3740,8 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
 
         expect(mockSourceParser.inferRouting).toHaveBeenCalledWith({
           items: [
-            { id: 'file-1', name: '071200-001_Waterproofing.pdf', mimeType: 'application/pdf' },
-            { id: 'file-2', name: 'Notes.pdf', mimeType: 'application/pdf' },
+            { id: 'file-1', name: '071200-001_Waterproofing.pdf', mimeType: 'application/pdf', origin: 'drive' },
+            { id: 'file-2', name: 'Notes.pdf', mimeType: 'application/pdf', origin: 'drive' },
           ],
         });
         expect(renderResult.formData?.SelectDocumentSpaceType).toBe('projects');
@@ -3904,7 +3904,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           expect(mockSourceParser.inferRouting).toHaveBeenCalledWith(
             expect.objectContaining({
               items: [
-                { id: 'att-sub-arch', name: '071200-001_Waterproofing.pdf', mimeType: 'application/pdf' },
+                { id: 'att-sub-arch', name: '071200-001_Waterproofing.pdf', mimeType: 'application/pdf', origin: 'gmail-attachment' },
               ],
               email: expect.objectContaining({
                 id: 'msg-submittal-2',
@@ -4018,7 +4018,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           expect(mockSourceParser.inferRouting).toHaveBeenCalledWith(
             expect.objectContaining({
               items: [
-                { id: 'att-sub-arch', name: '071200-001_Waterproofing.pdf', mimeType: 'application/pdf' },
+                { id: 'att-sub-arch', name: '071200-001_Waterproofing.pdf', mimeType: 'application/pdf', origin: 'gmail-attachment' },
               ],
               email: expect.objectContaining({
                 id: 'msg-submittal-2',
@@ -4650,8 +4650,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           expect(mockSourceParser.inferRouting).toHaveBeenCalledTimes(1);
           expect(mockSourceParser.inferRouting).toHaveBeenCalledWith(
             expect.objectContaining({
-              items: [{ id: 'drive-file-xyz' }],
-              isDriveUrl: true,
+              items: [{ id: 'drive-file-xyz', origin: 'drive' }],
               email: expect.objectContaining({ id: 'msg-drive-1' }),
             })
           );
@@ -4703,8 +4702,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           expect(mockSourceParser.inferRouting).toHaveBeenCalledTimes(1);
           expect(mockSourceParser.inferRouting).toHaveBeenCalledWith(
             expect.objectContaining({
-              items: [{ id: 'drive-file-xyz' }],
-              isDriveUrl: true,
+              items: [{ id: 'drive-file-xyz', origin: 'drive' }],
               email: expect.objectContaining({ id: 'msg-drive-1' }),
             })
           );
@@ -4755,7 +4753,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           expect(mockSourceParser.inferRouting).toHaveBeenCalledWith(
             expect.objectContaining({
               items: [
-                { id: 'att-1', name: 'Details.pdf', mimeType: 'application/pdf' },
+                { id: 'att-1', name: 'Details.pdf', mimeType: 'application/pdf', origin: 'gmail-attachment' },
               ],
               email: expect.objectContaining({ id: 'msg-drive-1' }),
             })
@@ -4907,8 +4905,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
           expect(mockSourceParser.inferRouting).toHaveBeenCalledTimes(1);
           expect(mockSourceParser.inferRouting).toHaveBeenCalledWith(
             expect.objectContaining({
-              items: [{ id: 'drive-file-xyz' }],
-              isDriveUrl: true,
+              items: [{ id: 'drive-file-xyz', origin: 'drive' }],
             })
           );
           const callArg = (mockSourceParser.inferRouting as ReturnType<typeof vi.fn>).mock.calls[0][0];
@@ -5682,8 +5679,8 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
 
       expect(mockSourceParser.extractFields).toHaveBeenCalledTimes(1);
       const callArg = (mockSourceParser.extractFields as ReturnType<typeof vi.fn>).mock.calls[0][0];
-      expect(callArg.context.items).toEqual([{ id: 'drive-file-999' }]);
-      expect(callArg.context.isDriveUrl).toBe(true);
+      expect(callArg.context.items).toEqual([{ id: 'drive-file-999', origin: 'drive' }]);
+      expect(callArg.context).not.toHaveProperty('isDriveUrl');
     });
 
     it('runs Pass 2 with isDriveUrl: true and items: [] on manual type-switch when SelectFileSource is Google Drive URL with blank InputDriveURL, while onFileSourceChange skips Pass 2', async () => {
@@ -5755,7 +5752,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       expect(mockSourceParser.extractFields).toHaveBeenCalledTimes(1);
       const docCallArg = (mockSourceParser.extractFields as ReturnType<typeof vi.fn>).mock.calls[0][0];
       expect(docCallArg.context.items).toEqual([]);
-      expect(docCallArg.context.isDriveUrl).toBe(true);
+      expect(docCallArg.context).not.toHaveProperty('isDriveUrl');
       expect(docCallArg.context.email?.subject).toBe('Project Update');
       expect(docTypeSwitchResult.formData?.description).toBe('From Email Subject');
 
@@ -5774,7 +5771,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
       expect(mockSourceParser.extractFields).toHaveBeenCalledTimes(2);
       const spaceCallArg = (mockSourceParser.extractFields as ReturnType<typeof vi.fn>).mock.calls[1][0];
       expect(spaceCallArg.context.items).toEqual([]);
-      expect(spaceCallArg.context.isDriveUrl).toBe(true);
+      expect(spaceCallArg.context).not.toHaveProperty('isDriveUrl');
     });
   });
 
@@ -5811,7 +5808,7 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
 
       const partialCall = (mockSourceParser.extractFields as ReturnType<typeof vi.fn>).mock.calls[0][0];
       expect(partialCall.context.items).toEqual([
-        { id: 'file-2', name: 'Submittal.pdf', mimeType: 'application/pdf' },
+        { id: 'file-2', name: 'Submittal.pdf', mimeType: 'application/pdf', origin: 'drive' },
       ]);
 
       // 2. Omitted SelectFiles on onSpaceTypeChange (all checkboxes unchecked) -> items: []
@@ -5852,8 +5849,8 @@ describe('WorkspaceAddonAdapter in ui-process-manager', () => {
 
       const refreshCall = (mockSourceParser.extractFields as ReturnType<typeof vi.fn>).mock.calls[3][0];
       expect(refreshCall.context.items).toEqual([
-        { id: 'file-1', name: 'Cover_Notes.pdf', mimeType: 'application/pdf' },
-        { id: 'file-2', name: 'Submittal.pdf', mimeType: 'application/pdf' },
+        { id: 'file-1', name: 'Cover_Notes.pdf', mimeType: 'application/pdf', origin: 'drive' },
+        { id: 'file-2', name: 'Submittal.pdf', mimeType: 'application/pdf', origin: 'drive' },
       ]);
     });
 
