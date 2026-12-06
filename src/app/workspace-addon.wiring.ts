@@ -26,6 +26,8 @@ import {
 import type { DocumentSpaceService } from '../features/document-space/domain';
 import {
   createUiProcessManagerWiring,
+  resolvePickerConfig,
+  type PickerConfig,
   type DocumentServiceFactory,
   type DocumentSpaceServiceFactory,
   type SchemaDrivenUiServiceFactory,
@@ -120,6 +122,9 @@ export interface WorkspaceAddonWiringOptions {
         requestContext?: WorkspaceExecutionContext
       ) => readonly ActivityHandler[] | Promise<readonly ActivityHandler[]>)
     | undefined;
+  pickerUrl?: string | undefined;
+  pickerEnv?: string | undefined;
+  pickerConfig?: PickerConfig | undefined;
 }
 
 export function createRetryableInitializer(init: () => Promise<void>): () => Promise<void> {
@@ -142,6 +147,12 @@ export interface WorkspaceAddonWiringResult {
 export function wireWorkspaceAddonRoutes(
   options: WorkspaceAddonWiringOptions
 ): WorkspaceAddonWiringResult {
+  const pickerConfig = resolvePickerConfig({
+    ...(options.pickerConfig !== undefined ? { pickerConfig: options.pickerConfig } : {}),
+    ...(options.pickerUrl !== undefined ? { pickerUrl: options.pickerUrl } : {}),
+    ...(options.pickerEnv !== undefined ? { pickerEnv: options.pickerEnv } : {}),
+  });
+
   const oauthClientId = process.env.WORKSPACE_ADDON_OAUTH_CLIENT_ID?.trim() || undefined;
   if (
     process.env.NODE_ENV === 'production' &&
@@ -452,6 +463,7 @@ export function wireWorkspaceAddonRoutes(
       getLookupOptionsInvalidator: (ctx) => lookupOptionsWiring.getPerRequestLookupOptions(ctx),
       evaluateFormChange,
       templateEvaluator: sharedTemplateEvaluator,
+      ...(pickerConfig !== undefined ? { pickerConfig } : {}),
     });
     uiOrchestrator = uiProcessWiring.requestScopedWrapper;
     uiProcessManifestPort = uiProcessWiring.manifestPort;

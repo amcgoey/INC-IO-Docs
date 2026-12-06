@@ -308,6 +308,7 @@ export class WorkspaceAddonAdapter implements UiViewSchemaAdapterPort {
               inputName: 'SelectFiles',
               emptyText: 'No files selected.',
               formData: context.formData,
+              ...(context.pickerLaunch !== undefined ? { pickerLaunch: context.pickerLaunch } : {}),
             })
           : undefined,
     });
@@ -353,6 +354,7 @@ export class GmailWorkspaceAddonAdapter implements UiViewSchemaAdapterPort {
           inputName: 'SelectFiles',
           emptyText: 'No attachments found.',
           formData: ctx.formData,
+          ...(ctx.pickerLaunch !== undefined ? { pickerLaunch: ctx.pickerLaunch } : {}),
           itemDropdown: {
             name: 'SelectEmailMessage',
             label: 'Email',

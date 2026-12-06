@@ -36,6 +36,7 @@ import {
   IN_CARD_ACTIONS,
   isInCardAction,
   isResetOrInitialLoad,
+  computePickerLaunch,
   type ProcessUiStateInput,
 } from './domain';
 import {
@@ -3204,6 +3205,73 @@ describe('ui-process-manager domain', () => {
       expect(isResetOrInitialLoad({ actionName: 'copyDocumentLog' })).toBe(false);
       expect(isResetOrInitialLoad({ parameters: { action: 'copyDocumentLog' } })).toBe(false);
       expect(isResetOrInitialLoad({ actionName: 'refresh' })).toBe(true);
+    });
+  });
+
+  describe('computePickerLaunch (#512)', () => {
+    it('returns drive:homepage with host drive for Drive Homepage and empty/blank selectedItems', () => {
+      expect(computePickerLaunch({ hostApp: 'DRIVE' })).toEqual({
+        contextKey: 'drive:homepage',
+        host: 'drive',
+      });
+      expect(
+        computePickerLaunch({
+          hostApp: 'DRIVE',
+          selectedItems: [{ id: '   ', title: 'Blank' }],
+        })
+      ).toEqual({
+        contextKey: 'drive:homepage',
+        host: 'drive',
+      });
+      expect(computePickerLaunch(undefined)).toEqual({
+        contextKey: 'drive:homepage',
+        host: 'drive',
+      });
+    });
+
+    it('returns drive:items:<sorted-unique-ids> with host drive for Drive item-selected', () => {
+      expect(
+        computePickerLaunch({
+          hostApp: 'DRIVE',
+          selectedItems: [
+            { id: ' id-b ' },
+            { id: 'id-a' },
+            { id: 'id-b' },
+            { id: '   ' },
+          ],
+        })
+      ).toEqual({
+        contextKey: 'drive:items:id-a,id-b',
+        host: 'drive',
+      });
+    });
+
+    it('returns drive:homepage with host gmail for Gmail Homepage (no messageId)', () => {
+      expect(computePickerLaunch({ hostApp: 'GMAIL' })).toEqual({
+        contextKey: 'drive:homepage',
+        host: 'gmail',
+      });
+      expect(
+        computePickerLaunch({
+          hostApp: 'GMAIL',
+          gmail: { messageId: '   ', threadId: 'th-1' },
+        })
+      ).toEqual({
+        contextKey: 'drive:homepage',
+        host: 'gmail',
+      });
+    });
+
+    it('returns gmail:message:<rootEventMessageId> with host gmail for Gmail contextual', () => {
+      expect(
+        computePickerLaunch({
+          hostApp: 'GMAIL',
+          gmail: { messageId: ' msg-root-1 ', threadId: 'th-1' },
+        })
+      ).toEqual({
+        contextKey: 'gmail:message:msg-root-1',
+        host: 'gmail',
+      });
     });
   });
 });

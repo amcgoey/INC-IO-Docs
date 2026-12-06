@@ -135,6 +135,7 @@ export function extractWorkspaceExecutionContext(
   appBaseUrl?: string,
   verifiedMetadata?: {
     principalKey?: string | undefined;
+    verifiedEmail?: string | undefined;
     endpoint?: string | undefined;
   }
 ): WorkspaceExecutionContext {
@@ -187,9 +188,13 @@ export function extractWorkspaceExecutionContext(
       ? (payload as { commonEventObject?: { invokedFunction?: string } }).commonEventObject?.invokedFunction
       : undefined);
 
+  const verifiedEmail = verifiedMetadata?.verifiedEmail?.trim();
+  const eventEmail = typeof event.userEmail === 'string' ? event.userEmail.trim() : '';
+  const userEmail = verifiedEmail || eventEmail || undefined;
+
   return {
     userOAuthToken: typeof userOAuthToken === 'string' ? userOAuthToken : undefined,
-    userEmail: typeof event.userEmail === 'string' ? event.userEmail : undefined,
+    userEmail,
     hostApp: event.commonEventObject?.hostApp ?? event.hostApp,
     gmail: event.gmail
       ? {

@@ -49,7 +49,10 @@ async function resolvePrincipalKey(
   body: unknown,
   verifier: WorkspaceUserIdTokenVerifierPort,
   hasCustomVerifier: boolean
-): Promise<{ ok: true; principalKey: string | undefined } | { ok: false; message: string }> {
+): Promise<
+  | { ok: true; principalKey: string | undefined; verifiedEmail?: string | undefined }
+  | { ok: false; message: string }
+> {
   const skipJwtVerification = process.env.SKIP_JWT_VERIFICATION === 'true';
   const bodyObj =
     body !== null && typeof body === 'object' && !Array.isArray(body)
@@ -97,9 +100,15 @@ async function resolvePrincipalKey(
     };
   }
 
+  const verifiedEmail =
+    typeof result.email === 'string' && result.email.trim() !== ''
+      ? result.email.trim()
+      : undefined;
+
   return {
     ok: true,
     principalKey: `user:${result.sub.trim()}`,
+    ...(verifiedEmail !== undefined ? { verifiedEmail } : {}),
   };
 }
 
@@ -169,6 +178,9 @@ export function registerWorkspaceAddonRoutes(
           appBaseUrl,
           {
             principalKey: principalResult.principalKey,
+            ...(principalResult.verifiedEmail !== undefined
+              ? { verifiedEmail: principalResult.verifiedEmail }
+              : {}),
             endpoint: endpointName,
           }
         );

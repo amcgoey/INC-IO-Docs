@@ -202,7 +202,26 @@ export const UiViewOpenLinkSchema = Type.Object(
 
 export type UiViewOpenLink = Static<typeof UiViewOpenLinkSchema>;
 
-export const UiViewOnClickSchema = Type.Union([UiViewActionSchema, UiViewOpenLinkSchema]);
+export const UiViewPickerLaunchSchema = Type.Object(
+  {
+    pickerLaunch: Type.Object(
+      {
+        contextKey: Type.String({ minLength: 1 }),
+        host: Type.Union([Type.Literal('drive'), Type.Literal('gmail')]),
+      },
+      { additionalProperties: false }
+    ),
+  },
+  { additionalProperties: false }
+);
+
+export type UiViewPickerLaunch = Static<typeof UiViewPickerLaunchSchema>;
+
+export const UiViewOnClickSchema = Type.Union([
+  UiViewActionSchema,
+  UiViewOpenLinkSchema,
+  UiViewPickerLaunchSchema,
+]);
 
 export type UiViewOnClick = Static<typeof UiViewOnClickSchema>;
 

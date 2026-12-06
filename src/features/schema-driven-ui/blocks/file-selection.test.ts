@@ -254,6 +254,56 @@ describe('File Selection Block', () => {
       expect(section.widgets).toHaveLength(1);
       expect(section.widgets[0].selectionInput?.name).toBe('SelectFiles');
     });
+
+    it('renders Browse / Upload Files pickerLaunch button and inline reload warning before SaveEmailToPdf when pickerLaunch is provided, and omits both when absent', () => {
+      const withPicker = buildFileSelectionSection(
+        {
+          spaceTypes: [],
+          spaces: [],
+          documentTypes: [],
+          files: sampleFiles,
+          threadMessages: [{ text: '(1) Alice | 261019', value: 'msg-1', selected: true }],
+        },
+        {
+          collapsible: false,
+          formData: { SelectEmailMessage: 'msg-1' },
+          itemDropdown: {
+            name: 'SelectEmailMessage',
+            label: 'Email',
+            onChangeAction: { action: 'onEmailMessageChange' },
+          },
+          pickerLaunch: {
+            contextKey: 'gmail:message:msg-1',
+            host: 'gmail',
+          },
+          toggleInput: {
+            name: 'SaveEmailToPdf',
+            text: 'Save Email to PDF',
+            value: 'true',
+          },
+        }
+      );
+
+      expect(Value.Check(UiViewSectionSchema, withPicker)).toBe(true);
+      expect(withPicker.widgets).toHaveLength(5);
+      expect(withPicker.widgets[0].selectionInput?.name).toBe('SelectEmailMessage');
+      expect(withPicker.widgets[1].selectionInput?.name).toBe('SelectFiles');
+      expect(withPicker.widgets[2].buttonList?.buttons).toEqual([
+        {
+          text: 'Browse / Upload Files',
+          onClick: {
+            pickerLaunch: {
+              contextKey: 'gmail:message:msg-1',
+              host: 'gmail',
+            },
+          },
+        },
+      ]);
+      expect(withPicker.widgets[3].textParagraph?.text).toBe(
+        'Selecting files reloads this card and resets unsaved edits.'
+      );
+      expect(withPicker.widgets[4].selectionInput?.name).toBe('SaveEmailToPdf');
+    });
   });
 });
 
