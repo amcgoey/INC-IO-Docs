@@ -21,7 +21,7 @@ Open **INC-IO Docs** from the right-hand Google Workspace companion sidebar in G
 
 | Environment | Display Name | Companion Icon | Visual Appearance |
 | :--- | :--- | :--- | :--- |
-| **Production (`prod`)** | `"INC-IO Docs"` | ![Production Icon](assets/branding/icon-48x48.png) [`icon-48x48.png`](assets/branding/icon-48x48.png) | Pure black hex mark on a transparent background |
+| **Production (`prod`)** | `"INC-IO Docs"` | ![Production Icon](assets/branding/icon-48x48.png) [`icon-48x48.png`](assets/branding/icon-48x48.png) | Black hex mark on a white rounded-square badge with subtle `#D0D3D6` border (light & dark theme legible) |
 | **Development (`dev`)** | `"INC-IO Docs (Dev)"` | ![Development Icon](assets/branding/icon-dev-48x48.png) [`icon-dev-48x48.png`](assets/branding/icon-dev-48x48.png) | Medium-gray hex mark on a solid light-gray (`#EAEAEA`) tile |
 
 ### Step 1 — Select a `DocumentSpaceType` & `DocumentSpace`
@@ -262,7 +262,7 @@ Offline runs (`npm test` and `npm run test:all`) exclude `test/live/`, so local 
 | **GCP Project** | `inc-io-docs-dev` | `inc-io-docs-prod` |
 | **Pulumi Stack** | `dev` (`infra/pulumi/Pulumi.dev.yaml`) | `prod` (`infra/pulumi/Pulumi.prod.yaml`) |
 | **Add-on Display Name** | `"INC-IO Docs (Dev)"` | `"INC-IO Docs"` |
-| **Companion Icon** | [`icon-dev-48x48.png`](assets/branding/icon-dev-48x48.png) (greyscale on `#EAEAEA` tile) | [`icon-48x48.png`](assets/branding/icon-48x48.png) (black hex mark on transparent background) |
+| **Companion Icon** | [`icon-dev-48x48.png`](assets/branding/icon-dev-48x48.png) (greyscale on `#EAEAEA` tile) | [`icon-48x48.png`](assets/branding/icon-48x48.png) (black hex mark on white rounded-square badge) |
 | **Distribution & Install** | Unlisted developer CLI deployment (`gcloud workspace-add-ons deployments replace`) | Private Domain-Only (`PRIVATE_DOMAIN_ONLY`) Google Workspace Marketplace listing & Admin Console domain install |
 | **Release Artifact** | Continuous deployment on push to `develop` | Tagged `v0.5.0` GitHub Release archive with auto-generated release notes on `main` |
 

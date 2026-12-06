@@ -75,33 +75,60 @@ describe('Branding Assets & Deterministic Generator', () => {
     expect(inMemory['screenshot-1280x800.png'].equals(diskScreenshot)).toBe(true);
   });
 
-  it('icon-48x48.png has transparent corner (0,0) and pure black RGB for non-transparent pixels', () => {
+  it('icon-48x48.png has transparent corners, white rounded-square badge with #D0D3D6 border, and inset black hex mark', () => {
     const buffer = fs.readFileSync(path.join(brandingDir, 'icon-48x48.png'));
     const decoded = decodePng(buffer);
     expect(decoded.width).toBe(48);
     expect(decoded.height).toBe(48);
 
-    // Corner (0,0) must be transparent: A === 0
-    const cornerAlpha = decoded.data[3];
-    expect(cornerAlpha).toBe(0);
+    // All 4 corners must be transparent: A === 0
+    const corners = [
+      0, // (0, 0)
+      47, // (47, 0)
+      47 * 48, // (0, 47)
+      47 * 48 + 47, // (47, 47)
+    ];
+    for (const cornerIdx of corners) {
+      expect(decoded.data[cornerIdx * 4 + 3]).toBe(0);
+    }
 
-    // All pixels with alpha > 0 must have pure black RGB (0, 0, 0)
-    let nonTransparentPixelCount = 0;
-    for (let i = 0; i < decoded.width * decoded.height; i++) {
-      const r = decoded.data[i * 4];
-      const g = decoded.data[i * 4 + 1];
-      const b = decoded.data[i * 4 + 2];
-      const a = decoded.data[i * 4 + 3];
+    // Badge interior pixel (e.g. (5, 24)) must be opaque pure white #FFFFFF
+    const interiorIdx = (24 * 48 + 5) * 4;
+    expect(decoded.data[interiorIdx]).toBe(255);
+    expect(decoded.data[interiorIdx + 1]).toBe(255);
+    expect(decoded.data[interiorIdx + 2]).toBe(255);
+    expect(decoded.data[interiorIdx + 3]).toBe(255);
 
-      if (a > 0) {
-        nonTransparentPixelCount++;
-        expect(r).toBe(0);
-        expect(g).toBe(0);
-        expect(b).toBe(0);
+    // Subtle border pixel along top perimeter (24, 1) must be opaque and near #D0D3D6 (208, 211, 214)
+    const borderIdx = (1 * 48 + 24) * 4;
+    expect(decoded.data[borderIdx + 3]).toBe(255);
+    expect(decoded.data[borderIdx]).toBeGreaterThanOrEqual(205);
+    expect(decoded.data[borderIdx]).toBeLessThanOrEqual(215);
+    expect(decoded.data[borderIdx + 1]).toBeGreaterThanOrEqual(208);
+    expect(decoded.data[borderIdx + 1]).toBeLessThanOrEqual(218);
+    expect(decoded.data[borderIdx + 2]).toBeGreaterThanOrEqual(210);
+    expect(decoded.data[borderIdx + 2]).toBeLessThanOrEqual(220);
+
+    // Black hex mark stroke pixels must exist inside the 34x34 inset region (offset 7,7)
+    let darkStrokePixels = 0;
+    let minLuminance = 255;
+    for (let dy = 0; dy < 34; dy++) {
+      for (let dx = 0; dx < 34; dx++) {
+        const idx = ((dy + 7) * 48 + (dx + 7)) * 4;
+        const r = decoded.data[idx];
+        const g = decoded.data[idx + 1];
+        const b = decoded.data[idx + 2];
+        const a = decoded.data[idx + 3];
+        expect(a).toBe(255);
+        if (r < 128 && g < 128 && b < 128) {
+          darkStrokePixels++;
+        }
+        minLuminance = Math.min(minLuminance, r, g, b);
       }
     }
 
-    expect(nonTransparentPixelCount).toBeGreaterThan(0);
+    expect(darkStrokePixels).toBeGreaterThan(0);
+    expect(minLuminance).toBeLessThanOrEqual(30);
   });
 
   it('icon-dev-48x48.png has opaque #EAEAEA corners and composited #808080 strokes', () => {

@@ -171,7 +171,7 @@ npm run generate:branding
 
 | Asset File | Dimensions | Role & Visual Specification |
 | :--- | :--- | :--- |
-| [`assets/branding/icon-48x48.png`](../assets/branding/icon-48x48.png) | `48x48` | Production (`prod`) companion icon (`companionLogoProd48`): pure black (`#000000`) hex mark with area-averaged alpha on a transparent background. |
+| [`assets/branding/icon-48x48.png`](../assets/branding/icon-48x48.png) | `48x48` | Production (`prod`) companion icon (`companionLogoProd48`): anti-aliased white (`#FFFFFF`) rounded-square badge with subtle `#D0D3D6` border and inset `34x34` pure black (`#000000`) hex mark for light and dark theme legibility. |
 | [`assets/branding/icon-dev-48x48.png`](../assets/branding/icon-dev-48x48.png) | `48x48` | Development (`dev`) companion icon (`companionLogoDev48`): medium-gray (`#808080`) hex mark composited onto a solid light-gray (`#EAEAEA`) opaque tile. |
 | [`assets/branding/screenshot-1280x800.png`](../assets/branding/screenshot-1280x800.png) | `1280x800` | Google Workspace Marketplace promotional screenshot blitting [`logo-one-line-220x30.png`](../assets/branding/logo-one-line-220x30.png), [`banner-220x140.png`](../assets/branding/banner-220x140.png), and [`icon-48x48.png`](../assets/branding/icon-48x48.png) inside a `Workspace Addon` filing sidebar. |
 | [`assets/branding/icon-32x32.png`](../assets/branding/icon-32x32.png) & [`favicon-32x32.png`](../assets/branding/favicon-32x32.png) | `32x32` | Marketplace `applicationIcon32` and favicon assets. |

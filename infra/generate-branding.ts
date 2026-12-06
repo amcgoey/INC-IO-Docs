@@ -863,32 +863,11 @@ export interface GeneratedBrandingAssets {
 }
 
 /**
- * Generates companion 48x48 production and dev Workspace Add-on branding icons in memory,
- * alongside the canonical 1280x800 Google Workspace Marketplace screenshot.
+ * Box/area-averaged downsampling of the alpha channel from a source PNG to dstW x dstH.
  */
-export function generateBrandingAssetsInMemory(brandingDir?: string): GeneratedBrandingAssets {
-  const dir = brandingDir ?? path.resolve(__dirname, '../assets/branding');
-  const sourcePath = path.join(dir, 'icon-128x128.png');
-
-  if (!fs.existsSync(sourcePath)) {
-    throw new Error(`Source branding asset not found at "${sourcePath}"`);
-  }
-
-  const sourceBuf = fs.readFileSync(sourcePath);
-  const sourcePng = decodePng(sourceBuf);
-
-  if (sourcePng.width !== 128 || sourcePng.height !== 128) {
-    throw new Error(
-      `Expected icon-128x128.png to be 128x128, got ${sourcePng.width}x${sourcePng.height}`
-    );
-  }
-
-  const srcW = 128;
-  const srcH = 128;
-  const dstW = 48;
-  const dstH = 48;
-
-  // Box/area sampling downsampling of the alpha channel from 128x128 to 48x48
+function downsampleAlpha(sourcePng: DecodedPng, dstW: number, dstH: number): Uint8Array {
+  const srcW = sourcePng.width;
+  const srcH = sourcePng.height;
   const downsampledAlpha = new Uint8Array(dstW * dstH);
 
   for (let dy = 0; dy < dstH; dy++) {
@@ -922,21 +901,85 @@ export function generateBrandingAssetsInMemory(brandingDir?: string): GeneratedB
     }
   }
 
-  // Ensure corner (0,0) is transparent
-  downsampledAlpha[0] = 0;
+  return downsampledAlpha;
+}
 
-  // 1. icon-48x48.png: Pure black RGB (0, 0, 0) with area-averaged alpha
+/**
+ * Generates companion 48x48 production and dev Workspace Add-on branding icons in memory,
+ * alongside the canonical 1280x800 Google Workspace Marketplace screenshot.
+ */
+export function generateBrandingAssetsInMemory(brandingDir?: string): GeneratedBrandingAssets {
+  const dir = brandingDir ?? path.resolve(__dirname, '../assets/branding');
+  const sourcePath = path.join(dir, 'icon-128x128.png');
+
+  if (!fs.existsSync(sourcePath)) {
+    throw new Error(`Source branding asset not found at "${sourcePath}"`);
+  }
+
+  const sourceBuf = fs.readFileSync(sourcePath);
+  const sourcePng = decodePng(sourceBuf);
+
+  if (sourcePng.width !== 128 || sourcePng.height !== 128) {
+    throw new Error(
+      `Expected icon-128x128.png to be 128x128, got ${sourcePng.width}x${sourcePng.height}`
+    );
+  }
+
+  const dstW = 48;
+  const dstH = 48;
+
+  // 1. icon-48x48.png: Anti-aliased white rounded-square badge with subtle #D0D3D6 border
+  // and inset 34x34 pure black hex mark centered at (7, 7) for light & dark theme legibility.
   const prod48Data = Buffer.alloc(dstW * dstH * 4);
-  for (let i = 0; i < dstW * dstH; i++) {
-    prod48Data[i * 4] = 0; // R
-    prod48Data[i * 4 + 1] = 0; // G
-    prod48Data[i * 4 + 2] = 0; // B
-    prod48Data[i * 4 + 3] = downsampledAlpha[i]; // A
+  const center = 23.5;
+  const innerHalfSize = 13.0;
+  const cornerRadius = 10.0;
+  const borderWidth = 1.5;
+
+  for (let py = 0; py < dstH; py++) {
+    for (let px = 0; px < dstW; px++) {
+      const qx = Math.abs(px - center) - innerHalfSize;
+      const qy = Math.abs(py - center) - innerHalfSize;
+      const sdf = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - cornerRadius;
+      const badgeAlpha = Math.max(0, Math.min(1, 0.5 - sdf));
+      const idx = (py * dstW + px) * 4;
+
+      if (badgeAlpha > 0) {
+        const borderFactor = Math.max(0, Math.min(1, sdf + borderWidth + 0.5));
+        const r = Math.round(255 + (208 - 255) * borderFactor);
+        const g = Math.round(255 + (211 - 255) * borderFactor);
+        const b = Math.round(255 + (214 - 255) * borderFactor);
+        prod48Data[idx] = r;
+        prod48Data[idx + 1] = g;
+        prod48Data[idx + 2] = b;
+        prod48Data[idx + 3] = Math.round(badgeAlpha * 255);
+      }
+    }
+  }
+
+  const insetSize = 34;
+  const insetOffset = 7;
+  const insetAlpha = downsampleAlpha(sourcePng, insetSize, insetSize);
+  for (let dy = 0; dy < insetSize; dy++) {
+    for (let dx = 0; dx < insetSize; dx++) {
+      const markA = insetAlpha[dy * insetSize + dx] / 255;
+      if (markA > 0) {
+        const idx = ((dy + insetOffset) * dstW + (dx + insetOffset)) * 4;
+        const inv = 1 - markA;
+        prod48Data[idx] = Math.round(prod48Data[idx] * inv);
+        prod48Data[idx + 1] = Math.round(prod48Data[idx + 1] * inv);
+        prod48Data[idx + 2] = Math.round(prod48Data[idx + 2] * inv);
+        prod48Data[idx + 3] = 255;
+      }
+    }
   }
   const icon48 = encodePng(dstW, dstH, prod48Data);
 
   // 2. icon-dev-48x48.png: Opaque tile with light-gray #EAEAEA background (234, 234, 234, 255)
   // and medium-gray #808080 (128, 128, 128) stroke composited on top.
+  const downsampledAlpha = downsampleAlpha(sourcePng, dstW, dstH);
+  downsampledAlpha[0] = 0;
+
   const dev48Data = Buffer.alloc(dstW * dstH * 4);
   for (let i = 0; i < dstW * dstH; i++) {
     const alpha = downsampledAlpha[i];
