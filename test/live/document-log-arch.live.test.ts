@@ -420,7 +420,6 @@ describe.skipIf(!TEST_FOLDER_ID)(
               spaceId: spSpace.abstractStorageId,
               selectedLogId: spSpreadsheetId,
               context: {
-                isDriveUrl: false,
                 email: {
                   id: `msg-seeded-${runId}`,
                   subject: '071200-001 Waterproofing Membrane',
@@ -489,7 +488,6 @@ describe.skipIf(!TEST_FOLDER_ID)(
               spaceId: spSpace.abstractStorageId,
               selectedLogId: spSpreadsheetId,
               context: {
-                isDriveUrl: false,
                 email: {
                   id: `msg-csv-${runId}`,
                   subject: '071200-001 Waterproofing Membrane',
@@ -510,7 +508,6 @@ describe.skipIf(!TEST_FOLDER_ID)(
             spaceId: spSpace.abstractStorageId,
             selectedLogId: spSpreadsheetId,
             context: {
-              isDriveUrl: false,
               email: {
                 id: `msg-tier3-${runId}`,
                 subject: '071200-001 Waterproofing Membrane',
@@ -526,7 +523,6 @@ describe.skipIf(!TEST_FOLDER_ID)(
             spaceId: spSpace.abstractStorageId,
             selectedLogId: spSpreadsheetId,
             context: {
-              isDriveUrl: false,
               email: {
                 id: `msg-override-${runId}`,
                 subject: '071200-001 Waterproofing Membrane',
@@ -542,7 +538,6 @@ describe.skipIf(!TEST_FOLDER_ID)(
             spaceId: spSpace.abstractStorageId,
             selectedLogId: spSpreadsheetId,
             context: {
-              isDriveUrl: false,
               email: {
                 id: `msg-vld-${runId}`,
                 subject: '071200-001 Waterproofing Membrane',

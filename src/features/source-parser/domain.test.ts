@@ -11,6 +11,7 @@ import {
   normalizeHtmlBodyForPass2,
   splitRfc5322Recipients,
   getCandidateAttachmentNames,
+  buildJsonLogicContext,
   matchesCorrelatedCode,
   FFE_PROXIMITY_REGEX_1,
   FFE_PROXIMITY_REGEX_2,
@@ -30,9 +31,24 @@ import type {
   DriveItemHierarchy,
   FormExtractorPort,
   FormTemplateParserPort,
+  ParseSchemaRegistryPort,
   PredicateEvaluatorPort,
 } from './ports';
 import { HandlebarsAdapter } from '../../infrastructure/template-engine/handlebars-adapter';
+
+const driveItem = (id: string, name?: string, mimeType?: string) => ({
+  id,
+  origin: 'drive' as const,
+  ...(name !== undefined ? { name } : {}),
+  ...(mimeType !== undefined ? { mimeType } : {}),
+});
+
+const attItem = (id: string, name?: string, mimeType?: string) => ({
+  id,
+  origin: 'gmail-attachment' as const,
+  ...(name !== undefined ? { name } : {}),
+  ...(mimeType !== undefined ? { mimeType } : {}),
+});
 import {
   classifyFormFieldMatcher,
   extractFormExtractorFields,
@@ -118,7 +134,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       };
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
 
-      const result = await service.inferRouting({ items: [{ id: 'file-1' }] });
+      const result = await service.inferRouting({ items: [driveItem('file-1')] });
 
       expect(result).toEqual({
         spaceTypeId: 'proposals',
@@ -142,7 +158,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       };
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
 
-      const result = await service.inferRouting({ items: [{ id: 'proposal-acme-id' }] });
+      const result = await service.inferRouting({ items: [driveItem('proposal-acme-id')] });
 
       expect(result).toEqual({
         spaceTypeId: 'proposals',
@@ -166,7 +182,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       };
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
 
-      const result = await service.inferRouting({ items: [{ id: 'file-marketing-logo' }] });
+      const result = await service.inferRouting({ items: [driveItem('file-marketing-logo')] });
 
       expect(result.spaceTypeId).toBeUndefined();
       expect(result.spaceIdOrName).toBeUndefined();
@@ -188,7 +204,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       };
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
 
-      const result = await service.inferRouting({ items: [{ id: 'file-proj-root' }] });
+      const result = await service.inferRouting({ items: [driveItem('file-proj-root')] });
 
       expect(result).toEqual({
         spaceTypeId: 'projects',
@@ -213,7 +229,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       };
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
 
-      const result = await service.inferRouting({ items: [{ id: 'file-comm' }] });
+      const result = await service.inferRouting({ items: [driveItem('file-comm')] });
 
       expect(result).toEqual({
         spaceTypeId: 'projects',
@@ -238,7 +254,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       };
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
 
-      const result = await service.inferRouting({ items: [{ id: 'file-chair' }] });
+      const result = await service.inferRouting({ items: [driveItem('file-chair')] });
 
       expect(result).toEqual({
         spaceTypeId: 'projects',
@@ -262,7 +278,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       };
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
 
-      const result = await service.inferRouting({ items: [{ id: 'file-steel' }] });
+      const result = await service.inferRouting({ items: [driveItem('file-steel')] });
 
       expect(result).toEqual({
         spaceTypeId: 'projects',
@@ -287,7 +303,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       };
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
 
-      const result = await service.inferRouting({ items: [{ id: 'file-concrete' }] });
+      const result = await service.inferRouting({ items: [driveItem('file-concrete')] });
 
       expect(result).toEqual({
         spaceTypeId: 'projects',
@@ -311,7 +327,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       };
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
 
-      const result = await service.inferRouting({ items: [{ id: 'file-my-drive' }] });
+      const result = await service.inferRouting({ items: [driveItem('file-my-drive')] });
 
       expect(result.spaceTypeId).toBeUndefined();
       expect(result.spaceIdOrName).toBeUndefined();
@@ -337,7 +353,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       };
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
 
-      const result = await service.inferRouting({ items: [{ id: 'file-csi-1' }] });
+      const result = await service.inferRouting({ items: [driveItem('file-csi-1')] });
 
       expect(result).toEqual({
         spaceTypeId: 'projects',
@@ -361,7 +377,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       };
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
 
-      const result = await service.inferRouting({ items: [{ id: 'file-csi-rev' }] });
+      const result = await service.inferRouting({ items: [driveItem('file-csi-rev')] });
 
       expect(result).toEqual({
         spaceTypeId: 'projects',
@@ -387,7 +403,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
           }),
         };
         const service = new SourceParserService(mockDrive, mockSpaceConfigPort);
-        const driveRes = await service.inferRouting({ items: [{ id: 'f-pos' }] });
+        const driveRes = await service.inferRouting({ items: [driveItem('f-pos')] });
         expect(driveRes.documentTypeKey, `Drive: ${name}`).toBe('submittal-arch');
 
         const gmailRes = await service.inferRouting({
@@ -411,7 +427,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
           }),
         };
         const service = new SourceParserService(mockDrive, mockSpaceConfigPort);
-        const driveRes = await service.inferRouting({ items: [{ id: 'f-neg' }] });
+        const driveRes = await service.inferRouting({ items: [driveItem('f-neg')] });
         expect(driveRes.documentTypeKey, `Drive negative: ${name}`).toBeUndefined();
 
         const gmailRes = await service.inferRouting({
@@ -436,7 +452,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       };
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
 
-      const result = await service.inferRouting({ items: [{ id: 'file-ffe-tag' }] });
+      const result = await service.inferRouting({ items: [driveItem('file-ffe-tag')] });
 
       expect(result).toEqual({
         spaceTypeId: 'projects',
@@ -466,7 +482,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
           }),
         };
         const service = new SourceParserService(mockDrive, mockSpaceConfigPort);
-        const driveRes = await service.inferRouting({ items: [{ id: 'f-ffe-pos' }] });
+        const driveRes = await service.inferRouting({ items: [driveItem('f-ffe-pos')] });
         expect(driveRes.documentTypeKey, `Drive: ${name}`).toBe('submittal-ffe');
 
         const gmailRes = await service.inferRouting({
@@ -493,7 +509,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
           }),
         };
         const service = new SourceParserService(mockDrive, mockSpaceConfigPort);
-        const driveRes = await service.inferRouting({ items: [{ id: 'f-ffe-neg' }] });
+        const driveRes = await service.inferRouting({ items: [driveItem('f-ffe-neg')] });
         expect(driveRes.documentTypeKey, `Drive negative: ${name}`).toBeUndefined();
 
         const gmailRes = await service.inferRouting({
@@ -520,7 +536,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       };
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
 
-      const result = await service.inferRouting({ items: [{ id: 'file-ffe-prox' }] });
+      const result = await service.inferRouting({ items: [driveItem('file-ffe-prox')] });
 
       expect(result).toEqual({
         spaceTypeId: 'projects',
@@ -544,7 +560,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       };
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
 
-      const result = await service.inferRouting({ items: [{ id: 'file-ffe-rev-prox' }] });
+      const result = await service.inferRouting({ items: [driveItem('file-ffe-rev-prox')] });
 
       expect(result).toEqual({
         spaceTypeId: 'projects',
@@ -568,7 +584,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       };
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
 
-      const result = await service.inferRouting({ items: [{ id: 'file-unmatched' }] });
+      const result = await service.inferRouting({ items: [driveItem('file-unmatched')] });
 
       expect(result.spaceTypeId).toBeUndefined();
       expect(result.spaceIdOrName).toBeUndefined();
@@ -599,7 +615,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
 
       const result = await service.inferRouting({
-        items: [{ id: 'file-0' }, { id: 'file-1' }],
+        items: [driveItem('file-0'), driveItem('file-1')],
       });
 
       expect(result).toEqual({
@@ -636,7 +652,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
 
       const result = await service.inferRouting({
-        items: [{ id: 'file-proj' }, { id: 'file-prop' }],
+        items: [driveItem('file-proj'), driveItem('file-prop')],
       });
 
       // Item 0 locks 'projects' and 'project-drive-001'.
@@ -672,7 +688,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
 
       const result = await service.inferRouting({
-        items: [{ id: 'file-ffe' }, { id: 'file-arch' }],
+        items: [driveItem('file-ffe'), driveItem('file-arch')],
       });
 
       expect(result).toEqual({
@@ -707,7 +723,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
 
       const result = await service.inferRouting({
-        items: [{ id: 'file-neutral' }, { id: 'file-prop' }],
+        items: [driveItem('file-neutral'), driveItem('file-prop')],
       });
 
       expect(result).toEqual({
@@ -726,7 +742,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
 
       const result = await service.inferRouting({
-        items: [{ id: 'file-throttled' }],
+        items: [driveItem('file-throttled')],
       });
 
       expect(result).toEqual({
@@ -758,7 +774,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
 
       const result = await service.inferRouting({
-        items: [{ id: 'file-boundary' }],
+        items: [driveItem('file-boundary')],
       });
 
       expect(result).toEqual({
@@ -867,7 +883,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
     it('inspects context.items attachment filenames in order when email.attachments is omitted', async () => {
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
       const result = await service.inferRouting({
-        items: [{ id: 'att-1', name: '071200-001-A Waterproofing - 260315 PMG.pdf' }],
+        items: [attItem('att-1', '071200-001-A Waterproofing - 260315 PMG.pdf')],
         email: {
           id: 'msg-1',
           subject: 'General Update',
@@ -1272,7 +1288,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       { id: 'prop-grand-hotel', name: 'Grand Hotel', typeId: 'proposals' },
     ];
 
-    it('delegates to Google Drive hierarchy first when items are present and resolves all fields from Drive', async () => {
+    it('lets checked drive items resolve all slots when email has no routing signals', async () => {
       const mockDrivePort: DriveSourceContextPort = {
         getItemHierarchy: vi.fn().mockResolvedValue({
           item: { id: 'file-prop-comm', name: 'Proposal_Cover.pdf' },
@@ -1288,12 +1304,11 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
       const result = await service.inferRouting({
-        items: [{ id: 'file-prop-comm' }],
-        isDriveUrl: true,
+        items: [driveItem('file-prop-comm')],
         candidateSpaces,
         email: {
           id: 'msg-1',
-          subject: 'Weekly update for Skyline Tower',
+          subject: 'Weekly update',
         },
       });
 
@@ -1316,8 +1331,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
       const result = await service.inferRouting({
-        items: [{ id: 'file-csi-my-drive' }],
-        isDriveUrl: true,
+        items: [driveItem('file-csi-my-drive')],
         candidateSpaces,
         email: {
           id: 'msg-1',
@@ -1345,8 +1359,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
       const result = await service.inferRouting({
-        items: [{ id: 'file-generic' }],
-        isDriveUrl: true,
+        items: [driveItem('file-generic')],
         candidateSpaces,
         email: {
           id: 'msg-1',
@@ -1369,8 +1382,39 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
       const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
       const result = await service.inferRouting({
-        items: [{ id: 'file-throttled' }],
-        isDriveUrl: true,
+        items: [driveItem('file-throttled')],
+        candidateSpaces,
+        email: {
+          id: 'msg-1',
+          subject: 'Submittal 071200-001 Waterproofing',
+        },
+      });
+
+      expect(mockDrivePort.getItemHierarchy).toHaveBeenCalledWith('file-throttled');
+      expect(result).toEqual({
+        spaceTypeId: 'projects',
+        documentTypeKey: 'submittal-arch',
+        statusMessages: [
+          'Could not inspect Google Drive folder hierarchy; please verify Document Space and Document Type.',
+        ],
+      });
+    });
+  });
+
+  describe('Per-item origin Pass 1 routing & open-email precedence (Ticket #510)', () => {
+    const candidateSpaces = [
+      { id: 'proj-skyline', name: 'Skyline Tower', typeId: 'projects' },
+      { id: 'prop-grand-hotel', name: 'Grand Hotel', typeId: 'proposals' },
+    ];
+
+    it('gives open email precedence and skips Drive hierarchy walks when all 3 routing slots are resolved from email', async () => {
+      const mockDrivePort: DriveSourceContextPort = {
+        getItemHierarchy: vi.fn(),
+      };
+      const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
+
+      const result = await service.inferRouting({
+        items: [{ id: 'drive-1', name: 'Other.pdf', origin: 'drive' }],
         candidateSpaces,
         email: {
           id: 'msg-1',
@@ -1378,7 +1422,92 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
         },
       });
 
-      expect(mockDrivePort.getItemHierarchy).toHaveBeenCalledWith('file-throttled');
+      expect(mockDrivePort.getItemHierarchy).not.toHaveBeenCalled();
+      expect(result).toEqual({
+        spaceTypeId: 'projects',
+        spaceIdOrName: 'proj-skyline',
+        documentTypeKey: 'submittal-arch',
+      });
+    });
+
+    it('lets checked origin: drive items fill unresolved routing slots after inferFromEmail', async () => {
+      const mockDrivePort: DriveSourceContextPort = {
+        getItemHierarchy: vi.fn().mockResolvedValue({
+          item: { id: 'drive-1', name: '071200-001_Waterproofing.pdf' },
+          ancestors: [],
+          driveId: 'proj-skyline',
+          driveName: 'Skyline Tower',
+        }),
+      };
+      const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
+
+      const result = await service.inferRouting({
+        items: [{ id: 'drive-1', name: '071200-001_Waterproofing.pdf', origin: 'drive' }],
+        candidateSpaces,
+        email: {
+          id: 'msg-1',
+          subject: 'Weekly update for Skyline Tower',
+        },
+      });
+
+      expect(mockDrivePort.getItemHierarchy).toHaveBeenCalledTimes(1);
+      expect(mockDrivePort.getItemHierarchy).toHaveBeenCalledWith('drive-1');
+      expect(result).toEqual({
+        spaceTypeId: 'projects',
+        spaceIdOrName: 'proj-skyline',
+        documentTypeKey: 'submittal-arch',
+      });
+    });
+
+    it('skips getItemHierarchy for uploaded, gmail-attachment, and email-pdf items and filters inferFromEmail to gmail-attachment', async () => {
+      const mockDrivePort: DriveSourceContextPort = {
+        getItemHierarchy: vi.fn(),
+      };
+      const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
+
+      const result = await service.inferRouting({
+        items: [
+          { id: 'up-1', name: '071200-001_Uploaded.pdf', origin: 'uploaded' },
+          { id: 'att-1', name: 'CG104_Chair.pdf', origin: 'gmail-attachment' },
+          { id: 'email-pdf-msg-1', name: 'Email.pdf', origin: 'email-pdf' },
+        ],
+        candidateSpaces,
+        email: {
+          id: 'msg-1',
+          subject: 'Update for Skyline Tower',
+        },
+      });
+
+      expect(mockDrivePort.getItemHierarchy).not.toHaveBeenCalled();
+      expect(result).toEqual({
+        spaceTypeId: 'projects',
+        spaceIdOrName: 'proj-skyline',
+        documentTypeKey: 'submittal-ffe',
+      });
+    });
+
+    it('isolates Drive hierarchy errors per item and continues to remaining drive items', async () => {
+      const mockDrivePort: DriveSourceContextPort = {
+        getItemHierarchy: vi
+          .fn()
+          .mockRejectedValueOnce(new Error('403 Forbidden'))
+          .mockResolvedValueOnce({
+            item: { id: 'drive-2', name: '071200-001_Waterproofing.pdf' },
+            ancestors: [],
+            driveId: 'proj-skyline',
+            driveName: 'Skyline Tower',
+          }),
+      };
+      const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort);
+
+      const result = await service.inferRouting({
+        items: [
+          { id: 'drive-1', name: 'Broken.pdf', origin: 'drive' },
+          { id: 'drive-2', name: '071200-001_Waterproofing.pdf', origin: 'drive' },
+        ],
+      });
+
+      expect(mockDrivePort.getItemHierarchy).toHaveBeenCalledTimes(2);
       expect(result).toEqual({
         spaceTypeId: 'projects',
         spaceIdOrName: 'proj-skyline',
@@ -2348,20 +2477,19 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
     });
 
     describe('Ticket #305: Correlated single-attachment extraction and production Submittal Arch & FF&E extraction', () => {
-      it('getCandidateAttachmentNames handles isDriveUrl, items in order, and fallback to email.attachments', () => {
+      it('getCandidateAttachmentNames filters to gmail-attachment items in order and falls back to email.attachments', () => {
         expect(
           getCandidateAttachmentNames({
-            isDriveUrl: true,
-            items: [{ id: '1', name: 'File1.pdf' }],
-            email: { id: 'm1', attachments: [{ id: 'a1', name: 'Att1.pdf' }] },
+            items: [driveItem('1', 'File1.pdf')],
+            email: { id: 'm1', attachments: [] },
           })
         ).toEqual([]);
 
         expect(
           getCandidateAttachmentNames({
             items: [
-              { id: '1', name: 'File1.pdf' },
-              { id: '2', name: 'File2.pdf' },
+              attItem('1', 'File1.pdf'),
+              attItem('2', 'File2.pdf'),
             ],
             email: { id: 'm1', attachments: [{ id: 'a1', name: 'Att1.pdf' }] },
           })
@@ -2382,7 +2510,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
         expect(
           getCandidateAttachmentNames({
-            items: [{ id: '1', name: '   ' }],
+            items: [attItem('1', '   ')],
             email: {
               id: 'm1',
               attachments: [{ id: 'a1', name: 'FallbackAtt.pdf' }],
@@ -3622,13 +3750,13 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
         const res1 = await service.extractFields({
           documentTypeKey: 'communication-project',
-          context: { items: [{ id: 'file-evening' }] },
+          context: { items: [driveItem('file-evening')] },
         });
         expect(res1.fields).toEqual({ date: '260315' });
 
         const res2 = await service.extractFields({
           documentTypeKey: 'communication-project',
-          context: { items: [{ id: 'file-created-only' }] },
+          context: { items: [driveItem('file-created-only')] },
         });
         expect(res2.fields).toEqual({ date: '261101' });
       });
@@ -3689,7 +3817,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
         const res = await service.extractFields({
           documentTypeKey: 'communication-project',
-          context: { items: [{ id: 'gdoc-1' }] },
+          context: { items: [driveItem('gdoc-1')] },
         });
 
         expect(res.fields).toEqual({
@@ -3743,8 +3871,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
         const resWithEmailDate = await service.extractFields({
           documentTypeKey: 'communication-project',
           context: {
-            isDriveUrl: true,
-            items: [{ id: 'drive-url-file' }],
+            items: [driveItem('drive-url-file')],
             email: {
               id: 'msg-1',
               subject: 'Re: Progress Update',
@@ -3762,8 +3889,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
         const resWithoutEmailDate = await service.extractFields({
           documentTypeKey: 'communication-project',
           context: {
-            isDriveUrl: true,
-            items: [{ id: 'drive-url-file' }],
+            items: [driveItem('drive-url-file')],
             email: {
               id: 'msg-2',
               subject: 'Re: Progress Update',
@@ -3795,7 +3921,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
         const res = await service.extractFields({
           documentTypeKey: 'communication-project',
           context: {
-            items: [{ id: 'gmail-att-part-1', name: 'Notes.pdf' }],
+            items: [attItem('gmail-att-part-1', 'Notes.pdf')],
             email: {
               id: 'msg-att-1',
               subject: 'Email With Attachment',
@@ -3848,7 +3974,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
         const res = await service.extractFields({
           documentTypeKey: 'communication-project',
-          context: { items: [{ id: 'file-err' }] },
+          context: { items: [driveItem('file-err')] },
         });
 
         expect(res.statusMessages).toEqual([
@@ -3915,7 +4041,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
         });
 
         const routing = await service.inferRouting({
-          items: [{ id: 'shortcut-broken' }],
+          items: [driveItem('shortcut-broken')],
         });
         expect(routing.statusMessages).toEqual([
           'Could not inspect Google Drive folder hierarchy; please verify Document Space and Document Type.',
@@ -3924,8 +4050,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
         const extracted = await service.extractFields({
           documentTypeKey: 'communication-project',
           context: {
-            isDriveUrl: true,
-            items: [{ id: 'shortcut-broken' }],
+            items: [driveItem('shortcut-broken')],
             email: {
               id: 'msg-1',
               subject: 'Weekly Update',
@@ -3979,11 +4104,11 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
         const first = await service.extractFields({
           documentTypeKey: 'communication-project',
-          context: { items: [{ id: 'shared-id' }] },
+          context: { items: [driveItem('shared-id')] },
         });
         const second = await service.extractFields({
           documentTypeKey: 'communication-project',
-          context: { items: [{ id: 'shared-id' }] },
+          context: { items: [driveItem('shared-id')] },
         });
 
         expect(first.fields.date).toBe('261015');
@@ -4062,7 +4187,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
         const novRes = await novService.extractFields({
           documentTypeKey: 'communication-project',
-          context: { items: [{ id: 'file-yymmdd' }] },
+          context: { items: [driveItem('file-yymmdd')] },
         });
         expect(novRes.fields).toEqual({ date: '261115' });
 
@@ -4075,7 +4200,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
         const janRes = await janService.extractFields({
           documentTypeKey: 'communication-project',
-          context: { items: [{ id: 'file-jan-dec' }] },
+          context: { items: [driveItem('file-jan-dec')] },
         });
         expect(janRes.fields).toEqual({ date: '251228' });
       });
@@ -4135,16 +4260,16 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
         });
 
         expect(
-          (await service.extractFields({ documentTypeKey: 'communication-project', context: { items: [{ id: 'f-ymd-dash' }] } })).fields
+          (await service.extractFields({ documentTypeKey: 'communication-project', context: { items: [driveItem('f-ymd-dash')] } })).fields
         ).toEqual({ date: '261115' });
         expect(
-          (await service.extractFields({ documentTypeKey: 'communication-project', context: { items: [{ id: 'f-mdy-4' }] } })).fields
+          (await service.extractFields({ documentTypeKey: 'communication-project', context: { items: [driveItem('f-mdy-4')] } })).fields
         ).toEqual({ date: '261115' });
         expect(
-          (await service.extractFields({ documentTypeKey: 'communication-project', context: { items: [{ id: 'f-mdy-2' }] } })).fields
+          (await service.extractFields({ documentTypeKey: 'communication-project', context: { items: [driveItem('f-mdy-2')] } })).fields
         ).toEqual({ date: '261114' });
         expect(
-          (await service.extractFields({ documentTypeKey: 'communication-project', context: { items: [{ id: 'f-priority' }] } })).fields
+          (await service.extractFields({ documentTypeKey: 'communication-project', context: { items: [driveItem('f-priority')] } })).fields
         ).toEqual({ date: '261115' });
       });
 
@@ -4202,7 +4327,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
         for (const testCase of cases) {
           const res = await service.extractFields({
             documentTypeKey: 'communication-project',
-            context: { items: [{ id: testCase.id }] },
+            context: { items: [driveItem(testCase.id)] },
           });
           expect(res.fields.date, testCase.id).toBe(testCase.expectedDate);
         }
@@ -4226,7 +4351,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
         });
         const leapRes = await leapService.extractFields({
           documentTypeKey: 'communication-project',
-          context: { items: [{ id: 'leap-day' }] },
+          context: { items: [driveItem('leap-day')] },
         });
         expect(leapRes.fields.date).toBe('240229');
       });
@@ -4290,15 +4415,15 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
         });
 
         expect(
-          (await service.extractFields({ documentTypeKey: 'communication-project', context: { items: [{ id: 'gdoc-spec' }] } })).fields
+          (await service.extractFields({ documentTypeKey: 'communication-project', context: { items: [driveItem('gdoc-spec')] } })).fields
         ).toEqual({ description: 'Spec_v1.2', date: '261118' });
 
         expect(
-          (await service.extractFields({ documentTypeKey: 'communication-project', context: { items: [{ id: 'gsheet-csi' }] } })).fields
+          (await service.extractFields({ documentTypeKey: 'communication-project', context: { items: [driveItem('gsheet-csi')] } })).fields
         ).toEqual({ description: '07.12.00', date: '261117' });
 
         expect(
-          (await service.extractFields({ documentTypeKey: 'communication-project', context: { items: [{ id: 'gfolder' }] } })).fields
+          (await service.extractFields({ documentTypeKey: 'communication-project', context: { items: [driveItem('gfolder')] } })).fields
         ).toEqual({ description: '261115_Client.Review', date: '261115' });
       });
 
@@ -4357,8 +4482,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
         const res = await service.extractFields({
           documentTypeKey: 'communication-project',
           context: {
-            isDriveUrl: true,
-            items: [{ id: 'file-lookup-norm' }],
+            items: [driveItem('file-lookup-norm')],
             email: {
               id: 'msg-norm',
               subject: 'Re: Minutes 11-14-2026',
@@ -4482,15 +4606,15 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
           parseSchemaRegistry: registry,
         });
 
-        expect((await service.extractFields({ documentTypeKey: 'submittal-arch', context: { items: [{ id: 'f1' }] } })).fields).toEqual({
+        expect((await service.extractFields({ documentTypeKey: 'submittal-arch', context: { items: [driveItem('f1')] } })).fields).toEqual({
           section: '071200',
           number: '001',
         });
-        expect((await service.extractFields({ documentTypeKey: 'submittal-arch', context: { items: [{ id: 'f2' }] } })).fields).toEqual({
+        expect((await service.extractFields({ documentTypeKey: 'submittal-arch', context: { items: [driveItem('f2')] } })).fields).toEqual({
           section: '071200',
           number: '012',
         });
-        expect((await service.extractFields({ documentTypeKey: 'submittal-arch', context: { items: [{ id: 'f3' }] } })).fields).toEqual({});
+        expect((await service.extractFields({ documentTypeKey: 'submittal-arch', context: { items: [driveItem('f3')] } })).fields).toEqual({});
       });
 
       it('normalizes revision and 1-based version tokens while rejecting Review, Revised, R-19, 120V, 277V, v1.2, v1.0.2, Rev 1.0, -Waterproofing, and -2026', async () => {
@@ -4547,7 +4671,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
           });
           const res = await service.extractFields({
             documentTypeKey: 'submittal-arch',
-            context: { items: [{ id: 'f-rev' }] },
+            context: { items: [driveItem('f-rev')] },
           });
           expect(res.fields.revision, c.name).toBe(c.expected);
         }
@@ -4592,7 +4716,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
           });
           const res = await service.extractFields({
             documentTypeKey: 'submittal-arch',
-            context: { items: [{ id: 'f-suf' }] },
+            context: { items: [driveItem('f-suf')] },
           });
           expect(res.fields.revision, name).toBe(expected);
         }
@@ -4632,7 +4756,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
           });
           return service.extractFields({
             documentTypeKey,
-            context: { items: [{ id: 'f-drive-test' }] },
+            context: { items: [driveItem('f-drive-test')] },
           });
         };
 
@@ -4726,7 +4850,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
           });
           return service.extractFields({
             documentTypeKey: docTypeKey,
-            context: { items: [{ id: 'f-real-schema' }] },
+            context: { items: [driveItem('f-real-schema')] },
           });
         };
 
@@ -4876,7 +5000,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
         // drive.fileName strips extension and trims separators
         const driveRes = await service.extractFields({
           documentTypeKey: 'submittal-arch',
-          context: { items: [{ id: 'f-clean' }] },
+          context: { items: [driveItem('f-clean')] },
         });
         expect(driveRes.fields.title).toBe('Fluid Applied Waterproofing');
       });
@@ -4949,7 +5073,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
           const driveRes = await service.extractFields({
             documentTypeKey: 'submittal-arch',
-            context: { items: [{ id: 'f-title' }] },
+            context: { items: [driveItem('f-title')] },
           });
           expect(driveRes.fields.title, `drive.fileName: ${filename}`).toBe(expectedTitle);
         }
@@ -5086,7 +5210,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
         const res = await service.extractFields({
           documentTypeKey: 'submittal-arch',
           context: {
-            items: [{ id: 'item-cover' }, { id: 'item-submittal' }],
+            items: [driveItem('item-cover'), driveItem('item-submittal')],
           },
         });
 
@@ -5161,7 +5285,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
           });
           const res = await service.extractFields({
             documentTypeKey: 'submittal-ffe',
-            context: { items: [{ id: 'f-ffe' }] },
+            context: { items: [driveItem('f-ffe')] },
           });
           expect(res.fields.specTag, c.name).toBe(c.expectedTag);
           expect(res.fields.specTitle, c.name).toBe(c.expectedTitle);
@@ -5324,7 +5448,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
         const res = await service.extractFields({
           documentTypeKey: 'submittal-arch',
-          context: { items: [{ id: 'pdf-stamped' }] },
+          context: { items: [driveItem('pdf-stamped')] },
         });
 
         expect(res.fields.action, String(tc.raw)).toBe(tc.expected);
@@ -5357,11 +5481,11 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
         formTemplateParser,
       });
 
-      // Email Attachments mode: isDriveUrl omitted
+      // Email Attachments mode: origin: 'gmail-attachment'
       const attRes = await service.extractFields({
         documentTypeKey: 'submittal-arch',
         context: {
-          items: [{ id: 'att-1', mimeType: 'application/pdf' }],
+          items: [attItem('att-1', undefined, 'application/pdf')],
           email: { id: 'msg-1', subject: 'Submittal' },
         },
       });
@@ -5369,12 +5493,11 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       expect(drivePort.getItemHierarchy).not.toHaveBeenCalled();
       expect(formExtractor.extractFormFields).not.toHaveBeenCalled();
 
-      // Google Drive URL mode where gmail already populated action
+      // Drive item mode where gmail already populated action
       const urlRes = await service.extractFields({
         documentTypeKey: 'submittal-arch',
         context: {
-          isDriveUrl: true,
-          items: [{ id: 'drive-pdf-1' }],
+          items: [driveItem('drive-pdf-1')],
           email: { id: 'msg-1', subject: 'Submittal' },
         },
       });
@@ -5386,7 +5509,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       const existingRes = await service.extractFields({
         documentTypeKey: 'submittal-arch',
         existingData: { action: 'NET' },
-        context: { items: [{ id: 'drive-pdf-1' }] },
+        context: { items: [driveItem('drive-pdf-1')] },
       });
       expect(existingRes.fields.action).toBe('NET');
       expect(formExtractor.extractFormFields).not.toHaveBeenCalled();
@@ -5444,10 +5567,10 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
         documentTypeKey: 'submittal-arch',
         context: {
           items: [
-            { id: 'img-1' },
-            { id: 'flat-1' },
-            { id: 'shortcut-cover' },
-            { id: 'extra-cover' },
+            driveItem('img-1'),
+            driveItem('flat-1'),
+            driveItem('shortcut-cover'),
+            driveItem('extra-cover'),
           ],
         },
       });
@@ -5541,7 +5664,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       const res = await service.extractFields({
         documentTypeKey: 'submittal-ffe',
         spaceId: 'space-1',
-        context: { items: [{ id: 'pdf-1' }] },
+        context: { items: [driveItem('pdf-1')] },
       });
 
       expect(res.fields).toEqual({
@@ -5588,7 +5711,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
         const res = await service.extractFields({
           documentTypeKey: 'submittal-arch',
-          context: { items: [{ id: 'pdf-bad' }] },
+          context: { items: [driveItem('pdf-bad')] },
         });
 
         expect(res.fields.section).toBe('071200');
@@ -5724,7 +5847,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
         const res = await service.extractFields({
           documentTypeKey: 'submittal-arch',
-          context: { items: [{ id: 'pdf-date' }] },
+          context: { items: [driveItem('pdf-date')] },
         });
         expect(res.fields.date, rawDate).toBe(expected);
       }
@@ -5783,7 +5906,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
         const res = await service.extractFields({
           documentTypeKey: 'submittal-arch',
-          context: { items: [{ id: 'pdf-bad-date' }] },
+          context: { items: [driveItem('pdf-bad-date')] },
         });
         expect(res.fields.date, badDate).toBe('261118');
       }
@@ -5827,7 +5950,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
       const multiRes = await service.extractFields({
         documentTypeKey: 'submittal-arch',
-        context: { items: [{ id: 'unfillable' }, { id: 'stamped' }] },
+        context: { items: [driveItem('unfillable'), driveItem('stamped')] },
       });
       expect(multiRes.fields).toEqual({
         date: '260908',
@@ -5839,8 +5962,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       const urlRes = await service.extractFields({
         documentTypeKey: 'submittal-arch',
         context: {
-          isDriveUrl: true,
-          items: [{ id: 'stamped' }],
+          items: [driveItem('stamped')],
           email: {
             id: 'msg-1',
             date: 'Wed, 18 Nov 2026 10:00:00 -0500',
@@ -5954,7 +6076,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       });
       const widenedRes = await widenedService.extractFields({
         documentTypeKey: 'submittal-arch',
-        context: { items: [{ id: 'f-pad3' }] },
+        context: { items: [driveItem('f-pad3')] },
       });
       expect(widenedRes.fields).toEqual({
         section: '071200',
@@ -5970,7 +6092,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       });
       const strictRes = await strict3Service.extractFields({
         documentTypeKey: 'submittal-arch',
-        context: { items: [{ id: 'f-pad3' }] },
+        context: { items: [driveItem('f-pad3')] },
       });
       expect(strictRes.fields).toEqual({
         section: '071200',
@@ -6047,7 +6169,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
       const res = await service.extractFields({
         documentTypeKey: 'submittal-arch',
-        context: { items: [{ id: 'f-sub' }] },
+        context: { items: [driveItem('f-sub')] },
       });
 
       expect(res.fields).toEqual(expected);
@@ -6081,7 +6203,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       const editedRes = await service.extractFields({
         documentTypeKey: 'submittal-arch',
         existingData: { section: '071200', number: '001' },
-        context: { items: [{ id: 'f-cursor' }] },
+        context: { items: [driveItem('f-cursor')] },
       });
       expect(editedRes.fields).toEqual({
         section: '071200',
@@ -6095,8 +6217,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       const gmailUrlRes = await service.extractFields({
         documentTypeKey: 'submittal-arch',
         context: {
-          isDriveUrl: true,
-          items: [{ id: 'f-cursor' }],
+          items: [driveItem('f-cursor')],
           email: {
             id: 'msg-1',
             subject: '071200-001 Review',
@@ -6136,7 +6257,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
       const res = await service.extractFields({
         documentTypeKey: 'submittal-arch',
-        context: { items: [{ id: 'first' }, { id: 'second' }] },
+        context: { items: [driveItem('first'), driveItem('second')] },
       });
 
       expect(res.fields).toEqual({
@@ -6229,7 +6350,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
         const skipRes = await service.extractFields({
           documentTypeKey: 'submittal-arch',
-          context: { items: [{ id: 'skip-me' }] },
+          context: { items: [driveItem('skip-me')] },
         });
         expect(skipRes.fields.action).toBeUndefined();
         expect(formExtractor.extractFormFields).not.toHaveBeenCalled();
@@ -6251,7 +6372,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       });
       const hitRes = await serviceTrue.extractFields({
         documentTypeKey: 'submittal-arch',
-        context: { items: [{ id: 'submittal-pdf' }] },
+        context: { items: [driveItem('submittal-pdf')] },
       });
       expect(hitRes.fields.action).toBe('NET');
       expect(formExtractorTrue.extractFormFields).toHaveBeenCalledTimes(1);
@@ -6366,7 +6487,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
         // 1. Flat 0-widget doc must be skipped silently WITHOUT evaluating match
         const flatRes = await service.extractFields({
           documentTypeKey: 'submittal-arch',
-          context: { items: [{ id: 'flat-doc' }] },
+          context: { items: [driveItem('flat-doc')] },
         });
         expect(flatRes.fields.action, tc.label).toBeUndefined();
         expect(evalSpy, tc.label).not.toHaveBeenCalled();
@@ -6375,7 +6496,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
         evalSpy.mockClear();
         const formRes = await service.extractFields({
           documentTypeKey: 'submittal-arch',
-          context: { items: [{ id: 'widget-doc' }] },
+          context: { items: [driveItem('widget-doc')] },
         });
         expect(evalSpy, tc.label).toHaveBeenCalledTimes(1);
         const passedContext = evalSpy.mock.calls[0][1];
@@ -6408,13 +6529,13 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
       await blankService.extractFields({
         documentTypeKey: 'submittal-arch',
-        context: { items: [{ id: 'flat-doc' }] },
+        context: { items: [driveItem('flat-doc')] },
       });
       expect(blankEvalSpy).not.toHaveBeenCalled();
 
       await blankService.extractFields({
         documentTypeKey: 'submittal-arch',
-        context: { items: [{ id: 'blank-form' }] },
+        context: { items: [driveItem('blank-form')] },
       });
       expect(blankEvalSpy).toHaveBeenCalledTimes(1);
       expect(blankEvalSpy.mock.calls[0][1].form).toEqual({});
@@ -6465,7 +6586,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
       const res = await service.extractFields({
         documentTypeKey: 'submittal-arch',
-        context: { items: [{ id: 'doc-1' }, { id: 'doc-2' }] },
+        context: { items: [driveItem('doc-1'), driveItem('doc-2')] },
       });
 
       expect(res.fields.action).toBeUndefined();
@@ -6526,7 +6647,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       // 1. Ambiguous bound widget with no other fields populated on doc-1 still breaks out of validItemIds
       const res1 = await service.extractFields({
         documentTypeKey: 'submittal-arch',
-        context: { items: [{ id: 'doc-1' }, { id: 'doc-2' }] },
+        context: { items: [driveItem('doc-1'), driveItem('doc-2')] },
       });
       expect(res1.fields.action).toBeUndefined();
       expect(res1.fields.notes).toBeUndefined();
@@ -6540,7 +6661,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       const res2 = await service.extractFields({
         documentTypeKey: 'submittal-arch',
         existingData: { action: 'REC' },
-        context: { items: [{ id: 'doc-1' }, { id: 'doc-2' }] },
+        context: { items: [driveItem('doc-1'), driveItem('doc-2')] },
       });
       expect(res2.fields.action).toBe('REC');
       expect(res2.fields.notes).toBe('From second doc');
@@ -6558,9 +6679,8 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       const res3 = await service.extractFields({
         documentTypeKey: 'submittal-arch',
         context: {
-          isDriveUrl: true,
           email: { id: 'msg-1', subject: 'Submittal' },
-          items: [{ id: 'doc-1' }, { id: 'doc-2' }],
+          items: [driveItem('doc-1'), driveItem('doc-2')],
         },
       });
       expect(res3.fields.action).toBe('REC');
@@ -6609,7 +6729,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       const res = await service.extractFields({
         documentTypeKey: 'submittal-arch',
         context: {
-          items: [{ id: 'forbidden-pdf' }, { id: 'stamped-cover' }],
+          items: [driveItem('forbidden-pdf'), driveItem('stamped-cover')],
         },
       });
 
@@ -6651,7 +6771,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
       const res = await service.extractFields({
         documentTypeKey: 'submittal-arch',
-        context: { items: [{ id: 'doc-1' }] },
+        context: { items: [driveItem('doc-1')] },
       });
 
       expect(res.fields.action).toBeUndefined();
@@ -6797,7 +6917,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
       const res = await service.extractFields({
         documentTypeKey: 'submittal-ffe',
-        context: { items: [{ id: 'f-ffe' }] },
+        context: { items: [driveItem('f-ffe')] },
       });
 
       expect(res.fields).toEqual(expected);
@@ -6837,7 +6957,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       const res = await service.extractFields({
         documentTypeKey: 'submittal-ffe',
         spaceId: 'proj-dyn-1',
-        context: { items: [{ id: 'f-dyn' }] },
+        context: { items: [driveItem('f-dyn')] },
       });
 
       expect(canonicalOptionsProvider.getCanonicalOptions).toHaveBeenCalledWith(
@@ -6878,7 +6998,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
       const res = await service.extractFields({
         documentTypeKey: 'submittal-ffe',
-        context: { items: [{ id: 'f-vendor' }] },
+        context: { items: [driveItem('f-vendor')] },
       });
 
       expect(res.fields).toEqual({
@@ -6915,7 +7035,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       const editedRes = await service.extractFields({
         documentTypeKey: 'submittal-ffe',
         existingData: { specTag: 'ZZ999', specTitle: 'CUSTOM BENCH' },
-        context: { items: [{ id: 'f-ffe-cursor' }] },
+        context: { items: [driveItem('f-ffe-cursor')] },
       });
       expect(editedRes.fields).toEqual({
         specTag: 'ZZ999',
@@ -6929,8 +7049,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
       const gmailUrlRes = await service.extractFields({
         documentTypeKey: 'submittal-ffe',
         context: {
-          isDriveUrl: true,
-          items: [{ id: 'f-ffe-cursor' }],
+          items: [driveItem('f-ffe-cursor')],
           email: {
             id: 'msg-ffe-1',
             subject: 'CG104 Submittal',
@@ -6993,7 +7112,7 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
 
       const res = await service.extractFields({
         documentTypeKey: 'submittal-arch',
-        context: { items: [{ id: 'f-tz' }] },
+        context: { items: [driveItem('f-tz')] },
       });
       expect(res.fields.date).toBe('261121');
       expect(getWorkspaceTimeZone).not.toHaveBeenCalled();
@@ -7004,10 +7123,10 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
         validItemIds: ['f-tz'],
         request: {
           documentTypeKey: 'submittal-arch',
-          context: { items: [{ id: 'f-tz' }] },
+          context: { items: [driveItem('f-tz')] },
         },
         targetSchema: { fields: [{ key: 'date' }, { key: 'revision' }] },
-        jsonLogicContext: { isDriveUrl: true, items: [{ id: 'f-tz' }], email: null },
+        jsonLogicContext: { items: [driveItem('f-tz')], email: null },
         existingFields,
         parseSchemaRegistry: registry,
         formExtractor,
@@ -7205,13 +7324,167 @@ describe('SourceParserService Pass 1 (inferRouting)', () => {
         documentTypeKey: 'submittal-ffe',
         spaceId: 'space-360',
         context: {
-          items: [{ id: 'drive-file-360', name: 'CG104-A_Carnegie_CutSheet.pdf' }],
+          items: [driveItem('drive-file-360', 'CG104-A_Carnegie_CutSheet.pdf')],
         },
       });
 
       expect(driveRes.fields.vendor).toBe('CARN');
       expect(driveRes.fields.specTag).toBe('CG104');
       expect(driveRes.fields.specTitle).toBe('BED - KING');
+    });
+  });
+
+  describe('Per-item origin Pass 2 extraction & fail-open Drive hydration (Ticket #510)', () => {
+    it('executes gmail and drive extractors in declaration order on mixed-origin context while scoping drive hydration to drive|uploaded', async () => {
+      const mockDrivePort: DriveSourceContextPort = {
+        getItemHierarchy: vi.fn().mockImplementation(async (itemId: string) => ({
+          item: { id: itemId, name: '071200-001_Waterproofing.pdf', mimeType: 'application/pdf' },
+          ancestors: [],
+          driveId: 'proj-1',
+        })),
+      };
+
+      const mockParseSchemaRegistry: ParseSchemaRegistryPort = {
+        initialize: vi.fn(),
+        getTargetSchema: vi.fn().mockResolvedValue({
+          fields: [
+            { key: 'title', label: 'Title', type: 'text' },
+            { key: 'notes', label: 'Notes', type: 'text' },
+          ],
+        }),
+        getParseSchema: vi.fn().mockResolvedValue({
+          extractors: [
+            {
+              source: 'gmail',
+              fields: {
+                title: { from: 'email.subject' },
+              },
+            },
+            {
+              source: 'drive',
+              fields: {
+                title: { from: 'drive.fileName' },
+                notes: { from: 'drive.fileName' },
+              },
+            },
+          ],
+        }),
+      };
+
+      const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort, {
+        parseSchemaRegistry: mockParseSchemaRegistry,
+      });
+
+      const result = await service.extractFields({
+        documentTypeKey: 'submittal-arch',
+        context: {
+          items: [
+            { id: 'att-1', name: 'Attachment.pdf', origin: 'gmail-attachment' },
+            { id: 'email-pdf-1', name: 'Email.pdf', origin: 'email-pdf' },
+            { id: 'up-1', name: '071200-001_Waterproofing.pdf', origin: 'uploaded' },
+          ],
+          email: {
+            id: 'msg-1',
+            subject: 'Email Subject Wins',
+          },
+        },
+      });
+
+      expect(mockDrivePort.getItemHierarchy).toHaveBeenCalledTimes(1);
+      expect(mockDrivePort.getItemHierarchy).toHaveBeenCalledWith('up-1');
+      expect(result.fields).toEqual({
+        title: 'Email Subject Wins',
+        notes: '071200-001_Waterproofing.pdf',
+      });
+    });
+
+    it('scopes getCandidateAttachmentNames and buildJsonLogicContext attachmentNames strictly to gmail-attachment', () => {
+      const ctx = {
+        items: [
+          { id: 'd-1', name: 'DriveOnly.pdf', origin: 'drive' as const },
+          { id: 'u-1', name: 'UploadedOnly.pdf', origin: 'uploaded' as const },
+          { id: 'e-1', name: 'EmailPdf.pdf', origin: 'email-pdf' as const },
+          { id: 'a-1', name: 'RealAttachment.pdf', origin: 'gmail-attachment' as const },
+        ],
+        email: {
+          id: 'msg-1',
+          subject: 'Test',
+          attachments: [{ id: 'a-1', name: 'RealAttachment.pdf' }],
+        },
+      };
+
+      expect(getCandidateAttachmentNames(ctx)).toEqual(['RealAttachment.pdf']);
+      const jlc = buildJsonLogicContext(ctx);
+      expect((jlc.email as { attachmentNames: string[] }).attachmentNames).toEqual([
+        'RealAttachment.pdf',
+      ]);
+      expect('isDriveUrl' in jlc).toBe(false);
+    });
+
+    it('fails open per-item in extractDriveExtractorFields with deduplicated notice and continues to remaining items and email', async () => {
+      const mockDrivePort: DriveSourceContextPort = {
+        getItemHierarchy: vi
+          .fn()
+          .mockRejectedValueOnce(new Error('403 Forbidden'))
+          .mockRejectedValueOnce(new Error('404 Not Found'))
+          .mockResolvedValueOnce({
+            item: { id: 'drive-3', name: 'Readable_Spec.pdf', mimeType: 'application/pdf' },
+            ancestors: [],
+            driveId: 'proj-1',
+          }),
+      };
+
+      const mockParseSchemaRegistry: ParseSchemaRegistryPort = {
+        initialize: vi.fn(),
+        getTargetSchema: vi.fn().mockResolvedValue({
+          fields: [
+            { key: 'title', label: 'Title', type: 'text' },
+            { key: 'subjectCopy', label: 'Subject', type: 'text' },
+          ],
+        }),
+        getParseSchema: vi.fn().mockResolvedValue({
+          extractors: [
+            {
+              source: 'drive',
+              fields: {
+                title: { from: 'drive.fileName' },
+              },
+            },
+            {
+              source: 'gmail',
+              fields: {
+                subjectCopy: { from: 'email.subject' },
+              },
+            },
+          ],
+        }),
+      };
+
+      const service = new SourceParserService(mockDrivePort, mockSpaceConfigPort, {
+        parseSchemaRegistry: mockParseSchemaRegistry,
+      });
+
+      const result = await service.extractFields({
+        documentTypeKey: 'submittal-arch',
+        context: {
+          items: [
+            { id: 'drive-1', name: 'Bad1.pdf', origin: 'drive' },
+            { id: 'drive-2', name: 'Bad2.pdf', origin: 'drive' },
+            { id: 'drive-3', name: 'Readable_Spec.pdf', origin: 'drive' },
+          ],
+          email: {
+            id: 'msg-1',
+            subject: 'Email Fallback Subject',
+          },
+        },
+      });
+
+      expect(mockDrivePort.getItemHierarchy).toHaveBeenCalledTimes(3);
+      expect(result.fields).toEqual({
+        title: 'Readable_Spec.pdf',
+        subjectCopy: 'Email Fallback Subject',
+      });
+      expect(result.statusMessages).toEqual([DRIVE_METADATA_EXTRACT_ERROR_MESSAGE]);
     });
   });
 });

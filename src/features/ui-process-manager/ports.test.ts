@@ -31,6 +31,8 @@ import {
   isInCardAction,
   UiProcessCopyDocumentLogResultSchema,
   type UiProcessCopyDocumentLogResult,
+  UiProcessSourceContextItemSchema,
+  UiProcessSourceContextSchema,
 } from './ports';
 
 describe('UI Process Manager Ports & DTOs', () => {
@@ -482,6 +484,35 @@ describe('UI Process Manager Ports & DTOs', () => {
           folderPath: '1 Admin',
         })
       ).toBe(false);
+    });
+  });
+
+  describe('UiProcessSourceContextItemSchema and UiProcessSourceContextSchema', () => {
+    it('requires origin on UiProcessSourceContextItemSchema and omits isDriveUrl on UiProcessSourceContextSchema', () => {
+      for (const validOrigin of ['drive', 'uploaded', 'gmail-attachment', 'email-pdf'] as const) {
+        expect(
+          Value.Check(UiProcessSourceContextItemSchema, {
+            id: 'item-1',
+            origin: validOrigin,
+          })
+        ).toBe(true);
+      }
+
+      expect(
+        Value.Check(UiProcessSourceContextItemSchema, {
+          id: 'item-1',
+          name: 'MissingOrigin.pdf',
+        })
+      ).toBe(false);
+
+      expect(
+        Value.Check(UiProcessSourceContextItemSchema, {
+          id: 'item-1',
+          origin: 'invalid-origin',
+        })
+      ).toBe(false);
+
+      expect('isDriveUrl' in UiProcessSourceContextSchema.properties).toBe(false);
     });
   });
 });

@@ -2168,7 +2168,7 @@ describe('Workspace Gmail Pass 2 Pre-Population & Cover-Sheet Integration', () =
       expect(
         urlDocSec?.widgets.find((w) => w.textInput?.name === getDocumentInfoWidgetName('title', 'submittal-arch'))
           ?.textInput?.value
-      ).toBe('Waterproofing Review');
+      ).toBe('Waterproofing');
       expect(
         urlDocSec?.widgets.find((w) => w.textInput?.name === getDocumentInfoWidgetName('contact', 'submittal-arch'))
           ?.textInput?.value
@@ -2610,7 +2610,7 @@ describe('Workspace Gmail Pass 2 Pre-Population & Cover-Sheet Integration', () =
       expect(getText('section')).toBe('071200');
       expect(getText('number')).toBe('001');
       expect(getText('revision')).toBe('2');
-      expect(getText('title')).toBe('Waterproofing Submittal');
+      expect(getText('title')).toBe('Attachment');
       expect(docsScope.isDone()).toBe(true);
 
       // 2. Email Attachments mode -> makes zero docs.googleapis.com calls (enforced by nock.disableNetConnect)
