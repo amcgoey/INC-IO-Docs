@@ -16,6 +16,10 @@ export const DeploymentManifestSchema = Type.Object({
     common: Type.Object({
       name: Type.String({ minLength: 1 }),
       logoUrl: Type.String({ minLength: 1, pattern: '^https://' }),
+      openLinkUrlPrefixes: Type.Array(
+        Type.String({ minLength: 1, pattern: '^https://' }),
+        { minItems: 1 }
+      ),
       homepageTrigger: Type.Optional(WorkspaceTriggerSchema),
     }),
     drive: Type.Optional(
@@ -42,6 +46,7 @@ export const DEFAULT_PROD_LOGO_URL =
 export interface GenerateDeploymentManifestOptions {
   templateContent: string;
   serviceUrl: string;
+  pickerUrl: string;
   environment: 'dev' | 'prod';
   addOnName?: string | undefined;
   logoUrl?: string | undefined;
@@ -53,23 +58,29 @@ export interface GenerateDeploymentManifestResult {
   json: string;
 }
 
+function normalizeHttpsUrl(rawUrl: string | undefined, fieldName: string): string {
+  const normalized = (rawUrl?.trim() ?? '').replace(/\/+$/, '');
+  if (!/^https:\/\/\S+/.test(normalized)) {
+    throw new Error(
+      `${fieldName} must be a valid HTTPS URL starting with "https://", received: "${rawUrl}"`
+    );
+  }
+  return normalized;
+}
+
 /**
  * Generates and validates a Google Workspace Add-on deployment manifest from a template string.
  *
- * Normalizes serviceUrl (strips trailing slashes, enforces HTTPS), resolves addOnName based on
- * environment (unless overridden), substitutes {{ADDON_NAME}} and {{BASE_URL}}, fails fast on
- * any unresolved tokens or invalid JSON, and strictly validates against DeploymentManifestSchema.
+ * Normalizes serviceUrl and pickerUrl (strips trailing slashes, enforces HTTPS), resolves addOnName
+ * based on environment (unless overridden), substitutes {{ADDON_NAME}}, {{BASE_URL}}, {{PICKER_URL}},
+ * and {{LOGO_URL}}, fails fast on any unresolved tokens or invalid JSON, and strictly validates
+ * against DeploymentManifestSchema.
  */
 export function generateDeploymentManifest(
   options: GenerateDeploymentManifestOptions
 ): GenerateDeploymentManifestResult {
-  const trimmedServiceUrl = options.serviceUrl?.trim() ?? '';
-  if (!trimmedServiceUrl.startsWith('https://')) {
-    throw new Error(
-      `serviceUrl must be a valid HTTPS URL starting with "https://", received: "${options.serviceUrl}"`
-    );
-  }
-  const normalizedServiceUrl = trimmedServiceUrl.replace(/\/+$/, '');
+  const normalizedServiceUrl = normalizeHttpsUrl(options.serviceUrl, 'serviceUrl');
+  const normalizedPickerUrl = normalizeHttpsUrl(options.pickerUrl, 'pickerUrl');
 
   let effectiveAddOnName = options.addOnName?.trim();
   if (!effectiveAddOnName) {
@@ -102,6 +113,7 @@ export function generateDeploymentManifest(
   const rendered = options.templateContent
     .replaceAll('{{ADDON_NAME}}', effectiveAddOnName)
     .replaceAll('{{BASE_URL}}', normalizedServiceUrl)
+    .replaceAll('{{PICKER_URL}}', normalizedPickerUrl)
     .replaceAll('{{LOGO_URL}}', effectiveLogoUrl);
 
   const unresolvedTokens = rendered.match(/\{\{[^}]+\}\}/g);
