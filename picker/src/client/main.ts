@@ -1,5 +1,5 @@
 import { createPickerApp, type PickerUiAdapter } from './picker-app.js';
-import type { GoogleRuntime } from './types.js';
+import type { GoogleRuntime, HandoffFileEntry } from './types.js';
 
 interface GapiGlobal {
   load(apiName: string, options: { callback: () => void; onerror: () => void }): void;
@@ -73,9 +73,51 @@ function bootstrap(): void {
   const errorMessageEl = getRequiredElement<HTMLParagraphElement>('error-message');
   const retryBtn = getRequiredElement<HTMLButtonElement>('retry-btn');
   const errorCloseBtn = getRequiredElement<HTMLButtonElement>('error-close-btn');
+  const stagingSectionEl = getRequiredElement<HTMLElement>('staging-section');
+  const stagedListEl = getRequiredElement<HTMLUListElement>('staged-list');
+  const addMoreBtn = getRequiredElement<HTMLButtonElement>('add-more-btn');
+  const confirmBtn = getRequiredElement<HTMLButtonElement>('confirm-btn');
   const doneBannerEl = getRequiredElement<HTMLElement>('done-banner');
   const doneCloseBtn = getRequiredElement<HTMLButtonElement>('done-close-btn');
   const launchBtn = getRequiredElement<HTMLButtonElement>('launch-btn');
+
+  function renderStagedItems(items: readonly HandoffFileEntry[]): void {
+    stagedListEl.replaceChildren();
+    for (const item of items) {
+      const li = document.createElement('li');
+      li.className = 'staged-item';
+
+      const meta = document.createElement('div');
+      meta.className = 'staged-item-meta';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'staged-item-name';
+      nameEl.textContent = item.name;
+      nameEl.title = item.name;
+
+      const originEl = document.createElement('span');
+      originEl.className = 'staged-item-origin';
+      originEl.textContent = item.origin === 'uploaded' ? 'Uploaded' : 'Drive';
+
+      meta.append(nameEl, originEl);
+
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'btn btn-ghost staged-item-remove';
+      removeBtn.textContent = 'Remove';
+      removeBtn.setAttribute('aria-label', `Remove ${item.name}`);
+      removeBtn.addEventListener('click', () => {
+        app.onRemoveItemClick(item.id);
+      });
+
+      li.append(meta, removeBtn);
+      stagedListEl.append(li);
+    }
+
+    const hasItems = items.length > 0;
+    stagingSectionEl.hidden = !hasItems;
+    launchBtn.hidden = hasItems;
+  }
 
   const ui: PickerUiAdapter = {
     setHeader(copy) {
@@ -85,6 +127,13 @@ function bootstrap(): void {
     },
     setLaunchEnabled(enabled) {
       launchBtn.disabled = !enabled;
+      addMoreBtn.disabled = !enabled;
+    },
+    setConfirmEnabled(enabled) {
+      confirmBtn.disabled = !enabled;
+    },
+    setStagedItems(items) {
+      renderStagedItems(items);
     },
     setStatus(message) {
       statusEl.textContent = message;
@@ -102,6 +151,7 @@ function bootstrap(): void {
     showDone() {
       doneBannerEl.hidden = false;
       launchBtn.hidden = true;
+      stagingSectionEl.hidden = true;
     },
   };
 
@@ -116,6 +166,10 @@ function bootstrap(): void {
   });
 
   launchBtn.addEventListener('click', () => app.onLaunchClick());
+  addMoreBtn.addEventListener('click', () => app.onLaunchClick());
+  confirmBtn.addEventListener('click', () => {
+    void app.onConfirmClick();
+  });
   retryBtn.addEventListener('click', () => {
     void app.onRetryClick();
   });

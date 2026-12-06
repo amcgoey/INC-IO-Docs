@@ -25,8 +25,18 @@
         </div>
       </section>
 
+      <section id="staging-section" class="staging-section" hidden>
+        <ul id="staged-list" class="staged-list" aria-label="Staged files"></ul>
+        <div class="staging-actions">
+          <button id="add-more-btn" type="button" class="btn btn-secondary">Add More</button>
+          <button id="confirm-btn" type="button" class="btn btn-primary" disabled>
+            Confirm &amp; Close
+          </button>
+        </div>
+      </section>
+
       <section id="done-banner" class="done-banner" hidden>
-        <p>Files saved. You can close this window if it does not close automatically.</p>
+        <p>Selection saved — you may close this window.</p>
         <button id="done-close-btn" type="button" class="btn btn-secondary">Close Window</button>
       </section>
 
