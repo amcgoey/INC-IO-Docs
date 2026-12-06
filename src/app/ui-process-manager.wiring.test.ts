@@ -1532,7 +1532,7 @@ describe('ui-process-manager.wiring (CQRS Loop)', () => {
           SelectDocumentSpaceType: 'projects',
           SelectDocumentSpace: 'Project Alpha',
           SelectDocumentType: 'communication-project',
-          SelectAttachments: ['att-1'],
+          SelectFiles: ['att-1'],
           contact: 'Acme Corp',
         },
       };
@@ -1596,8 +1596,7 @@ describe('ui-process-manager.wiring (CQRS Loop)', () => {
         },
         formData: {
           SelectEmailMessage: 'msg-thread-2',
-          SelectFileSource: 'Email Attachments',
-          SelectAttachments: ['att-2'],
+          SelectFiles: ['att-2'],
           SelectDocumentSpaceType: 'projects',
           SelectDocumentSpace: 'Project Alpha',
           SelectDocumentType: 'communication-project',

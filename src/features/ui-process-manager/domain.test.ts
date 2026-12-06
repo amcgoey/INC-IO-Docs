@@ -9,11 +9,7 @@ import {
   resolveSpaceId,
   evaluateProcessUiState,
   isSelectionKey,
-  parseGoogleDriveUrl,
   SELECT_FILES_KEY,
-  SELECT_FILE_SOURCE_KEY,
-  SELECT_ATTACHMENTS_KEY,
-  INPUT_DRIVE_URL_KEY,
   SAVE_EMAIL_TO_PDF_KEY,
   SELECT_EMAIL_MESSAGE_KEY,
   SELECT_DOCUMENT_LOG_KEY,
@@ -73,33 +69,30 @@ describe('ui-process-manager domain', () => {
     it('parameterizes extraction using a custom keyName', () => {
       expect(
         extractSelectFilesSet(
-          { [SELECT_ATTACHMENTS_KEY]: ' att-1 ' },
-          SELECT_ATTACHMENTS_KEY
+          { CustomFiles: ' att-1 ' },
+          'CustomFiles'
         )
       ).toEqual(new Set(['att-1']));
 
       expect(
         extractSelectFilesSet(
-          { [SELECT_ATTACHMENTS_KEY]: [' att-1 ', 'att-2', '', '   '] },
-          SELECT_ATTACHMENTS_KEY
+          { CustomFiles: [' att-1 ', 'att-2', '', '   '] },
+          'CustomFiles'
         )
       ).toEqual(new Set(['att-1', 'att-2']));
 
       expect(
         extractSelectFilesSet(
           { SelectFiles: 'file-1' },
-          SELECT_ATTACHMENTS_KEY
+          'CustomFiles'
         )
       ).toEqual(new Set());
     });
   });
 
   describe('isSelectionKey and EPHEMERAL_UI_SELECTION_KEYS', () => {
-    it('defines EPHEMERAL_UI_SELECTION_KEYS containing all seven ephemeral selection keys', () => {
+    it('defines EPHEMERAL_UI_SELECTION_KEYS containing all four ephemeral selection keys', () => {
       expect(SELECT_FILES_KEY).toBe('SelectFiles');
-      expect(SELECT_FILE_SOURCE_KEY).toBe('SelectFileSource');
-      expect(SELECT_ATTACHMENTS_KEY).toBe('SelectAttachments');
-      expect(INPUT_DRIVE_URL_KEY).toBe('InputDriveURL');
       expect(SAVE_EMAIL_TO_PDF_KEY).toBe('SaveEmailToPdf');
       expect(SELECT_EMAIL_MESSAGE_KEY).toBe('SelectEmailMessage');
       expect(SELECT_DOCUMENT_LOG_KEY).toBe('SelectDocumentLog');
@@ -107,9 +100,6 @@ describe('ui-process-manager domain', () => {
       expect(EPHEMERAL_UI_SELECTION_KEYS).toEqual(
         new Set([
           'SelectFiles',
-          'SelectFileSource',
-          'SelectAttachments',
-          'InputDriveURL',
           'SaveEmailToPdf',
           'SelectEmailMessage',
           'SelectDocumentLog',
@@ -119,9 +109,6 @@ describe('ui-process-manager domain', () => {
 
     it('returns true for all EPHEMERAL_UI_SELECTION_KEYS and any key starting with SELECTION_KEY_PREFIX', () => {
       expect(isSelectionKey('SelectFiles')).toBe(true);
-      expect(isSelectionKey('SelectFileSource')).toBe(true);
-      expect(isSelectionKey('SelectAttachments')).toBe(true);
-      expect(isSelectionKey('InputDriveURL')).toBe(true);
       expect(isSelectionKey('SaveEmailToPdf')).toBe(true);
       expect(isSelectionKey('SelectEmailMessage')).toBe(true);
       expect(isSelectionKey('SelectDocumentLog')).toBe(true);
@@ -139,15 +126,12 @@ describe('ui-process-manager domain', () => {
   });
 
   describe('extractDocumentData', () => {
-    it('extracts only non-SelectDocument keys from formData and strips all seven ephemeral keys', () => {
+    it('extracts only non-SelectDocument keys from formData and strips all four ephemeral keys', () => {
       const formData = {
         SelectDocumentSpaceType: 'projects',
         SelectDocumentSpace: 'Project Alpha',
         SelectDocumentType: 'communication-project',
         SelectFiles: ['file-1', 'file-2'],
-        SelectFileSource: 'DRIVE',
-        SelectAttachments: ['att-1', 'att-2'],
-        InputDriveURL: 'https://drive.google.com/open?id=123',
         SaveEmailToPdf: true,
         SelectEmailMessage: 'msg-123',
         SelectDocumentLog: 'log-sheet-123',
@@ -167,9 +151,6 @@ describe('ui-process-manager domain', () => {
       expect(result).not.toHaveProperty('SelectDocumentSpace');
       expect(result).not.toHaveProperty('SelectDocumentType');
       expect(result).not.toHaveProperty('SelectFiles');
-      expect(result).not.toHaveProperty('SelectFileSource');
-      expect(result).not.toHaveProperty('SelectAttachments');
-      expect(result).not.toHaveProperty('InputDriveURL');
       expect(result).not.toHaveProperty('SaveEmailToPdf');
       expect(result).not.toHaveProperty('SelectEmailMessage');
       expect(result).not.toHaveProperty('SelectDocumentLog');
@@ -198,278 +179,6 @@ describe('ui-process-manager domain', () => {
         'proposalTitle_communication-proposal': 'Proposal A',
       });
       expect(result).not.toHaveProperty('SelectDocumentSpace');
-    });
-  });
-
-  describe('parseGoogleDriveUrl', () => {
-    describe('standard Drive files', () => {
-      it('parses standard https://drive.google.com/file/d/<id>/view URL', () => {
-        const result = parseGoogleDriveUrl(
-          'https://drive.google.com/file/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/view?usp=sharing'
-        );
-        expect(result).toEqual({
-          id: '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms',
-          resourceType: 'file',
-        });
-      });
-
-      it('parses standard https://drive.google.com/d/<id> URL', () => {
-        const result = parseGoogleDriveUrl(
-          'https://drive.google.com/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms'
-        );
-        expect(result).toEqual({
-          id: '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms',
-          resourceType: 'file',
-        });
-      });
-
-      it('parses standard https://drive.google.com/file/d/<id> without trailing subpath', () => {
-        const result = parseGoogleDriveUrl(
-          'https://drive.google.com/file/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms'
-        );
-        expect(result).toEqual({
-          id: '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms',
-          resourceType: 'file',
-        });
-      });
-
-      it('parses multi-account /file/u/1/d/<id> URLs', () => {
-        const result = parseGoogleDriveUrl(
-          'https://drive.google.com/file/u/1/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/view'
-        );
-        expect(result).toEqual({
-          id: '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms',
-          resourceType: 'file',
-        });
-      });
-
-      it('parses multi-account /u/2/file/d/<id> URLs', () => {
-        const result = parseGoogleDriveUrl(
-          'https://drive.google.com/u/2/file/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/view'
-        );
-        expect(result).toEqual({
-          id: '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms',
-          resourceType: 'file',
-        });
-      });
-
-      it('parses http: protocol URLs', () => {
-        const result = parseGoogleDriveUrl(
-          'http://drive.google.com/file/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms'
-        );
-        expect(result).toEqual({
-          id: '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms',
-          resourceType: 'file',
-        });
-      });
-
-      it('trims leading/trailing whitespace, tabs, and newlines', () => {
-        const result = parseGoogleDriveUrl(
-          '\n  \t https://drive.google.com/file/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms/view?usp=sharing \r\n  '
-        );
-        expect(result).toEqual({
-          id: '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms',
-          resourceType: 'file',
-        });
-      });
-
-      it('strips query parameters and hash fragments', () => {
-        const result = parseGoogleDriveUrl(
-          'https://drive.google.com/file/d/file_123-abc/view?usp=drivesdk&authuser=0#heading=h.xyz'
-        );
-        expect(result).toEqual({
-          id: 'file_123-abc',
-          resourceType: 'file',
-        });
-      });
-    });
-
-    describe('standard Drive folders', () => {
-      it('parses standard https://drive.google.com/drive/folders/<id>', () => {
-        const result = parseGoogleDriveUrl(
-          'https://drive.google.com/drive/folders/1ABC_xyz-789'
-        );
-        expect(result).toEqual({
-          id: '1ABC_xyz-789',
-          resourceType: 'folder',
-        });
-      });
-
-      it('parses multi-account /drive/u/0/folders/<id>', () => {
-        const result = parseGoogleDriveUrl(
-          'https://drive.google.com/drive/u/0/folders/1ABC_xyz-789'
-        );
-        expect(result).toEqual({
-          id: '1ABC_xyz-789',
-          resourceType: 'folder',
-        });
-      });
-
-      it('parses multi-account /u/1/folders/<id>', () => {
-        const result = parseGoogleDriveUrl(
-          'https://drive.google.com/u/1/folders/1ABC_xyz-789'
-        );
-        expect(result).toEqual({
-          id: '1ABC_xyz-789',
-          resourceType: 'folder',
-        });
-      });
-
-      it('parses bare /folders/<id>', () => {
-        const result = parseGoogleDriveUrl(
-          'https://drive.google.com/folders/1ABC_xyz-789'
-        );
-        expect(result).toEqual({
-          id: '1ABC_xyz-789',
-          resourceType: 'folder',
-        });
-      });
-
-      it('parses folder URL with query params and hash fragments', () => {
-        const result = parseGoogleDriveUrl(
-          'https://drive.google.com/drive/u/1/folders/1ABC_xyz-789?usp=drive_link&resourcekey=0-xyz#my-anchor'
-        );
-        expect(result).toEqual({
-          id: '1ABC_xyz-789',
-          resourceType: 'folder',
-        });
-      });
-    });
-
-    describe('Drive open links', () => {
-      it('parses https://drive.google.com/open?id=<id>', () => {
-        const result = parseGoogleDriveUrl(
-          'https://drive.google.com/open?id=1open_file-ID'
-        );
-        expect(result).toEqual({
-          id: '1open_file-ID',
-          resourceType: 'file',
-        });
-      });
-
-      it('parses open?id= with multiple query parameters in any order', () => {
-        const result = parseGoogleDriveUrl(
-          'https://drive.google.com/open?usp=sharing&id=1open_file-ID&authuser=0'
-        );
-        expect(result).toEqual({
-          id: '1open_file-ID',
-          resourceType: 'file',
-        });
-      });
-
-      it('parses open?id= with multi-account /u/1/open?id=<id>', () => {
-        const result = parseGoogleDriveUrl(
-          'https://drive.google.com/u/1/open?id=1open_file-ID'
-        );
-        expect(result).toEqual({
-          id: '1open_file-ID',
-          resourceType: 'file',
-        });
-      });
-    });
-
-    describe('Google Workspace Collaborative Docs', () => {
-      it('parses Google Docs https://docs.google.com/document/d/<id>/edit', () => {
-        const result = parseGoogleDriveUrl(
-          'https://docs.google.com/document/d/1doc_ID-123/edit?tab=t.0#heading=h.1'
-        );
-        expect(result).toEqual({
-          id: '1doc_ID-123',
-          resourceType: 'file',
-        });
-      });
-
-      it('parses Google Docs with multi-account /u/1/document/d/<id>/edit', () => {
-        const result = parseGoogleDriveUrl(
-          'https://docs.google.com/u/1/document/d/1doc_ID-123/edit'
-        );
-        expect(result).toEqual({
-          id: '1doc_ID-123',
-          resourceType: 'file',
-        });
-      });
-
-      it('parses Google Docs with multi-account /document/u/1/d/<id>/edit', () => {
-        const result = parseGoogleDriveUrl(
-          'https://docs.google.com/document/u/1/d/1doc_ID-123/edit'
-        );
-        expect(result).toEqual({
-          id: '1doc_ID-123',
-          resourceType: 'file',
-        });
-      });
-
-      it('parses Google Sheets https://docs.google.com/spreadsheets/d/<id>/edit#gid=0', () => {
-        const result = parseGoogleDriveUrl(
-          'https://docs.google.com/spreadsheets/d/1sheet_ID-456/edit#gid=0'
-        );
-        expect(result).toEqual({
-          id: '1sheet_ID-456',
-          resourceType: 'file',
-        });
-      });
-
-      it('parses Google Slides https://docs.google.com/presentation/d/<id>/edit#slide=id.p', () => {
-        const result = parseGoogleDriveUrl(
-          'https://docs.google.com/presentation/d/1pres_ID-789/edit#slide=id.p'
-        );
-        expect(result).toEqual({
-          id: '1pres_ID-789',
-          resourceType: 'file',
-        });
-      });
-
-      it('parses Google Forms https://docs.google.com/forms/d/1form_ID-000/viewform', () => {
-        const result = parseGoogleDriveUrl(
-          'https://docs.google.com/forms/d/1form_ID-000/viewform'
-        );
-        expect(result).toEqual({
-          id: '1form_ID-000',
-          resourceType: 'file',
-        });
-      });
-    });
-
-    describe('invalid URLs / rejection cases', () => {
-      it('returns undefined for empty strings or blank whitespace', () => {
-        expect(parseGoogleDriveUrl('')).toBeUndefined();
-        expect(parseGoogleDriveUrl('   \t\n  ')).toBeUndefined();
-      });
-
-      it('returns undefined for non-URL strings or missing protocol', () => {
-        expect(parseGoogleDriveUrl('not a url')).toBeUndefined();
-        expect(parseGoogleDriveUrl('drive.google.com/file/d/123')).toBeUndefined();
-      });
-
-      it('returns undefined for unsupported protocols', () => {
-        expect(parseGoogleDriveUrl('ftp://drive.google.com/file/d/123')).toBeUndefined();
-        expect(parseGoogleDriveUrl('file:///drive.google.com/file/d/123')).toBeUndefined();
-        expect(parseGoogleDriveUrl('javascript:alert(1)')).toBeUndefined();
-      });
-
-      it('returns undefined for external or lookalike hostnames', () => {
-        expect(parseGoogleDriveUrl('https://dropbox.com/s/123/file.pdf')).toBeUndefined();
-        expect(parseGoogleDriveUrl('https://onedrive.live.com/?id=123')).toBeUndefined();
-        expect(parseGoogleDriveUrl('https://drive.google.com.attacker.com/file/d/123')).toBeUndefined();
-        expect(parseGoogleDriveUrl('https://notdrive.google.com/file/d/123')).toBeUndefined();
-      });
-
-      it('returns undefined for Google Drive home/navigation URLs without resource ID', () => {
-        expect(parseGoogleDriveUrl('https://drive.google.com/')).toBeUndefined();
-        expect(parseGoogleDriveUrl('https://drive.google.com/drive/my-drive')).toBeUndefined();
-        expect(parseGoogleDriveUrl('https://drive.google.com/drive/starred')).toBeUndefined();
-        expect(parseGoogleDriveUrl('https://drive.google.com/drive/trash')).toBeUndefined();
-      });
-
-      it('returns undefined when ID segment is missing or empty', () => {
-        expect(parseGoogleDriveUrl('https://drive.google.com/file/d/')).toBeUndefined();
-        expect(parseGoogleDriveUrl('https://drive.google.com/drive/folders/')).toBeUndefined();
-        expect(parseGoogleDriveUrl('https://drive.google.com/open?id=')).toBeUndefined();
-      });
-
-      it('returns undefined when ID contains invalid characters', () => {
-        expect(parseGoogleDriveUrl('https://drive.google.com/file/d/invalid!id@test')).toBeUndefined();
-      });
     });
   });
 
@@ -1994,7 +1703,6 @@ describe('ui-process-manager domain', () => {
             'onSpaceTypeChange',
             'onDocumentTypeChange',
             'onFormChange',
-            'onFileSourceChange',
             'onEmailMessageChange',
             'copyDocumentLog',
             'processDocument',
@@ -2228,12 +1936,10 @@ describe('ui-process-manager domain', () => {
                 { text: 'Submittal.pdf', value: 'att-1', selected: true },
                 { text: 'Specs.pdf', value: 'att-2', selected: true },
               ]);
-              expect(state.formData[SELECT_FILE_SOURCE_KEY]).toBe('Email Attachments');
-              expect(state.formData[INPUT_DRIVE_URL_KEY]).toBe('');
               expect(state.formData[SAVE_EMAIL_TO_PDF_KEY]).toBe(false);
             });
 
-            it('keeps Drive files and Gmail attachments selected: false when isResetOrInitial is false and SelectFiles/SelectAttachments are omitted', () => {
+            it('keeps Drive files and Gmail attachments selected: false when isResetOrInitial is false and SelectFiles is omitted', () => {
               const driveInput: ProcessUiStateInput = {
                 context: {
                   selectedItems: sampleSelectedItems,
@@ -2254,9 +1960,7 @@ describe('ui-process-manager domain', () => {
                 context: {
                   hostApp: 'GMAIL',
                   gmail: { messageId: 'msg-1' },
-                  formData: {
-                    [SELECT_FILE_SOURCE_KEY]: 'Email Attachments',
-                  },
+                  formData: {},
                 },
                 isResetOrInitial: false,
                 spaceTypes: sampleSpaceTypes,
@@ -2322,21 +2026,24 @@ describe('ui-process-manager domain', () => {
           expect(state.viewId).toBe(DRIVE_WORKSPACE_ADDON_VIEW_ID);
         });
 
-        it('routes to GMAIL_WORKSPACE_ADDON_VIEW_ID when hostApp is GMAIL (case-insensitive)', () => {
+        it('routes to DRIVE_WORKSPACE_ADDON_VIEW_ID on Gmail Homepage (hostApp is GMAIL without gmail.messageId) and omits SaveEmailToPdf', () => {
           const upperInput: ProcessUiStateInput = {
             context: { hostApp: 'GMAIL' },
             spaceTypes: sampleSpaceTypes,
             spaces: [],
           };
-          expect(evaluateProcessUiState(upperInput).viewId).toBe(GMAIL_WORKSPACE_ADDON_VIEW_ID);
+          const upperState = evaluateProcessUiState(upperInput);
+          expect(upperState.viewId).toBe(DRIVE_WORKSPACE_ADDON_VIEW_ID);
+          expect(upperState.formData[SAVE_EMAIL_TO_PDF_KEY]).toBeUndefined();
 
           const lowerInput: ProcessUiStateInput = {
             context: { hostApp: 'gmail' },
             spaceTypes: sampleSpaceTypes,
             spaces: [],
           };
-          expect(evaluateProcessUiState(lowerInput).viewId).toBe(GMAIL_WORKSPACE_ADDON_VIEW_ID);
-          expect(evaluateProcessUiState(lowerInput).viewId).toBe('gmail-document-process-card');
+          const lowerState = evaluateProcessUiState(lowerInput);
+          expect(lowerState.viewId).toBe(DRIVE_WORKSPACE_ADDON_VIEW_ID);
+          expect(lowerState.formData[SAVE_EMAIL_TO_PDF_KEY]).toBeUndefined();
         });
 
         it('routes to GMAIL_WORKSPACE_ADDON_VIEW_ID when context.gmail.messageId is present even without hostApp', () => {
@@ -2351,22 +2058,24 @@ describe('ui-process-manager domain', () => {
           };
           const state = evaluateProcessUiState(input);
           expect(state.viewId).toBe(GMAIL_WORKSPACE_ADDON_VIEW_ID);
+          expect(state.formData[SAVE_EMAIL_TO_PDF_KEY]).toBe(false);
         });
 
-        describe('Gmail attachment selection & SelectAttachments state persistence (Ticket #195)', () => {
+        describe('Gmail attachment selection & SelectFiles state persistence', () => {
           const sampleAttachments = [
             { id: 'att-1', title: 'Invoice.pdf', mimeType: 'application/pdf' },
             { id: 'att-2', title: 'Specs.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
             { id: 'att-3', title: 'Receipt.png', mimeType: 'image/png' },
           ];
 
-          it('resolves selectionState.files using SELECT_ATTACHMENTS_KEY', () => {
+          it('resolves selectionState.files using SELECT_FILES_KEY', () => {
             const input: ProcessUiStateInput = {
               context: {
                 hostApp: 'GMAIL',
+                gmail: { messageId: 'msg-1' },
                 selectedItems: sampleAttachments,
                 formData: {
-                  SelectAttachments: ['att-1', 'att-3'],
+                  SelectFiles: ['att-1', 'att-3'],
                 },
               },
               spaceTypes: sampleSpaceTypes,
@@ -2385,6 +2094,7 @@ describe('ui-process-manager domain', () => {
             const input: ProcessUiStateInput = {
               context: {
                 hostApp: 'GMAIL',
+                gmail: { messageId: 'msg-1' },
                 selectedItems: sampleAttachments,
                 formData: {},
               },
@@ -2405,9 +2115,10 @@ describe('ui-process-manager domain', () => {
               context: {
                 actionName: 'refresh',
                 hostApp: 'GMAIL',
+                gmail: { messageId: 'msg-1' },
                 selectedItems: sampleAttachments,
                 formData: {
-                  SelectAttachments: ['att-2'],
+                  SelectFiles: ['att-2'],
                 },
               },
               spaceTypes: sampleSpaceTypes,
@@ -2427,7 +2138,6 @@ describe('ui-process-manager domain', () => {
               'onFormChange',
               'onSpaceTypeChange',
               'onDocumentTypeChange',
-              'onFileSourceChange',
               'copyDocumentLog',
             ];
 
@@ -2436,9 +2146,10 @@ describe('ui-process-manager domain', () => {
                 context: {
                   actionName: action,
                   hostApp: 'GMAIL',
+                  gmail: { messageId: 'msg-1' },
                   selectedItems: sampleAttachments,
                   formData: {
-                    SelectAttachments: ['att-2'],
+                    SelectFiles: ['att-2'],
                   },
                 },
                 spaceTypes: sampleSpaceTypes,
@@ -2454,14 +2165,15 @@ describe('ui-process-manager domain', () => {
             }
           });
 
-          it('persists empty selection when user unchecks all attachments in SelectAttachments', () => {
+          it('persists empty selection when user unchecks all attachments in SelectFiles', () => {
             const input: ProcessUiStateInput = {
               context: {
                 actionName: 'onFormChange',
                 hostApp: 'GMAIL',
+                gmail: { messageId: 'msg-1' },
                 selectedItems: sampleAttachments,
                 formData: {
-                  SelectAttachments: [],
+                  SelectFiles: [],
                 },
               },
               spaceTypes: sampleSpaceTypes,
@@ -2480,6 +2192,7 @@ describe('ui-process-manager domain', () => {
             const stateEmpty = evaluateProcessUiState({
               context: {
                 hostApp: 'GMAIL',
+                gmail: { messageId: 'msg-1' },
                 selectedItems: [],
               },
               spaceTypes: sampleSpaceTypes,
@@ -2490,42 +2203,21 @@ describe('ui-process-manager domain', () => {
             const stateUndefined = evaluateProcessUiState({
               context: {
                 hostApp: 'GMAIL',
+                gmail: { messageId: 'msg-1' },
               },
               spaceTypes: sampleSpaceTypes,
               spaces: [],
             });
             expect(stateUndefined.selectionState.files).toEqual([]);
           });
-
-          it('ensures Drive context continues using SELECT_FILES_KEY unchanged', () => {
-            const input: ProcessUiStateInput = {
-              context: {
-                actionName: 'onFormChange',
-                hostApp: 'DRIVE',
-                selectedItems: sampleAttachments,
-                formData: {
-                  SelectFiles: ['att-2'],
-                  SelectAttachments: ['att-1', 'att-3'],
-                },
-              },
-              spaceTypes: sampleSpaceTypes,
-              spaces: [],
-            };
-
-            const state = evaluateProcessUiState(input);
-            expect(state.selectionState.files).toEqual([
-              { text: 'Invoice.pdf', value: 'att-1', selected: false },
-              { text: 'Specs.docx', value: 'att-2', selected: true },
-              { text: 'Receipt.png', value: 'att-3', selected: false },
-            ]);
-          });
         });
 
-        describe('SaveEmailToPdf toggle in Gmail context', () => {
+        describe('SaveEmailToPdf toggle in Gmail contextual context', () => {
           it('defaults SaveEmailToPdf to false on initial load (initial trigger)', () => {
             const input: ProcessUiStateInput = {
               context: {
                 hostApp: 'GMAIL',
+                gmail: { messageId: 'msg-1' },
                 selectedItems: [{ id: 'att-1', title: 'test.pdf' }],
               },
               spaceTypes: sampleSpaceTypes,
@@ -2540,10 +2232,11 @@ describe('ui-process-manager domain', () => {
             const input: ProcessUiStateInput = {
               context: {
                 hostApp: 'GMAIL',
+                gmail: { messageId: 'msg-1' },
                 actionName: 'refresh',
                 formData: {
                   [SAVE_EMAIL_TO_PDF_KEY]: true,
-                  SelectAttachments: ['att-1'],
+                  SelectFiles: ['att-1'],
                 },
               },
               spaceTypes: sampleSpaceTypes,
@@ -2558,6 +2251,7 @@ describe('ui-process-manager domain', () => {
             const inputBool: ProcessUiStateInput = {
               context: {
                 hostApp: 'GMAIL',
+                gmail: { messageId: 'msg-1' },
                 actionName: 'onFormChange',
                 formData: {
                   [SAVE_EMAIL_TO_PDF_KEY]: true,
@@ -2571,6 +2265,7 @@ describe('ui-process-manager domain', () => {
             const inputString: ProcessUiStateInput = {
               context: {
                 hostApp: 'GMAIL',
+                gmail: { messageId: 'msg-1' },
                 actionName: 'onDocumentTypeChange',
                 formData: {
                   [SAVE_EMAIL_TO_PDF_KEY]: 'true',
@@ -2584,6 +2279,7 @@ describe('ui-process-manager domain', () => {
             const inputArray: ProcessUiStateInput = {
               context: {
                 hostApp: 'GMAIL',
+                gmail: { messageId: 'msg-1' },
                 actionName: 'onFormChange',
                 formData: {
                   [SAVE_EMAIL_TO_PDF_KEY]: ['true'],
@@ -2599,6 +2295,7 @@ describe('ui-process-manager domain', () => {
             const inputAbsent: ProcessUiStateInput = {
               context: {
                 hostApp: 'GMAIL',
+                gmail: { messageId: 'msg-1' },
                 actionName: 'onFormChange',
                 formData: {
                   otherField: 'val',
@@ -2612,6 +2309,7 @@ describe('ui-process-manager domain', () => {
             const inputFalse: ProcessUiStateInput = {
               context: {
                 hostApp: 'GMAIL',
+                gmail: { messageId: 'msg-1' },
                 actionName: 'onFormChange',
                 formData: {
                   [SAVE_EMAIL_TO_PDF_KEY]: false,
@@ -2623,7 +2321,7 @@ describe('ui-process-manager domain', () => {
             expect(evaluateProcessUiState(inputFalse).formData[SAVE_EMAIL_TO_PDF_KEY]).toBe(false);
           });
 
-          it('does not evaluate SaveEmailToPdf when not in Gmail context (e.g. Drive)', () => {
+          it('does not evaluate SaveEmailToPdf when not in Gmail contextual context (e.g. Drive or Gmail Homepage)', () => {
             const inputDrive: ProcessUiStateInput = {
               context: {
                 hostApp: 'DRIVE',
@@ -2632,334 +2330,15 @@ describe('ui-process-manager domain', () => {
               spaces: [],
             };
             expect(evaluateProcessUiState(inputDrive).formData[SAVE_EMAIL_TO_PDF_KEY]).toBeUndefined();
-          });
-        });
 
-        describe('SelectFileSource, onFileSourceChange and stateless parameter retention', () => {
-          const sampleAttachments = [
-            { id: 'att-1', title: 'Invoice.pdf' },
-            { id: 'att-2', title: 'Statement.pdf' },
-            { id: 'att-3', title: 'Summary.pdf' },
-          ];
-
-          it('populates fileSources in Gmail context with Email Attachments selected by default', () => {
-            const input: ProcessUiStateInput = {
+            const inputGmailHome: ProcessUiStateInput = {
               context: {
                 hostApp: 'GMAIL',
-                selectedItems: sampleAttachments,
               },
               spaceTypes: sampleSpaceTypes,
               spaces: [],
             };
-
-            const state = evaluateProcessUiState(input);
-            expect(state.selectionState.fileSources).toEqual([
-              { text: 'Email Attachments', value: 'Email Attachments', selected: true },
-              { text: 'Google Drive URL', value: 'Google Drive URL', selected: false },
-            ]);
-            expect(state.formData[SELECT_FILE_SOURCE_KEY]).toBe('Email Attachments');
-            expect(state.formData[INPUT_DRIVE_URL_KEY]).toBe('');
-          });
-
-          it('treats onFileSourceChange as an in-card action and sets isUpdateCard = true', () => {
-            const input: ProcessUiStateInput = {
-              context: {
-                hostApp: 'GMAIL',
-                actionName: 'onFileSourceChange',
-                selectedItems: sampleAttachments,
-                formData: {
-                  [SELECT_FILE_SOURCE_KEY]: 'Google Drive URL',
-                },
-              },
-              spaceTypes: sampleSpaceTypes,
-              spaces: [],
-            };
-
-            const state = evaluateProcessUiState(input);
-            expect(state.isUpdateCard).toBe(true);
-            expect(state.formData[SELECT_FILE_SOURCE_KEY]).toBe('Google Drive URL');
-            expect(state.selectionState.fileSources).toEqual([
-              { text: 'Email Attachments', value: 'Email Attachments', selected: false },
-              { text: 'Google Drive URL', value: 'Google Drive URL', selected: true },
-            ]);
-          });
-
-          it('restores Drive URL from context.parameters.previousDriveUrl when context.formData.InputDriveURL is undefined', () => {
-            const input: ProcessUiStateInput = {
-              context: {
-                hostApp: 'GMAIL',
-                actionName: 'onFileSourceChange',
-                selectedItems: sampleAttachments,
-                formData: {
-                  [SELECT_FILE_SOURCE_KEY]: 'Google Drive URL',
-                },
-                parameters: {
-                  previousDriveUrl: 'https://drive.google.com/folder/abc',
-                },
-              },
-              spaceTypes: sampleSpaceTypes,
-              spaces: [],
-            };
-
-            const state = evaluateProcessUiState(input);
-            expect(state.formData[INPUT_DRIVE_URL_KEY]).toBe('https://drive.google.com/folder/abc');
-          });
-
-          it('prefers context.formData.InputDriveURL over context.parameters.previousDriveUrl when present', () => {
-            const input: ProcessUiStateInput = {
-              context: {
-                hostApp: 'GMAIL',
-                actionName: 'onFormChange',
-                selectedItems: sampleAttachments,
-                formData: {
-                  [SELECT_FILE_SOURCE_KEY]: 'Google Drive URL',
-                  [INPUT_DRIVE_URL_KEY]: ' https://drive.google.com/folder/new ',
-                },
-                parameters: {
-                  previousDriveUrl: 'https://drive.google.com/folder/old',
-                },
-              },
-              spaceTypes: sampleSpaceTypes,
-              spaces: [],
-            };
-
-            const state = evaluateProcessUiState(input);
-            expect(state.formData[INPUT_DRIVE_URL_KEY]).toBe('https://drive.google.com/folder/new');
-          });
-
-          it('restores attachment selections from context.parameters.previousAttachments when formData.SelectAttachments is undefined', () => {
-            const input: ProcessUiStateInput = {
-              context: {
-                hostApp: 'GMAIL',
-                actionName: 'onFileSourceChange',
-                selectedItems: sampleAttachments,
-                formData: {
-                  [SELECT_FILE_SOURCE_KEY]: 'Email Attachments',
-                },
-                parameters: {
-                  previousAttachments: JSON.stringify(['att-2', 'att-3']),
-                },
-              },
-              spaceTypes: sampleSpaceTypes,
-              spaces: [],
-            };
-
-            const state = evaluateProcessUiState(input);
-            expect(state.selectionState.files).toEqual([
-              { text: 'Invoice.pdf', value: 'att-1', selected: false },
-              { text: 'Statement.pdf', value: 'att-2', selected: true },
-              { text: 'Summary.pdf', value: 'att-3', selected: true },
-            ]);
-          });
-
-          it('prefers context.formData.SelectAttachments when defined even if parameters.previousAttachments exists', () => {
-            const input: ProcessUiStateInput = {
-              context: {
-                hostApp: 'GMAIL',
-                actionName: 'onFormChange',
-                selectedItems: sampleAttachments,
-                formData: {
-                  [SELECT_FILE_SOURCE_KEY]: 'Email Attachments',
-                  [SELECT_ATTACHMENTS_KEY]: ['att-1'],
-                },
-                parameters: {
-                  previousAttachments: JSON.stringify(['att-2']),
-                },
-              },
-              spaceTypes: sampleSpaceTypes,
-              spaces: [],
-            };
-
-            const state = evaluateProcessUiState(input);
-            expect(state.selectionState.files).toEqual([
-              { text: 'Invoice.pdf', value: 'att-1', selected: true },
-              { text: 'Statement.pdf', value: 'att-2', selected: false },
-              { text: 'Summary.pdf', value: 'att-3', selected: false },
-            ]);
-          });
-
-          it('evaluates absent SelectAttachments key as intentional zero-selection in Email Attachments mode on in-card action even if previousAttachments exists', () => {
-            const input: ProcessUiStateInput = {
-              context: {
-                hostApp: 'GMAIL',
-                actionName: 'onDocumentTypeChange',
-                selectedItems: sampleAttachments,
-                formData: {
-                  [SELECT_FILE_SOURCE_KEY]: 'Email Attachments',
-                  // SelectAttachments is absent (user unchecked all attachments)
-                },
-                parameters: {
-                  previousAttachments: JSON.stringify(['att-1', 'att-2']),
-                },
-              },
-              spaceTypes: sampleSpaceTypes,
-              spaces: [],
-            };
-
-            const state = evaluateProcessUiState(input);
-            expect(state.selectionState.files).toEqual([
-              { text: 'Invoice.pdf', value: 'att-1', selected: false },
-              { text: 'Statement.pdf', value: 'att-2', selected: false },
-              { text: 'Summary.pdf', value: 'att-3', selected: false },
-            ]);
-          });
-
-          it('restores attachment selections from previousAttachments in Google Drive URL mode across intermediate in-card actions', () => {
-            const input: ProcessUiStateInput = {
-              context: {
-                hostApp: 'GMAIL',
-                actionName: 'onSpaceTypeChange',
-                selectedItems: sampleAttachments,
-                formData: {
-                  [SELECT_FILE_SOURCE_KEY]: 'Google Drive URL',
-                  // SelectAttachments is hidden in Google Drive URL mode
-                },
-                parameters: {
-                  previousAttachments: JSON.stringify(['att-1', 'att-3']),
-                  previousDriveUrl: 'https://drive.google.com/test-doc',
-                },
-              },
-              spaceTypes: sampleSpaceTypes,
-              spaces: [],
-            };
-
-            const state = evaluateProcessUiState(input);
-            expect(state.selectionState.files).toEqual([
-              { text: 'Invoice.pdf', value: 'att-1', selected: true },
-              { text: 'Statement.pdf', value: 'att-2', selected: false },
-              { text: 'Summary.pdf', value: 'att-3', selected: true },
-            ]);
-            expect(state.formData[INPUT_DRIVE_URL_KEY]).toBe('https://drive.google.com/test-doc');
-          });
-
-          it('restores attachment selections when switching File Source back to Email Attachments (onFileSourceChange)', () => {
-            const input: ProcessUiStateInput = {
-              context: {
-                hostApp: 'GMAIL',
-                actionName: 'onFileSourceChange',
-                selectedItems: sampleAttachments,
-                formData: {
-                  [SELECT_FILE_SOURCE_KEY]: 'Email Attachments',
-                  // SelectAttachments was absent on the Google Drive URL card
-                },
-                parameters: {
-                  previousAttachments: JSON.stringify(['att-2']),
-                  previousDriveUrl: 'https://drive.google.com/my-folder',
-                },
-              },
-              spaceTypes: sampleSpaceTypes,
-              spaces: [],
-            };
-
-            const state = evaluateProcessUiState(input);
-            expect(state.selectionState.files).toEqual([
-              { text: 'Invoice.pdf', value: 'att-1', selected: false },
-              { text: 'Statement.pdf', value: 'att-2', selected: true },
-              { text: 'Summary.pdf', value: 'att-3', selected: false },
-            ]);
-            expect(state.formData[INPUT_DRIVE_URL_KEY]).toBe('https://drive.google.com/my-folder');
-          });
-
-          it('preserves InputDriveURL when switching to Email Attachments, modifying dropdowns, and switching back', () => {
-            // Step 1: Switch from Google Drive URL to Email Attachments
-            const step1 = evaluateProcessUiState({
-              context: {
-                hostApp: 'GMAIL',
-                actionName: 'onFileSourceChange',
-                selectedItems: sampleAttachments,
-                formData: {
-                  [SELECT_FILE_SOURCE_KEY]: 'Email Attachments',
-                },
-                parameters: {
-                  previousAttachments: JSON.stringify(['att-1']),
-                  previousDriveUrl: 'https://drive.google.com/preserved-url',
-                },
-              },
-              spaceTypes: sampleSpaceTypes,
-              spaces: [],
-            });
-            expect(step1.formData[INPUT_DRIVE_URL_KEY]).toBe('https://drive.google.com/preserved-url');
-
-            // Step 2: In Email Attachments mode, modify Document Type (onDocumentTypeChange)
-            const step2 = evaluateProcessUiState({
-              context: {
-                hostApp: 'GMAIL',
-                actionName: 'onDocumentTypeChange',
-                selectedItems: sampleAttachments,
-                formData: {
-                  [SELECT_FILE_SOURCE_KEY]: 'Email Attachments',
-                  [SELECT_ATTACHMENTS_KEY]: ['att-1'],
-                  // InputDriveURL is hidden and absent in formData
-                },
-                parameters: {
-                  previousAttachments: JSON.stringify(['att-1']),
-                  previousDriveUrl: 'https://drive.google.com/preserved-url',
-                },
-              },
-              spaceTypes: sampleSpaceTypes,
-              spaces: [],
-            });
-            expect(step2.formData[INPUT_DRIVE_URL_KEY]).toBe('https://drive.google.com/preserved-url');
-
-            // Step 3: Switch back to Google Drive URL
-            const step3 = evaluateProcessUiState({
-              context: {
-                hostApp: 'GMAIL',
-                actionName: 'onFileSourceChange',
-                selectedItems: sampleAttachments,
-                formData: {
-                  [SELECT_FILE_SOURCE_KEY]: 'Google Drive URL',
-                  // InputDriveURL absent in formData
-                },
-                parameters: {
-                  previousAttachments: JSON.stringify(['att-1']),
-                  previousDriveUrl: 'https://drive.google.com/preserved-url',
-                },
-              },
-              spaceTypes: sampleSpaceTypes,
-              spaces: [],
-            });
-            expect(step3.formData[INPUT_DRIVE_URL_KEY]).toBe('https://drive.google.com/preserved-url');
-            expect(step3.selectionState.files).toEqual([
-              { text: 'Invoice.pdf', value: 'att-1', selected: true },
-              { text: 'Statement.pdf', value: 'att-2', selected: false },
-              { text: 'Summary.pdf', value: 'att-3', selected: false },
-            ]);
-          });
-
-          it('resets file source to Email Attachments, clears InputDriveURL, and selects all attachments on refresh', () => {
-            const input: ProcessUiStateInput = {
-              context: {
-                hostApp: 'GMAIL',
-                actionName: 'refresh',
-                selectedItems: sampleAttachments,
-                formData: {
-                  [SELECT_FILE_SOURCE_KEY]: 'Google Drive URL',
-                  [INPUT_DRIVE_URL_KEY]: 'https://drive.google.com/old',
-                  [SELECT_ATTACHMENTS_KEY]: ['att-1'],
-                },
-                parameters: {
-                  previousDriveUrl: 'https://drive.google.com/old',
-                  previousAttachments: JSON.stringify(['att-1']),
-                },
-              },
-              spaceTypes: sampleSpaceTypes,
-              spaces: [],
-            };
-
-            const state = evaluateProcessUiState(input);
-            expect(state.isUpdateCard).toBe(false);
-            expect(state.formData[SELECT_FILE_SOURCE_KEY]).toBe('Email Attachments');
-            expect(state.formData[INPUT_DRIVE_URL_KEY]).toBe('');
-            expect(state.selectionState.fileSources).toEqual([
-              { text: 'Email Attachments', value: 'Email Attachments', selected: true },
-              { text: 'Google Drive URL', value: 'Google Drive URL', selected: false },
-            ]);
-            expect(state.selectionState.files).toEqual([
-              { text: 'Invoice.pdf', value: 'att-1', selected: true },
-              { text: 'Statement.pdf', value: 'att-2', selected: true },
-              { text: 'Summary.pdf', value: 'att-3', selected: true },
-            ]);
+            expect(evaluateProcessUiState(inputGmailHome).formData[SAVE_EMAIL_TO_PDF_KEY]).toBeUndefined();
           });
         });
       });
@@ -3253,18 +2632,17 @@ describe('ui-process-manager domain', () => {
       },
     ];
 
-    it('email switch updates attachments to new email with all selected: true and cleanses effectiveFormData[SELECT_ATTACHMENTS_KEY]', () => {
+    it('email switch updates attachments to new email with all selected: true and cleanses effectiveFormData[SELECT_FILES_KEY]', () => {
       const input: ProcessUiStateInput = {
         context: {
           hostApp: 'GMAIL',
           actionName: 'onEmailMessageChange',
           formData: {
             [SELECT_EMAIL_MESSAGE_KEY]: 'msg-2',
-            [SELECT_ATTACHMENTS_KEY]: ['att-1a'], // old selection from msg-1
+            [SELECT_FILES_KEY]: ['att-1a'], // old selection from msg-1
           },
           parameters: {
             previousMessageId: 'msg-1',
-            previousAttachments: JSON.stringify(['att-1a']),
           },
           gmail: { messageId: 'msg-1', threadId: 'th-100' },
         },
@@ -3278,7 +2656,7 @@ describe('ui-process-manager domain', () => {
       expect(result.isUpdateCard).toBe(true);
       expect(result.selectedMessageId).toBe('msg-2');
       expect(result.formData[SELECT_EMAIL_MESSAGE_KEY]).toBe('msg-2');
-      expect(result.formData[SELECT_ATTACHMENTS_KEY]).toEqual(['att-2a', 'att-2b']);
+      expect(result.formData[SELECT_FILES_KEY]).toEqual(['att-2a', 'att-2b']);
       expect(result.selectionState.files).toEqual([
         { text: 'Specs.pdf', value: 'att-2a', selected: true },
         { text: 'Diagram.png', value: 'att-2b', selected: true },
@@ -3295,7 +2673,6 @@ describe('ui-process-manager domain', () => {
           },
           parameters: {
             previousMessageId: 'msg-empty',
-            previousAttachments: JSON.stringify([]),
           },
           gmail: { messageId: 'msg-empty', threadId: 'th-100' },
         },
@@ -3307,25 +2684,24 @@ describe('ui-process-manager domain', () => {
       const result = evaluateProcessUiState(input);
 
       expect(result.selectedMessageId).toBe('msg-1');
-      expect(result.formData[SELECT_ATTACHMENTS_KEY]).toEqual(['att-1a', 'att-1b']);
+      expect(result.formData[SELECT_FILES_KEY]).toEqual(['att-1a', 'att-1b']);
       expect(result.selectionState.files).toEqual([
         { text: 'Invoice.pdf', value: 'att-1a', selected: true },
         { text: 'Receipt.pdf', value: 'att-1b', selected: true },
       ]);
     });
 
-    it('email switch from multi-attachment email to 0-attachment email results in empty files and empty effectiveFormData[SELECT_ATTACHMENTS_KEY]', () => {
+    it('email switch from multi-attachment email to 0-attachment email results in empty files and empty effectiveFormData[SELECT_FILES_KEY]', () => {
       const input: ProcessUiStateInput = {
         context: {
           hostApp: 'GMAIL',
           actionName: 'onEmailMessageChange',
           formData: {
             [SELECT_EMAIL_MESSAGE_KEY]: 'msg-empty',
-            [SELECT_ATTACHMENTS_KEY]: ['att-1a'],
+            [SELECT_FILES_KEY]: ['att-1a'],
           },
           parameters: {
             previousMessageId: 'msg-1',
-            previousAttachments: JSON.stringify(['att-1a']),
           },
           gmail: { messageId: 'msg-1', threadId: 'th-100' },
         },
@@ -3337,7 +2713,7 @@ describe('ui-process-manager domain', () => {
       const result = evaluateProcessUiState(input);
 
       expect(result.selectedMessageId).toBe('msg-empty');
-      expect(result.formData[SELECT_ATTACHMENTS_KEY]).toEqual([]);
+      expect(result.formData[SELECT_FILES_KEY]).toEqual([]);
       expect(result.selectionState.files).toEqual([]);
     });
 
@@ -3348,11 +2724,10 @@ describe('ui-process-manager domain', () => {
           actionName: 'onEmailMessageChange',
           formData: {
             [SELECT_EMAIL_MESSAGE_KEY]: 'msg-2',
-            // SELECT_ATTACHMENTS_KEY omitted by Workspace when all unchecked
+            // SELECT_FILES_KEY omitted by Workspace when all unchecked
           },
           parameters: {
             previousMessageId: 'msg-1',
-            previousAttachments: JSON.stringify([]),
           },
           gmail: { messageId: 'msg-1', threadId: 'th-100' },
         },
@@ -3364,14 +2739,14 @@ describe('ui-process-manager domain', () => {
       const result = evaluateProcessUiState(input);
 
       expect(result.selectedMessageId).toBe('msg-2');
-      expect(result.formData[SELECT_ATTACHMENTS_KEY]).toEqual(['att-2a', 'att-2b']);
+      expect(result.formData[SELECT_FILES_KEY]).toEqual(['att-2a', 'att-2b']);
       expect(result.selectionState.files).toEqual([
         { text: 'Specs.pdf', value: 'att-2a', selected: true },
         { text: 'Diagram.png', value: 'att-2b', selected: true },
       ]);
     });
 
-    it('switching email preserves DocumentSpaceType, DocumentSpace, DocumentType, DocumentField inputs, SelectFileSource, InputDriveURL, SaveEmailToPdf', () => {
+    it('switching email preserves DocumentSpaceType, DocumentSpace, DocumentType, DocumentField inputs, SaveEmailToPdf', () => {
       const input: ProcessUiStateInput = {
         context: {
           hostApp: 'GMAIL',
@@ -3382,14 +2757,11 @@ describe('ui-process-manager domain', () => {
             [SELECT_DOCUMENT_TYPE_KEY]: 'communication-project',
             'client_name_communication-project': 'Apollo Client',
             'notes_communication-project': 'Call transcript',
-            [SELECT_FILE_SOURCE_KEY]: 'Google Drive URL',
-            [INPUT_DRIVE_URL_KEY]: 'https://drive.google.com/drive/folders/folder-123',
             [SAVE_EMAIL_TO_PDF_KEY]: true,
             [SELECT_EMAIL_MESSAGE_KEY]: 'msg-2',
           },
           parameters: {
             previousMessageId: 'msg-1',
-            previousDriveUrl: 'https://drive.google.com/drive/folders/folder-123',
           },
           gmail: { messageId: 'msg-1', threadId: 'th-100' },
         },
@@ -3407,18 +2779,15 @@ describe('ui-process-manager domain', () => {
       expect(result.formData[SELECT_DOCUMENT_TYPE_KEY]).toBe('communication-project');
       expect(result.formData['client_name_communication-project']).toBe('Apollo Client');
       expect(result.formData['notes_communication-project']).toBe('Call transcript');
-      expect(result.formData[SELECT_FILE_SOURCE_KEY]).toBe('Google Drive URL');
-      expect(result.formData[INPUT_DRIVE_URL_KEY]).toBe('https://drive.google.com/drive/folders/folder-123');
       expect(result.formData[SAVE_EMAIL_TO_PDF_KEY]).toBe(true);
       expect(result.formData[SELECT_EMAIL_MESSAGE_KEY]).toBe('msg-2');
     });
 
-    it('other in-card actions (onSpaceTypeChange, onDocumentTypeChange, onFormChange, onFileSourceChange) preserve SelectEmailMessage', () => {
+    it('other in-card actions (onSpaceTypeChange, onDocumentTypeChange, onFormChange) preserve SelectEmailMessage', () => {
       const actions = [
         'onSpaceTypeChange',
         'onDocumentTypeChange',
         'onFormChange',
-        'onFileSourceChange',
       ] as const;
 
       for (const actionName of actions) {
@@ -3431,7 +2800,6 @@ describe('ui-process-manager domain', () => {
               [SELECT_DOCUMENT_SPACE_TYPE_KEY]: 'projects',
               SelectDocumentSpace_projects: 'Alpha Project',
               [SELECT_DOCUMENT_TYPE_KEY]: 'communication-project',
-              [SELECT_FILE_SOURCE_KEY]: 'Email Attachments',
             },
             parameters: {
               previousMessageId: 'msg-2',
@@ -3450,145 +2818,6 @@ describe('ui-process-manager domain', () => {
         const selectedOption = result.selectionState.threadMessages?.find((m) => m.selected);
         expect(selectedOption?.value).toBe('msg-2');
       }
-    });
-
-    describe('file source round-trips with email switching', () => {
-      it('unchecking attachments on Email 1, switching to Drive URL, switching back to Email Attachments preserves unchecks', () => {
-        // Step 1: On Email 1, user unchecks att-1b (keeps att-1a). Switches to Google Drive URL.
-        const step1 = evaluateProcessUiState({
-          context: {
-            hostApp: 'GMAIL',
-            actionName: 'onFileSourceChange',
-            formData: {
-              [SELECT_EMAIL_MESSAGE_KEY]: 'msg-1',
-              [SELECT_FILE_SOURCE_KEY]: 'Google Drive URL',
-              [SELECT_ATTACHMENTS_KEY]: ['att-1a'],
-            },
-            parameters: {
-              previousMessageId: 'msg-1',
-              previousAttachments: JSON.stringify(['att-1a']),
-            },
-            gmail: { messageId: 'msg-1', threadId: 'th-100' },
-          },
-          spaceTypes: sampleSpaceTypes,
-          spaces: sampleSpaces,
-          threadMessages,
-        });
-
-        expect(step1.selectionState.files).toEqual([
-          { text: 'Invoice.pdf', value: 'att-1a', selected: true },
-          { text: 'Receipt.pdf', value: 'att-1b', selected: false },
-        ]);
-
-        // Step 2: In Google Drive URL mode, user performs an in-card action (onSpaceTypeChange)
-        const step2 = evaluateProcessUiState({
-          context: {
-            hostApp: 'GMAIL',
-            actionName: 'onSpaceTypeChange',
-            formData: {
-              [SELECT_EMAIL_MESSAGE_KEY]: 'msg-1',
-              [SELECT_FILE_SOURCE_KEY]: 'Google Drive URL',
-              [SELECT_DOCUMENT_SPACE_TYPE_KEY]: 'proposals',
-            },
-            parameters: {
-              previousMessageId: 'msg-1',
-              previousAttachments: JSON.stringify(['att-1a']),
-            },
-            gmail: { messageId: 'msg-1', threadId: 'th-100' },
-          },
-          spaceTypes: sampleSpaceTypes,
-          spaces: sampleSpaces,
-          threadMessages,
-        });
-
-        expect(step2.selectionState.files).toEqual([
-          { text: 'Invoice.pdf', value: 'att-1a', selected: true },
-          { text: 'Receipt.pdf', value: 'att-1b', selected: false },
-        ]);
-
-        // Step 3: Switch back to Email Attachments (onFileSourceChange)
-        const step3 = evaluateProcessUiState({
-          context: {
-            hostApp: 'GMAIL',
-            actionName: 'onFileSourceChange',
-            formData: {
-              [SELECT_EMAIL_MESSAGE_KEY]: 'msg-1',
-              [SELECT_FILE_SOURCE_KEY]: 'Email Attachments',
-            },
-            parameters: {
-              previousMessageId: 'msg-1',
-              previousAttachments: JSON.stringify(['att-1a']),
-            },
-            gmail: { messageId: 'msg-1', threadId: 'th-100' },
-          },
-          spaceTypes: sampleSpaceTypes,
-          spaces: sampleSpaces,
-          threadMessages,
-        });
-
-        expect(step3.selectionState.files).toEqual([
-          { text: 'Invoice.pdf', value: 'att-1a', selected: true },
-          { text: 'Receipt.pdf', value: 'att-1b', selected: false },
-        ]);
-      });
-
-      it('switching to Email 2 while in Drive URL, then switching back to Email Attachments checks all attachments on Email 2', () => {
-        // Step 1: In Drive URL mode, user switches Email dropdown to Email 2 (onEmailMessageChange)
-        const step1 = evaluateProcessUiState({
-          context: {
-            hostApp: 'GMAIL',
-            actionName: 'onEmailMessageChange',
-            formData: {
-              [SELECT_EMAIL_MESSAGE_KEY]: 'msg-2',
-              [SELECT_FILE_SOURCE_KEY]: 'Google Drive URL',
-              [INPUT_DRIVE_URL_KEY]: 'https://drive.google.com/test',
-            },
-            parameters: {
-              previousMessageId: 'msg-1',
-              previousAttachments: JSON.stringify(['att-1a']), // from Email 1
-              previousDriveUrl: 'https://drive.google.com/test',
-            },
-            gmail: { messageId: 'msg-1', threadId: 'th-100' },
-          },
-          spaceTypes: sampleSpaceTypes,
-          spaces: sampleSpaces,
-          threadMessages,
-        });
-
-        expect(step1.selectedMessageId).toBe('msg-2');
-        expect(step1.formData[SELECT_ATTACHMENTS_KEY]).toEqual(['att-2a', 'att-2b']);
-        expect(step1.selectionState.files).toEqual([
-          { text: 'Specs.pdf', value: 'att-2a', selected: true },
-          { text: 'Diagram.png', value: 'att-2b', selected: true },
-        ]);
-
-        // Step 2: User switches File Source back to Email Attachments (onFileSourceChange)
-        const step2 = evaluateProcessUiState({
-          context: {
-            hostApp: 'GMAIL',
-            actionName: 'onFileSourceChange',
-            formData: {
-              [SELECT_EMAIL_MESSAGE_KEY]: 'msg-2',
-              [SELECT_FILE_SOURCE_KEY]: 'Email Attachments',
-            },
-            parameters: {
-              previousMessageId: 'msg-2',
-              previousAttachments: JSON.stringify(['att-2a', 'att-2b']),
-              previousDriveUrl: 'https://drive.google.com/test',
-            },
-            gmail: { messageId: 'msg-1', threadId: 'th-100' },
-          },
-          spaceTypes: sampleSpaceTypes,
-          spaces: sampleSpaces,
-          threadMessages,
-        });
-
-        expect(step2.selectedMessageId).toBe('msg-2');
-        expect(step2.selectionState.files).toEqual([
-          { text: 'Specs.pdf', value: 'att-2a', selected: true },
-          { text: 'Diagram.png', value: 'att-2b', selected: true },
-        ]);
-      });
     });
   });
 
@@ -3700,7 +2929,7 @@ describe('ui-process-manager domain', () => {
         SelectDocumentSpaceType: 'projects',
         SelectDocumentSpace_projects: 'Project Main',
         SelectDocumentType_projects: 'communication-project',
-        SelectFileSource: 'Email Attachments',
+        SelectFiles: ['att-1'],
         SelectDocumentLog: 'log-sheet-123',
         spaceId: 'proj-1',
         description: 'Stale desc',
@@ -3711,7 +2940,7 @@ describe('ui-process-manager domain', () => {
         SelectDocumentSpaceType: 'projects',
         SelectDocumentSpace_projects: 'Project Main',
         SelectDocumentType_projects: 'communication-project',
-        SelectFileSource: 'Email Attachments',
+        SelectFiles: ['att-1'],
         spaceId: 'proj-1',
       });
       expect(cleaned).not.toHaveProperty('SelectDocumentLog');
@@ -3797,7 +3026,6 @@ describe('ui-process-manager domain', () => {
     it.each([
       { actionName: 'onSpaceTypeChange', label: 'onSpaceTypeChange' },
       { actionName: 'refresh', label: 'refresh' },
-      { actionName: 'onFileSourceChange', label: 'onFileSourceChange' },
       { actionName: 'onEmailMessageChange', label: 'onEmailMessageChange' },
     ])(
       'clears SelectDocumentLog and does not restore previousSelectedLogId on $label',
@@ -3949,14 +3177,13 @@ describe('ui-process-manager domain', () => {
   });
 
   describe('IN_CARD_ACTIONS and isInCardAction', () => {
-    it('exports unified IN_CARD_ACTIONS containing all 8 in-card actions including copyDocumentLog', () => {
+    it('exports unified IN_CARD_ACTIONS containing all 7 in-card actions including copyDocumentLog', () => {
       expect(IN_CARD_ACTIONS).toBeInstanceOf(Set);
-      expect(IN_CARD_ACTIONS.size).toBe(8);
+      expect(IN_CARD_ACTIONS.size).toBe(7);
       for (const action of [
         'onSpaceTypeChange',
         'onDocumentTypeChange',
         'onFormChange',
-        'onFileSourceChange',
         'onEmailMessageChange',
         'copyDocumentLog',
         'processDocument',

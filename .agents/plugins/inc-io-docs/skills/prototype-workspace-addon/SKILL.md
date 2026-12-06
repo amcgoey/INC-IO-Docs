@@ -23,7 +23,7 @@ Use this skill when prototyping **Google Workspace Add-on sidebar UX together wi
 - Exposes `globalThis.PrototypeMachine` with **zero browser or DOM references** (`window`, `document`, `location` remain undefined in Node `vm`).
 - Keeps reusable card helpers (`countCardWidgets`, `escapeHtml`, `renderTemplate`, `sliceWithWidgetBudget`) separate from `/* === CUSTOMIZE HERE === */` domain blocks.
 - Preserves CQRS boundaries: `reduceUiProcessEvent` handles command transitions and `navigationType`/`notification` intents; `queryContext` + `composeWorkspaceCard` build read-only cards.
-- Isolates ephemeral UI selection keys (`Select*`, `InputDriveURL`, etc.) from domain payloads via `isSelectionKey` and `extractDocumentData` so the `onSubmit` inspector proves selection keys stay out of `Document.data` and flow through `executionContext`.
+- Isolates ephemeral UI selection keys (`Select*`, etc.) from domain payloads via `isSelectionKey` and `extractDocumentData` so the `onSubmit` inspector proves selection keys stay out of `Document.data` and flow through `executionContext`.
 
 ## Process
 

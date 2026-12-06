@@ -955,9 +955,6 @@
         'SelectItemType',
         'SelectTargetResource',
         'SelectFiles',
-        'SelectFileSource',
-        'SelectAttachments',
-        'InputDriveURL',
         'IncludeThreadPdf',
         'SelectEmailMessage',
       ]);
@@ -1452,8 +1449,6 @@
             ...baseForm,
             SelectFiles: overrides.selectedFiles || ['drive-file-1'],
             SelectEmailMessage: overrides.selectedMessageId || 'msg-1',
-            SelectFileSource: overrides.fileSource || 'Email Attachments',
-            SelectAttachments: overrides.selectedAttachments || ['att-1'],
             IncludeThreadPdf: Boolean(overrides.includeThreadPdf),
           },
           faults: {
@@ -1522,8 +1517,6 @@
           }
           nextForm.SelectFiles = state.formData.SelectFiles;
           nextForm.SelectEmailMessage = state.formData.SelectEmailMessage;
-          nextForm.SelectFileSource = state.formData.SelectFileSource;
-          nextForm.SelectAttachments = state.formData.SelectAttachments;
           nextForm.IncludeThreadPdf = state.formData.IncludeThreadPdf;
           return {
             ...state,
@@ -1629,8 +1622,6 @@
               ...nextForm,
               SelectFiles: ['drive-file-1'],
               SelectEmailMessage: 'msg-1',
-              SelectFileSource: 'Email Attachments',
-              SelectAttachments: ['att-1'],
               IncludeThreadPdf: false,
             },
             validationErrors: [],
@@ -1659,9 +1650,7 @@
           const submittedDocumentData = extractDocumentData(state.formData);
           const selectedTargetId = ctx?.selectedTargetId || null;
           const ws = store.workspaces[state.workspaceId];
-          const sourceFiles = state.hostApp === 'GMAIL'
-            ? (state.formData.SelectAttachments || [])
-            : (state.formData.SelectFiles || []);
+          const sourceFiles = state.formData.SelectFiles || [];
 
           return {
             ...state,
@@ -1759,7 +1748,6 @@
 
       function buildSourceItemsSection(state) {
         if (state.hostApp === 'GMAIL') {
-          const isUrlMode = state.formData.SelectFileSource === 'External URL';
           const widgets = [
             {
               selectionInput: {
@@ -1775,34 +1763,13 @@
             },
             {
               selectionInput: {
-                name: 'SelectFileSource',
-                label: 'Source Mode',
-                type: 'DROPDOWN',
+                name: 'SelectFiles',
+                type: 'CHECK_BOX',
                 items: [
-                  { text: 'Email Attachments', value: 'Email Attachments', selected: !isUrlMode },
-                  { text: 'External URL', value: 'External URL', selected: isUrlMode },
+                  { text: 'ITM-101 Spec Sheet.pdf', value: 'att-1', selected: (state.formData.SelectFiles || []).includes('att-1') },
                 ],
-                onChangeAction: { action: 'onFileSourceChange' },
               },
             },
-            isUrlMode
-              ? {
-                  textInput: {
-                    name: 'InputDriveURL',
-                    label: 'Resource URL',
-                    hintText: 'Enter shared file or folder URL',
-                    value: String(state.formData.InputDriveURL || ''),
-                  },
-                }
-              : {
-                  selectionInput: {
-                    name: 'SelectAttachments',
-                    type: 'CHECK_BOX',
-                    items: [
-                      { text: 'ITM-101 Spec Sheet.pdf', value: 'att-1', selected: (state.formData.SelectAttachments || []).includes('att-1') },
-                    ],
-                  },
-                },
             {
               selectionInput: {
                 name: 'IncludeThreadPdf',

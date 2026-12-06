@@ -16,7 +16,6 @@ export const SelectionStateSchema = Type.Object({
   spaces: Type.Array(Type.String()),
   documentTypes: Type.Array(SelectionItemSchema),
   files: Type.Optional(Type.Union([Type.Array(SelectionItemSchema), Type.Undefined()])),
-  fileSources: Type.Optional(Type.Union([Type.Array(SelectionItemSchema), Type.Undefined()])),
   threadMessages: Type.Optional(Type.Union([Type.Array(SelectionItemSchema), Type.Undefined()])),
 });
 

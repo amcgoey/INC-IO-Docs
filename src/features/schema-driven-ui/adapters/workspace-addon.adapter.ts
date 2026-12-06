@@ -117,8 +117,8 @@ function buildViewFromSections(
 
   const sections: UiViewSection[] = [
     statusSection,
-    docTypeSection,
     fileSection,
+    docTypeSection,
     documentLogSection,
     docInfoSection,
     adminSection,
@@ -304,7 +304,7 @@ export class WorkspaceAddonAdapter implements UiViewSchemaAdapterPort {
       fileSelectionConfig: (context) =>
         context.selectionState
           ? buildFileSelectionSection(context.selectionState, {
-              collapsible: true,
+              collapsible: false,
               inputName: 'SelectFiles',
               emptyText: 'No files selected.',
               formData: context.formData,
@@ -319,29 +319,10 @@ export class WorkspaceAddonAdapter implements UiViewSchemaAdapterPort {
 }
 
 export function extractGmailActionParameters(ctx: UiViewAdapterContext): Record<string, string> {
-  const rawAttachmentForm = ctx.formData?.['SelectAttachments'];
-  let checkedAttachmentIds: string[];
-  if (rawAttachmentForm !== undefined) {
-    if (Array.isArray(rawAttachmentForm)) {
-      checkedAttachmentIds = rawAttachmentForm.map(String);
-    } else if (typeof rawAttachmentForm === 'string') {
-      checkedAttachmentIds =
-        rawAttachmentForm.trim().length > 0 ? [rawAttachmentForm.trim()] : [];
-    } else {
-      checkedAttachmentIds = [];
-    }
-  } else {
-    checkedAttachmentIds =
-      ctx.selectionState?.files?.filter((f) => f.selected).map((f) => f.value) ?? [];
-  }
-
-  const currentDriveUrl = (ctx.formData?.['InputDriveURL'] as string) ?? '';
   const selectedThreadMsg = ctx.selectionState?.threadMessages?.find((m) => m.selected)?.value;
   const previousMessageId = (ctx.formData?.['SelectEmailMessage'] as string) ?? selectedThreadMsg;
 
   return {
-    previousAttachments: JSON.stringify(checkedAttachmentIds),
-    previousDriveUrl: currentDriveUrl,
     ...(previousMessageId !== undefined && previousMessageId.trim().length > 0
       ? { previousMessageId: previousMessageId.trim() }
       : {}),
@@ -369,7 +350,7 @@ export class GmailWorkspaceAddonAdapter implements UiViewSchemaAdapterPort {
 
         return buildFileSelectionSection(ctx.selectionState, {
           collapsible: false,
-          inputName: 'SelectAttachments',
+          inputName: 'SelectFiles',
           emptyText: 'No attachments found.',
           formData: ctx.formData,
           itemDropdown: {
@@ -378,24 +359,6 @@ export class GmailWorkspaceAddonAdapter implements UiViewSchemaAdapterPort {
             items: ctx.selectionState.threadMessages,
             onChangeAction: {
               action: 'onEmailMessageChange',
-              parameters: actionParams,
-            },
-          },
-          fileSourceDropdown: {
-            name: 'SelectFileSource',
-            label: 'File Source',
-            onChangeAction: {
-              action: 'onFileSourceChange',
-              parameters: actionParams,
-            },
-          },
-          urlInput: {
-            name: 'InputDriveURL',
-            label: 'Google Drive URL',
-            hintText: 'Enter Google Drive file or folder URL',
-            activeOnSourceValue: 'Google Drive URL',
-            onChangeAction: {
-              action: 'onFormChange',
               parameters: actionParams,
             },
           },

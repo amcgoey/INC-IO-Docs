@@ -10,15 +10,11 @@ import {
   UiProcessEventContextSchema,
   UiProcessSourceFileDtoSchema,
   SELECT_FILES_KEY,
-  SELECT_FILE_SOURCE_KEY,
-  SELECT_ATTACHMENTS_KEY,
-  INPUT_DRIVE_URL_KEY,
   SAVE_EMAIL_TO_PDF_KEY,
   SELECT_EMAIL_MESSAGE_KEY,
   SELECT_DOCUMENT_LOG_KEY,
   EPHEMERAL_UI_SELECTION_KEYS,
   isSelectionKey,
-  parseGoogleDriveUrl,
   extractSelectFilesSet,
   UiProcessGmailAttachmentDescriptorSchema,
   UiProcessGmailMessageDescriptorSchema,
@@ -330,17 +326,13 @@ describe('UI Process Manager Ports & DTOs', () => {
   describe('Re-exported Ephemeral Keys & Selection Utilities', () => {
     it('re-exports ephemeral selection keys and sets from domain', () => {
       expect(SELECT_FILES_KEY).toBe('SelectFiles');
-      expect(SELECT_FILE_SOURCE_KEY).toBe('SelectFileSource');
-      expect(SELECT_ATTACHMENTS_KEY).toBe('SelectAttachments');
-      expect(INPUT_DRIVE_URL_KEY).toBe('InputDriveURL');
       expect(SAVE_EMAIL_TO_PDF_KEY).toBe('SaveEmailToPdf');
       expect(SELECT_EMAIL_MESSAGE_KEY).toBe('SelectEmailMessage');
       expect(SELECT_DOCUMENT_LOG_KEY).toBe('SelectDocumentLog');
       expect(EPHEMERAL_UI_SELECTION_KEYS).toBeInstanceOf(Set);
-      expect(EPHEMERAL_UI_SELECTION_KEYS.size).toBe(7);
+      expect(EPHEMERAL_UI_SELECTION_KEYS.size).toBe(4);
       expect(EPHEMERAL_UI_SELECTION_KEYS.has(SELECT_DOCUMENT_LOG_KEY)).toBe(true);
       expect(typeof isSelectionKey).toBe('function');
-      expect(typeof parseGoogleDriveUrl).toBe('function');
       expect(typeof extractSelectFilesSet).toBe('function');
     });
 

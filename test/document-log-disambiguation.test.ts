@@ -757,10 +757,12 @@ describe('Ticket #351 CQRS Integration: Multi-Candidate SelectDocumentLog Disamb
     for (const card of [driveInitialCard, gmailInitialCard]) {
       const headers = card.sections.map((s) => s.header);
       const fileSelIdx = headers.indexOf('File Selection');
+      const docTypeIdx = headers.indexOf('Document Type');
       const docLogIdx = headers.indexOf('Document Log');
       const docDataIdx = headers.indexOf('Document Data');
       expect(fileSelIdx).toBeGreaterThanOrEqual(0);
-      expect(docLogIdx).toBe(fileSelIdx + 1);
+      expect(docTypeIdx).toBe(fileSelIdx + 1);
+      expect(docLogIdx).toBe(docTypeIdx + 1);
       expect(docDataIdx).toBe(docLogIdx + 1);
 
       const logSection = findSection(card, 'Document Log')!;
@@ -809,8 +811,7 @@ describe('Ticket #351 CQRS Integration: Multi-Candidate SelectDocumentLog Disamb
             [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: [SPACE_NAME] } },
             [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-arch'] } },
             SelectEmailMessage: { stringInputs: { value: ['msg-ambig-351'] } },
-            SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-            SelectAttachments: { stringInputs: { value: ['part-arch-1'] } },
+            SelectFiles: { stringInputs: { value: ['part-arch-1'] } },
             [SELECT_DOCUMENT_LOG_KEY]: { stringInputs: { value: [LOG_CONST_ID] } },
           },
         },
@@ -841,66 +842,13 @@ describe('Ticket #351 CQRS Integration: Multi-Candidate SelectDocumentLog Disamb
       expect(logParams.previousSelectedLogId).toBe(LOG_CONST_ID);
     }
 
-    // Gmail Email Attachments mode: SelectEmailMessage & SelectFileSource carry previousSpaceId + previousSelectedLogId alongside Gmail parameters
-    for (const widgetName of ['SelectEmailMessage', 'SelectFileSource']) {
-      const params = getActionParamsRecord(findSelectionInput(gmailSwitchCard, widgetName)?.onChangeAction);
-      expect(params.previousSpaceId).toBe(DRIVE_ID);
-      expect(params.previousSelectedLogId).toBe(LOG_CONST_ID);
-      expect(params.previousMessageId).toBe('msg-ambig-351');
-      expect(params.previousAttachments).toBeDefined();
-      expect(params.previousDriveUrl).toBe('');
-    }
-
-    // 5. Gmail Google Drive URL mode: verify InputDriveURL also carries previousSpaceId + previousSelectedLogId alongside Gmail parameters
-    const driveUrl = 'https://drive.google.com/file/d/file-ambig-351/view';
-    nock('https://www.googleapis.com')
-      .get('/drive/v3/drives')
-      .query(true)
-      .times(1)
-      .reply(200, { drives: [{ id: DRIVE_ID, name: SPACE_NAME }] });
-    mockAmbiguousDocumentLogDiscovery({ driveId: DRIVE_ID, spaceName: SPACE_NAME });
-
-    const gmailDriveUrlRes = await app.server.inject({
-      method: 'POST',
-      url: '/workspace/on-form-change',
-      headers: { authorization: 'Bearer valid-jwt-token' },
-      payload: {
-        hostApp: 'GMAIL',
-        gmail: {
-          messageId: 'msg-ambig-351',
-          threadId: 'th-ambig-351',
-          accessToken: 'ya29.gmail-token',
-        },
-        commonEventObject: {
-          hostApp: 'GMAIL',
-          parameters: {
-            action: 'onFormChange',
-            previousSpaceId: DRIVE_ID,
-            previousMessageId: 'msg-ambig-351',
-            previousDriveUrl: driveUrl,
-          },
-          formInputs: {
-            SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
-            [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: [SPACE_NAME] } },
-            [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-arch'] } },
-            SelectEmailMessage: { stringInputs: { value: ['msg-ambig-351'] } },
-            SelectFileSource: { stringInputs: { value: ['Google Drive URL'] } },
-            InputDriveURL: { stringInputs: { value: [driveUrl] } },
-            [SELECT_DOCUMENT_LOG_KEY]: { stringInputs: { value: [LOG_CONST_ID] } },
-          },
-        },
-      },
-    });
-    expect(gmailDriveUrlRes.statusCode).toBe(200);
-    const gmailDriveUrlCard = getCard(gmailDriveUrlRes.payload, 'updateCard');
-    const driveUrlInputParams = getActionParamsRecord(
-      findTextInput(gmailDriveUrlCard, 'InputDriveURL')?.onChangeAction
+    // Gmail Email Attachments mode: SelectEmailMessage carries previousSpaceId + previousSelectedLogId alongside Gmail parameters
+    const emailMsgParams = getActionParamsRecord(
+      findSelectionInput(gmailSwitchCard, 'SelectEmailMessage')?.onChangeAction
     );
-    expect(driveUrlInputParams.previousSpaceId).toBe(DRIVE_ID);
-    expect(driveUrlInputParams.previousSelectedLogId).toBe(LOG_CONST_ID);
-    expect(driveUrlInputParams.previousMessageId).toBe('msg-ambig-351');
-    expect(driveUrlInputParams.previousDriveUrl).toBe(driveUrl);
-    expect(driveUrlInputParams.previousAttachments).toBeDefined();
+    expect(emailMsgParams.previousSpaceId).toBe(DRIVE_ID);
+    expect(emailMsgParams.previousSelectedLogId).toBe(LOG_CONST_ID);
+    expect(emailMsgParams.previousMessageId).toBe('msg-ambig-351');
 
     expect(nock.isDone()).toBe(true);
   });
@@ -1081,8 +1029,7 @@ describe('Ticket #351 CQRS Integration: Multi-Candidate SelectDocumentLog Disamb
             [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: [SPACE_NAME] } },
             [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-ffe'] } },
             SelectEmailMessage: { stringInputs: { value: ['msg-ambig-351'] } },
-            SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-            SelectAttachments: { stringInputs: { value: ['part-arch-1'] } },
+            SelectFiles: { stringInputs: { value: ['part-arch-1'] } },
             [SELECT_DOCUMENT_LOG_KEY]: { stringInputs: { value: [LOG_CONST_ID] } },
           },
         },
@@ -1136,8 +1083,7 @@ describe('Ticket #351 CQRS Integration: Multi-Candidate SelectDocumentLog Disamb
             [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: [SPACE_NAME] } },
             [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['communication-project'] } },
             SelectEmailMessage: { stringInputs: { value: ['msg-ambig-351'] } },
-            SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-            SelectAttachments: { stringInputs: { value: ['part-arch-1'] } },
+            SelectFiles: { stringInputs: { value: ['part-arch-1'] } },
             [SELECT_DOCUMENT_LOG_KEY]: { stringInputs: { value: [LOG_CONST_ID] } },
           },
         },
@@ -1179,8 +1125,7 @@ describe('Ticket #351 CQRS Integration: Multi-Candidate SelectDocumentLog Disamb
             [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: [SPACE_NAME] } },
             [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-arch'] } },
             SelectEmailMessage: { stringInputs: { value: ['msg-ambig-351'] } },
-            SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-            SelectAttachments: { stringInputs: { value: ['part-arch-1'] } },
+            SelectFiles: { stringInputs: { value: ['part-arch-1'] } },
           },
         },
       },
@@ -1196,7 +1141,7 @@ describe('Ticket #351 CQRS Integration: Multi-Candidate SelectDocumentLog Disamb
     expect(nock.isDone()).toBe(true);
   }, 15_000);
 
-  it('clears SelectDocumentLog deterministically across space change, space clear, onSpaceTypeChange, refresh, Gmail onFileSourceChange, and Gmail onEmailMessageChange', async () => {
+  it('clears SelectDocumentLog deterministically across space change, space clear, onSpaceTypeChange, refresh, and Gmail onEmailMessageChange', async () => {
     const driveB = 'driveB';
     const spaceBName = 'Space B';
 
@@ -1411,55 +1356,7 @@ describe('Ticket #351 CQRS Integration: Multi-Candidate SelectDocumentLog Disamb
       getActionParamsRecord(refreshDropdown.onChangeAction).previousSelectedLogId
     ).toBeUndefined();
 
-    // 5. Gmail onFileSourceChange (to 'Google Drive URL' with empty URL) -> falls back to ranked #1 log-admin
-    nock('https://www.googleapis.com')
-      .get('/drive/v3/drives')
-      .query(true)
-      .times(1)
-      .reply(200, { drives: [{ id: DRIVE_ID, name: SPACE_NAME }] });
-    mockAmbiguousDocumentLogDiscovery({ driveId: DRIVE_ID, spaceName: SPACE_NAME });
-
-    const fileSourceChangeRes = await app.server.inject({
-      method: 'POST',
-      url: '/workspace/action',
-      headers: { authorization: 'Bearer valid-jwt-token' },
-      payload: {
-        hostApp: 'GMAIL',
-        gmail: {
-          messageId: 'msg-ambig-351',
-          threadId: 'th-ambig-351',
-          accessToken: 'ya29.gmail-token',
-        },
-        commonEventObject: {
-          hostApp: 'GMAIL',
-          parameters: {
-            action: 'onFileSourceChange',
-            previousSpaceId: DRIVE_ID,
-            previousSelectedLogId: LOG_CONST_ID,
-            previousMessageId: 'msg-ambig-351',
-          },
-          formInputs: {
-            SelectDocumentSpaceType: { stringInputs: { value: ['projects'] } },
-            [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: [SPACE_NAME] } },
-            [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-arch'] } },
-            SelectEmailMessage: { stringInputs: { value: ['msg-ambig-351'] } },
-            SelectFileSource: { stringInputs: { value: ['Google Drive URL'] } },
-            InputDriveURL: { stringInputs: { value: [''] } },
-            [SELECT_DOCUMENT_LOG_KEY]: { stringInputs: { value: [LOG_CONST_ID] } },
-          },
-        },
-      },
-    });
-    expect(fileSourceChangeRes.statusCode).toBe(200);
-    const fileSourceChangeCard = getCard(fileSourceChangeRes.payload, 'updateCard');
-    const fileSourceDropdown = findSelectionInput(fileSourceChangeCard, SELECT_DOCUMENT_LOG_KEY)!;
-    expect(fileSourceDropdown.items.find((i) => i.value === LOG_ADMIN_ID)?.selected).toBe(true);
-    expect(fileSourceDropdown.items.find((i) => i.value === LOG_CONST_ID)?.selected).toBe(false);
-    expect(
-      getActionParamsRecord(fileSourceDropdown.onChangeAction).previousSelectedLogId
-    ).toBeUndefined();
-
-    // 6. Gmail onEmailMessageChange -> falls back to ranked #1 log-admin
+    // 5. Gmail onEmailMessageChange -> falls back to ranked #1 log-admin
     nock('https://www.googleapis.com')
       .get('/drive/v3/drives')
       .query(true)
@@ -1491,7 +1388,6 @@ describe('Ticket #351 CQRS Integration: Multi-Candidate SelectDocumentLog Disamb
             [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: [SPACE_NAME] } },
             [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-arch'] } },
             SelectEmailMessage: { stringInputs: { value: ['msg-2'] } },
-            SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
             [SELECT_DOCUMENT_LOG_KEY]: { stringInputs: { value: [LOG_CONST_ID] } },
           },
         },
@@ -1767,8 +1663,7 @@ describe('Ticket #351 CQRS Integration: Multi-Candidate SelectDocumentLog Disamb
             [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: [SPACE_NAME] } },
             [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-arch'] } },
             SelectEmailMessage: { stringInputs: { value: ['msg-ambig-351'] } },
-            SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-            SelectAttachments: { stringInputs: { value: ['part-arch-1'] } },
+            SelectFiles: { stringInputs: { value: ['part-arch-1'] } },
             SaveEmailToPdf: { stringInputs: { value: ['false'] } },
             [SELECT_DOCUMENT_LOG_KEY]: { stringInputs: { value: [LOG_CONST_ID] } },
             ...buildSubmittalArchFormInputs(),
@@ -1872,8 +1767,7 @@ describe('Ticket #351 CQRS Integration: Multi-Candidate SelectDocumentLog Disamb
             [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: [SPACE_NAME] } },
             [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-arch'] } },
             SelectEmailMessage: { stringInputs: { value: ['msg-ambig-351'] } },
-            SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-            SelectAttachments: { stringInputs: { value: ['part-arch-1'] } },
+            SelectFiles: { stringInputs: { value: ['part-arch-1'] } },
             SaveEmailToPdf: { stringInputs: { value: ['false'] } },
             [SELECT_DOCUMENT_LOG_KEY]: { stringInputs: { value: ['log-deleted'] } },
             ...buildSubmittalArchFormInputs({

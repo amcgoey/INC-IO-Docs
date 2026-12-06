@@ -1945,7 +1945,8 @@ describe('App integration tests', () => {
       expect(res.statusCode).toBe(200);
       const body = JSON.parse(res.payload);
       expect(body.action.navigations[0].pushCard.header.title).toBe('INC-IO Engine');
-      expect(body.action.navigations[0].pushCard.sections[0].header).toBe('Document Type');
+      expect(body.action.navigations[0].pushCard.sections[0].header).toBe('File Selection');
+      expect(body.action.navigations[0].pushCard.sections[1].header).toBe('Document Type');
     });
 
   });

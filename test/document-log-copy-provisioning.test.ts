@@ -567,11 +567,6 @@ describe('Ticket #350 CQRS Integration: Idempotent User-Triggered Copy Log Provi
       gmailCopyBtn?.onClick as { action?: { parameters?: Array<{ key: string; value: string }> } }
     )?.action?.parameters;
     expect(copyParams).toContainEqual({ key: 'action', value: 'copyDocumentLog' });
-    expect(copyParams).toContainEqual({
-      key: 'previousAttachments',
-      value: JSON.stringify(['part-350-1', 'part-350-2']),
-    });
-    expect(copyParams).toContainEqual({ key: 'previousDriveUrl', value: '' });
     expect(copyParams).toContainEqual({ key: 'previousMessageId', value: 'msg-copy-350' });
     expect(findButton(initialCard!, 'Process Document')?.disabled).toBe(true);
     expect(nock.isDone()).toBe(true);
@@ -670,8 +665,6 @@ describe('Ticket #350 CQRS Integration: Idempotent User-Triggered Copy Log Provi
           hostApp: 'GMAIL',
           parameters: {
             action: 'copyDocumentLog',
-            previousAttachments: JSON.stringify(['part-350-1']),
-            previousDriveUrl: '',
             previousMessageId: 'msg-copy-350',
           },
           formInputs: {
@@ -679,8 +672,7 @@ describe('Ticket #350 CQRS Integration: Idempotent User-Triggered Copy Log Provi
             [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: [spaceName] } },
             [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-arch'] } },
             SelectEmailMessage: { stringInputs: { value: ['msg-copy-350'] } },
-            SelectFileSource: { stringInputs: { value: ['Email Attachments'] } },
-            SelectAttachments: { stringInputs: { value: ['part-350-1'] } },
+            SelectFiles: { stringInputs: { value: ['part-350-1'] } },
             [getDocumentInfoWidgetName('title', 'submittal-arch')]: {
               stringInputs: { value: ['Gmail Custom Submittal'] },
             },
@@ -702,7 +694,7 @@ describe('Ticket #350 CQRS Integration: Idempotent User-Triggered Copy Log Provi
 
     // Gmail partial attachment selection preserved (part-350-1 checked, part-350-2 unchecked)
     const fileSec = findSection(gmailUpdatedCard!, 'File Selection');
-    const attItems = fileSec?.widgets.find((w) => w.selectionInput?.name === 'SelectAttachments')
+    const attItems = fileSec?.widgets.find((w) => w.selectionInput?.name === 'SelectFiles')
       ?.selectionInput?.items;
     expect(attItems).toEqual([
       { text: '071200-001_Waterproofing.pdf', value: 'part-350-1', selected: true },
@@ -711,10 +703,9 @@ describe('Ticket #350 CQRS Integration: Idempotent User-Triggered Copy Log Provi
     expect(nock.isDone()).toBe(true);
   });
 
-  it('Gmail CQRS: preserves Google Drive URL mode on copyDocumentLog and recovers cleanly on 403 folder-creation error keeping Process Document disabled', async () => {
+  it('Gmail CQRS: recovers cleanly on 403 folder-creation error keeping Process Document disabled', async () => {
     const driveId = 'drive-gmail-403-350';
     const spaceName = 'Harborview Hotel';
-    const driveUrl = 'https://drive.google.com/file/d/drive-url-file-350/view';
 
     nock('https://www.googleapis.com', {
       reqheaders: { authorization: 'Bearer ya29.gmail-only-403' },
@@ -773,8 +764,6 @@ describe('Ticket #350 CQRS Integration: Idempotent User-Triggered Copy Log Provi
           hostApp: 'GMAIL',
           parameters: {
             action: 'copyDocumentLog',
-            previousAttachments: JSON.stringify(['part-350-2']),
-            previousDriveUrl: driveUrl,
             previousMessageId: 'msg-copy-350',
           },
           formInputs: {
@@ -782,8 +771,7 @@ describe('Ticket #350 CQRS Integration: Idempotent User-Triggered Copy Log Provi
             [getDocumentSpaceWidgetName('projects')]: { stringInputs: { value: [spaceName] } },
             [getDocumentTypeWidgetName('projects')]: { stringInputs: { value: ['submittal-arch'] } },
             SelectEmailMessage: { stringInputs: { value: ['msg-copy-350'] } },
-            SelectFileSource: { stringInputs: { value: ['Google Drive URL'] } },
-            InputDriveURL: { stringInputs: { value: [driveUrl] } },
+            SelectFiles: { stringInputs: { value: ['part-350-2'] } },
             [getDocumentInfoWidgetName('title', 'submittal-arch')]: {
               stringInputs: { value: ['Drive URL Submittal'] },
             },
@@ -804,21 +792,12 @@ describe('Ticket #350 CQRS Integration: Idempotent User-Triggered Copy Log Provi
     expect(findButton(updatedCard!, 'Process Document')?.disabled).toBe(true);
     expect(readDocInfoText(updatedCard!, 'title', 'submittal-arch')).toBe('Drive URL Submittal');
 
-    // Google Drive URL mode and InputDriveURL preserved; Copy Log button carries previousAttachments forward
-    const fileSec = findSection(updatedCard!, 'File Selection');
-    expect(
-      fileSec?.widgets.find((w) => w.textInput?.name === 'InputDriveURL')?.textInput?.value
-    ).toBe(driveUrl);
     const copyBtnParams = (
       findButton(updatedCard!, 'Copy Log')?.onClick as {
         action?: { parameters?: Array<{ key: string; value: string }> };
       }
     )?.action?.parameters;
-    expect(copyBtnParams).toContainEqual({
-      key: 'previousAttachments',
-      value: JSON.stringify(['part-350-2']),
-    });
-    expect(copyBtnParams).toContainEqual({ key: 'previousDriveUrl', value: driveUrl });
+    expect(copyBtnParams).toContainEqual({ key: 'previousMessageId', value: 'msg-copy-350' });
     expect(nock.isDone()).toBe(true);
   });
 });

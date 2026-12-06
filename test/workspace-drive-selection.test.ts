@@ -63,7 +63,8 @@ describe('Workspace-to-Drive E2E: Selection & Pass 1 Routing', () => {
       expect(cardResponse.action).toBeDefined();
       const pushCard = cardResponse.action.navigations[0].pushCard;
       expect(pushCard.header.title).toBe('INC-IO Engine');
-      expect(pushCard.sections[0].header).toBe('Document Type');
+      expect(pushCard.sections[0].header).toBe('File Selection');
+      expect(pushCard.sections[1].header).toBe('Document Type');
     });
 
     it('returns 401 Unauthorized when JWT token is invalid or missing', async () => {

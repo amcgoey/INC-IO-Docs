@@ -19,18 +19,6 @@ export interface FileSelectionOptions {
     value?: string | undefined;
     onChangeAction?: UiViewAction | undefined;
   } | undefined;
-  fileSourceDropdown?: {
-    name: string;
-    label?: string | undefined;
-    onChangeAction?: UiViewAction | undefined;
-  } | undefined;
-  urlInput?: {
-    name: string;
-    label: string;
-    hintText: string;
-    activeOnSourceValue: string;
-    onChangeAction?: UiViewAction | undefined;
-  } | undefined;
 }
 
 export function buildFileSelectionSection(
@@ -43,10 +31,9 @@ export function buildFileSelectionSection(
   const inputName = options?.inputName ?? 'SelectFiles';
 
   const normSelectionState = Array.isArray(selectionState)
-    ? { files: selectionState, fileSources: undefined, threadMessages: undefined }
+    ? { files: selectionState, threadMessages: undefined }
     : selectionState;
   const files = normSelectionState?.files;
-  const fileSources = normSelectionState?.fileSources;
   const threadMessages = normSelectionState?.threadMessages;
 
   const widgets: UiViewWidget[] = [];
@@ -68,56 +55,20 @@ export function buildFileSelectionSection(
     });
   }
 
-  if (options?.fileSourceDropdown && fileSources && fileSources.length > 0) {
+  if (!files || files.length === 0) {
     widgets.push({
-      selectionInput: {
-        name: options.fileSourceDropdown.name,
-        ...(options.fileSourceDropdown.label !== undefined
-          ? { label: options.fileSourceDropdown.label }
-          : {}),
-        type: 'DROPDOWN',
-        items: fileSources,
-        ...(options.fileSourceDropdown.onChangeAction
-          ? { onChangeAction: options.fileSourceDropdown.onChangeAction }
-          : {}),
-      },
-    });
-  }
-
-  const isUrlActive = Boolean(
-    options?.urlInput &&
-      options?.fileSourceDropdown &&
-      options.formData?.[options.fileSourceDropdown.name] === options.urlInput.activeOnSourceValue
-  );
-
-  if (isUrlActive) {
-    widgets.push({
-      textInput: {
-        name: options!.urlInput!.name,
-        label: options!.urlInput!.label,
-        hintText: options!.urlInput!.hintText,
-        value: (options?.formData?.[options!.urlInput!.name] as string) ?? '',
-        ...(options!.urlInput!.onChangeAction
-          ? { onChangeAction: options!.urlInput!.onChangeAction }
-          : {}),
+      textParagraph: {
+        text: emptyText,
       },
     });
   } else {
-    if (!files || files.length === 0) {
-      widgets.push({
-        textParagraph: {
-          text: emptyText,
-        },
-      });
-    } else {
-      widgets.push({
-        selectionInput: {
-          name: inputName,
-          type: 'CHECK_BOX',
-          items: files,
-        },
-      });
-    }
+    widgets.push({
+      selectionInput: {
+        name: inputName,
+        type: 'CHECK_BOX',
+        items: files,
+      },
+    });
   }
 
   if (options?.toggleInput) {

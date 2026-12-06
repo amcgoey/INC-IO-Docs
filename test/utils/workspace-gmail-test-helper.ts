@@ -1,7 +1,6 @@
 import * as path from 'node:path';
 import { beforeAll, beforeEach, afterEach, afterAll, vi } from 'vitest';
 import nock from 'nock';
-import { PDFDocument } from 'pdf-lib';
 import { createApp, type AppInstance } from '../../src/app/server';
 import type { WorkspaceAuthVerifierPort } from '../../src/infrastructure/workspace-addon/api';
 import { AppManifestProvider } from '../../src/infrastructure/manifest/app-manifest-provider';
@@ -11,16 +10,10 @@ import { createAnonymizedSubmittalCoverSheetPdf } from '../fixtures/submittal-co
 import { mockEmptyDocumentLogSheetsRead } from './workspace-drive-test-helper';
 
 let cachedCoverSheetPdfBytes: Uint8Array | undefined;
-let cachedFlatPdfBytes: Uint8Array | undefined;
 
 export async function getCachedCoverSheetPdfBytes(): Promise<Uint8Array> {
   cachedCoverSheetPdfBytes ??= await createAnonymizedSubmittalCoverSheetPdf();
   return cachedCoverSheetPdfBytes;
-}
-
-export async function getCachedFlatPdfBytes(): Promise<Uint8Array> {
-  cachedFlatPdfBytes ??= await (await PDFDocument.create()).save();
-  return cachedFlatPdfBytes;
 }
 
 export interface WorkspaceGmailTestContext {
