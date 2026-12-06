@@ -11,10 +11,16 @@ const infra = new AppInfrastructure("app-infra", {
   image: infraConfig.get("image"),
   port: infraConfig.getNumber("port"),
   minInstances: infraConfig.getNumber("minInstances"),
+  pickerServiceName: infraConfig.get("pickerServiceName"),
+  pickerEnv: infraConfig.get("pickerEnv") as "dev" | "prod" | undefined,
+  pickerImage: infraConfig.get("pickerImage"),
   submittalCoverSheetTemplateId: infraConfig.requireSecret("submittalCoverSheetTemplateId"),
   workspaceAddonOauthClientId: infraConfig.require("workspaceAddonOauthClientId"),
+  pickerOauthClientId: infraConfig.require("pickerOauthClientId"),
+  pickerApiKey: infraConfig.requireSecret("pickerApiKey"),
 });
 
 export const repositoryUrl = infra.repositoryUrl;
 export const serviceUrl = infra.serviceUrl;
+export const pickerUrl = infra.pickerUrl;
 export const invokerServiceAccountEmail = infra.invokerServiceAccountEmail;

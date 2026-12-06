@@ -24,6 +24,11 @@ const config: KnipConfig = {
       project: ['**/*.ts!', '!**/*.test.ts!'],
       includeEntryExports: false,
     },
+    picker: {
+      entry: ['src/server/index.ts!', 'src/client/main.ts!'],
+      project: ['src/**/*.ts!', '!src/**/*.test.ts!'],
+      includeEntryExports: false,
+    },
   },
 };
 

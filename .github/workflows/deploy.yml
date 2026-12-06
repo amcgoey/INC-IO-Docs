@@ -108,6 +108,34 @@ jobs:
             docker push "$IMAGE_VERSION_TAG"
           fi
 
+      - name: Build Picker Docker Image with Version Tags
+        id: build-picker-image
+        run: |
+          PACKAGE_VERSION="${PACKAGE_VERSION:-$(node -p "require('./package.json').version")}"
+          PICKER_IMAGE_PATH="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO_NAME}/inc-io-docs-picker"
+          PICKER_IMAGE_SHA_TAG="${PICKER_IMAGE_PATH}:${GITHUB_SHA}"
+          PICKER_IMAGE_LATEST="${PICKER_IMAGE_PATH}:latest"
+
+          PICKER_TAG_ARGS=("-t" "$PICKER_IMAGE_SHA_TAG" "-t" "$PICKER_IMAGE_LATEST")
+          if [ "$DEPLOY_ENV" = "prod" ]; then
+            PICKER_IMAGE_VERSION_TAG="${PICKER_IMAGE_PATH}:v${PACKAGE_VERSION}"
+            PICKER_TAG_ARGS+=("-t" "$PICKER_IMAGE_VERSION_TAG")
+            echo "PICKER_IMAGE_VERSION_TAG=$PICKER_IMAGE_VERSION_TAG" >> $GITHUB_ENV
+          fi
+
+          docker build "${PICKER_TAG_ARGS[@]}" ./picker
+
+          echo "PICKER_IMAGE_SHA_TAG=$PICKER_IMAGE_SHA_TAG" >> $GITHUB_ENV
+          echo "PICKER_IMAGE_LATEST=$PICKER_IMAGE_LATEST" >> $GITHUB_ENV
+
+      - name: Push Picker Docker Image
+        run: |
+          docker push "$PICKER_IMAGE_SHA_TAG"
+          docker push "$PICKER_IMAGE_LATEST"
+          if [ "$DEPLOY_ENV" = "prod" ]; then
+            docker push "$PICKER_IMAGE_VERSION_TAG"
+          fi
+
       - name: Validate Required Template Secrets
         env:
           SUBMITTAL_COVER_SHEET_TEMPLATE_ID: ${{ secrets.SUBMITTAL_COVER_SHEET_TEMPLATE_ID }}
@@ -130,6 +158,20 @@ jobs:
             exit 1
           fi
 
+      - name: Validate Required Picker Credentials
+        env:
+          PICKER_OAUTH_CLIENT_ID: ${{ vars.PICKER_OAUTH_CLIENT_ID }}
+          PICKER_API_KEY: ${{ secrets.PICKER_API_KEY }}
+        run: |
+          if [ -z "$PICKER_OAUTH_CLIENT_ID" ] || [ "$PICKER_OAUTH_CLIENT_ID" = "null" ] || [ "$PICKER_OAUTH_CLIENT_ID" = "undefined" ]; then
+            echo "Error: PICKER_OAUTH_CLIENT_ID variable is missing or invalid in the $DEPLOY_ENV environment." >&2
+            exit 1
+          fi
+          if [ -z "$PICKER_API_KEY" ] || [ "$PICKER_API_KEY" = "null" ] || [ "$PICKER_API_KEY" = "undefined" ]; then
+            echo "Error: PICKER_API_KEY secret is missing or invalid in the $DEPLOY_ENV environment." >&2
+            exit 1
+          fi
+
       - name: Deploy App to Cloud Run
         uses: pulumi/actions@v7
         with:
@@ -141,11 +183,18 @@ jobs:
           config-map: |
             image:
               value: ${{ env.IMAGE_SHA_TAG }}
+            pickerImage:
+              value: ${{ env.PICKER_IMAGE_SHA_TAG }}
             submittalCoverSheetTemplateId:
               value: "${{ secrets.SUBMITTAL_COVER_SHEET_TEMPLATE_ID }}"
               secret: true
             workspaceAddonOauthClientId:
               value: "${{ vars.WORKSPACE_ADDON_OAUTH_CLIENT_ID }}"
+            pickerOauthClientId:
+              value: "${{ vars.PICKER_OAUTH_CLIENT_ID }}"
+            pickerApiKey:
+              value: "${{ secrets.PICKER_API_KEY }}"
+              secret: true
         env:
           PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE || '' }}
 
@@ -153,7 +202,9 @@ jobs:
         id: pulumi-output
         run: |
           SERVICE_URL=$(pulumi stack output serviceUrl --cwd ./infra/pulumi -s "$PULUMI_STACK")
+          PICKER_URL=$(pulumi stack output pickerUrl --cwd ./infra/pulumi -s "$PULUMI_STACK")
           echo "SERVICE_URL=$SERVICE_URL" >> $GITHUB_ENV
+          echo "PICKER_URL=$PICKER_URL" >> $GITHUB_ENV
 
       - name: Mint OIDC Identity Token for Smoke Test
         id: smoke-id-token
@@ -169,7 +220,7 @@ jobs:
 
       - name: Generate Google Workspace Add-on Manifest
         run: |
-          npm run generate:manifest -- --service-url "$SERVICE_URL" --environment "$DEPLOY_ENV"
+          npm run generate:manifest -- --service-url "$SERVICE_URL" --picker-url "$PICKER_URL" --environment "$DEPLOY_ENV"
 
       - name: Deploy Google Workspace Add-on Manifest
         run: |
@@ -191,6 +242,7 @@ jobs:
         run: |
           npm run verify:deployment -- \
             --service-url "$SERVICE_URL" \
+            --picker-url "$PICKER_URL" \
             --service-name "$SERVICE_NAME" \
             --region "$REGION" \
             --project-id "$PROJECT_ID" \

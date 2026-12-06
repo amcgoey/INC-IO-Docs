@@ -1,3 +1,4 @@
+import * as http from 'node:http';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
@@ -5,6 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { describe, it, expect } from 'vitest';
 import * as YAML from 'yaml';
 import {
+  createCliAndHttpReadinessAdapter,
   verifyDeploymentReadiness,
   type DeploymentReadinessPort,
 } from '../infra/deployment-readiness';
@@ -103,7 +105,9 @@ describe('Infrastructure and Build Isolation Workflow (#239)', () => {
       const pkg = JSON.parse(content);
 
       expect(pkg.scripts?.build).toBe('tsc -p tsconfig.build.json');
-      expect(pkg.scripts?.typecheck).toBe('tsc --noEmit && npm --prefix infra/pulumi run typecheck');
+      expect(pkg.scripts?.typecheck).toBe(
+        'tsc --noEmit && npm --prefix infra/pulumi run typecheck && npm --prefix picker run typecheck'
+      );
     });
   });
 
@@ -240,6 +244,15 @@ describe('Infrastructure and Build Isolation Workflow (#239)', () => {
       const pushDockerIdx = steps.findIndex(
         (s) => s.name === 'Push Docker Image'
       );
+      const buildPickerIdx = steps.findIndex(
+        (s) => s.name === 'Build Picker Docker Image with Version Tags'
+      );
+      const pushPickerIdx = steps.findIndex(
+        (s) => s.name === 'Push Picker Docker Image'
+      );
+      const validatePickerIdx = steps.findIndex(
+        (s) => s.name === 'Validate Required Picker Credentials'
+      );
       const deployAppIdx = steps.findIndex(
         (s) => s.name === 'Deploy App to Cloud Run'
       );
@@ -271,15 +284,27 @@ describe('Infrastructure and Build Isolation Workflow (#239)', () => {
       expect(pushDockerIdx).toBeGreaterThan(buildDockerIdx);
       expect(pushDockerIdx).toBeGreaterThan(dockerAuthIdx);
 
-      // 4) Docker push occurs before Deploy App to Cloud Run
-      expect(deployAppIdx).toBeGreaterThan(pushDockerIdx);
+      // 3b) Picker Docker build occurs after main Docker build, and Picker push occurs after Picker build and Docker auth
+      expect(buildPickerIdx).toBeGreaterThan(buildDockerIdx);
+      expect(pushPickerIdx).toBeGreaterThan(buildPickerIdx);
+      expect(pushPickerIdx).toBeGreaterThan(dockerAuthIdx);
 
-      // Verify Cloud Run deployment binds image to ${{ env.IMAGE_SHA_TAG }}
+      // 4) Docker pushes and Picker credential validation occur before Deploy App to Cloud Run
+      expect(validatePickerIdx).toBeGreaterThanOrEqual(0);
+      expect(deployAppIdx).toBeGreaterThan(pushDockerIdx);
+      expect(deployAppIdx).toBeGreaterThan(pushPickerIdx);
+      expect(deployAppIdx).toBeGreaterThan(validatePickerIdx);
+
+      // Verify Cloud Run deployment binds image to ${{ env.IMAGE_SHA_TAG }} and Picker config-map keys
       const deployStep = steps[deployAppIdx];
       expect(deployStep.with).toBeDefined();
       const deployConfigMap = String(deployStep.with?.['config-map'] ?? '');
       expect(deployConfigMap).toContain('image:');
       expect(deployConfigMap).toContain('${{ env.IMAGE_SHA_TAG }}');
+      expect(deployConfigMap).toContain('pickerImage:');
+      expect(deployConfigMap).toContain('${{ env.PICKER_IMAGE_SHA_TAG }}');
+      expect(deployConfigMap).toContain('pickerOauthClientId:');
+      expect(deployConfigMap).toContain('pickerApiKey:');
 
       // 5) Pulumi output, manifest generation, manifest deployment, and smoke verification sequence
       expect(pulumiOutputIdx).toBeGreaterThan(deployAppIdx);
@@ -287,10 +312,21 @@ describe('Infrastructure and Build Isolation Workflow (#239)', () => {
       expect(deployManifestIdx).toBeGreaterThan(generateManifestIdx);
       expect(smokeTestIdx).toBeGreaterThan(deployManifestIdx);
 
-      // Verify manifest generation uses dynamic env
+      // Verify Pulumi output reads both serviceUrl and pickerUrl
+      const pulumiOutputStep = steps[pulumiOutputIdx];
+      expect(pulumiOutputStep.run).toContain('pulumi stack output serviceUrl');
+      expect(pulumiOutputStep.run).toContain('pulumi stack output pickerUrl');
+      expect(pulumiOutputStep.run).toContain('PICKER_URL=$PICKER_URL');
+
+      // Verify manifest generation uses dynamic env and picker URL
       const manifestStep = steps[generateManifestIdx];
       expect(manifestStep.run).toContain('--environment "$DEPLOY_ENV"');
       expect(manifestStep.run).toContain('--service-url "$SERVICE_URL"');
+      expect(manifestStep.run).toContain('--picker-url "$PICKER_URL"');
+
+      // Verify smoke test passes --picker-url
+      const smokeStep = steps[smokeTestIdx];
+      expect(smokeStep.run).toContain('--picker-url "$PICKER_URL"');
     });
 
     describe('Conditional bootstrap script execution behavior', () => {
@@ -508,6 +544,115 @@ ${buildStep!.run!}
           fs.rmSync(tempDir, { recursive: true, force: true });
         }
       });
+
+      it('exports Picker SHA and latest on develop, and adds v${PACKAGE_VERSION} on prod', () => {
+        const bashBin = findBash();
+        if (!bashBin) return;
+
+        const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'picker-docker-tag-test-'));
+        const githubEnvDev = path.join(tempDir, 'github_env_dev');
+        const githubEnvProd = path.join(tempDir, 'github_env_prod');
+        const dockerArgsLog = path.join(tempDir, 'docker_args.log');
+        fs.writeFileSync(githubEnvDev, '', 'utf8');
+        fs.writeFileSync(githubEnvProd, '', 'utf8');
+        fs.writeFileSync(dockerArgsLog, '', 'utf8');
+
+        const fakeDocker = path.join(tempDir, 'docker');
+        const dockerScript = `#!/usr/bin/env bash
+echo "$*" >> "${toBashPath(dockerArgsLog)}"
+exit 0
+`;
+        fs.writeFileSync(fakeDocker, dockerScript, { mode: 0o755 });
+
+        try {
+          const steps = getDeployWorkflowSteps();
+          const buildPickerStep = steps.find(
+            (s) => s.name === 'Build Picker Docker Image with Version Tags'
+          );
+          expect(buildPickerStep).toBeDefined();
+
+          // Dev execution
+          const devScript = `
+export PATH="${toBashPath(tempDir)}:$PATH"
+export GITHUB_ENV="${toBashPath(githubEnvDev)}"
+export GITHUB_SHA="mocksha123456"
+export DEPLOY_ENV="dev"
+export REGION="us-east4"
+export PROJECT_ID="inc-io-docs-dev"
+export REPO_NAME="inc-io-docs"
+
+${buildPickerStep!.run!}
+`;
+          execFileSync(bashBin, ['-c', devScript], { cwd: ROOT_DIR, encoding: 'utf8' });
+          const devEnv = fs.readFileSync(githubEnvDev, 'utf8');
+          expect(devEnv).toContain('PICKER_IMAGE_SHA_TAG=us-east4-docker.pkg.dev/inc-io-docs-dev/inc-io-docs/inc-io-docs-picker:mocksha123456');
+          expect(devEnv).toContain('PICKER_IMAGE_LATEST=us-east4-docker.pkg.dev/inc-io-docs-dev/inc-io-docs/inc-io-docs-picker:latest');
+          expect(devEnv).not.toContain('PICKER_IMAGE_VERSION_TAG=');
+
+          // Prod execution
+          const prodScript = `
+export PATH="${toBashPath(tempDir)}:$PATH"
+export GITHUB_ENV="${toBashPath(githubEnvProd)}"
+export GITHUB_SHA="mocksha123456"
+export DEPLOY_ENV="prod"
+export REGION="us-east4"
+export PROJECT_ID="inc-io-docs-prod"
+export REPO_NAME="inc-io-docs"
+
+${buildPickerStep!.run!}
+`;
+          execFileSync(bashBin, ['-c', prodScript], { cwd: ROOT_DIR, encoding: 'utf8' });
+          const prodEnv = fs.readFileSync(githubEnvProd, 'utf8');
+          expect(prodEnv).toContain('PICKER_IMAGE_SHA_TAG=us-east4-docker.pkg.dev/inc-io-docs-prod/inc-io-docs/inc-io-docs-picker:mocksha123456');
+          expect(prodEnv).toContain('PICKER_IMAGE_LATEST=us-east4-docker.pkg.dev/inc-io-docs-prod/inc-io-docs/inc-io-docs-picker:latest');
+          expect(prodEnv).toContain('PICKER_IMAGE_VERSION_TAG=us-east4-docker.pkg.dev/inc-io-docs-prod/inc-io-docs/inc-io-docs-picker:v0.5.1');
+
+          const dockerCalls = fs.readFileSync(dockerArgsLog, 'utf8');
+          expect(dockerCalls).toContain('./picker');
+        } finally {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+        }
+      });
+    });
+
+    describe('Picker credential validation script behavior (#505)', () => {
+      it('fails fast when PICKER_OAUTH_CLIENT_ID or PICKER_API_KEY is missing, null, or undefined, and passes when valid', () => {
+        const bashBin = findBash();
+        if (!bashBin) return;
+
+        const steps = getDeployWorkflowSteps();
+        const validateStep = steps.find(
+          (s) => s.name === 'Validate Required Picker Credentials'
+        );
+        expect(validateStep).toBeDefined();
+        const script = validateStep!.run!;
+
+        for (const invalidVal of ['', 'null', 'undefined']) {
+          expect(() =>
+            execFileSync(
+              bashBin,
+              ['-c', `export DEPLOY_ENV="dev"; export PICKER_OAUTH_CLIENT_ID="${invalidVal}"; export PICKER_API_KEY="AIzaSyValidKey123";\n${script}`],
+              { cwd: ROOT_DIR, encoding: 'utf8', stdio: 'pipe' }
+            )
+          ).toThrow();
+
+          expect(() =>
+            execFileSync(
+              bashBin,
+              ['-c', `export DEPLOY_ENV="dev"; export PICKER_OAUTH_CLIENT_ID="123-abc.apps.googleusercontent.com"; export PICKER_API_KEY="${invalidVal}";\n${script}`],
+              { cwd: ROOT_DIR, encoding: 'utf8', stdio: 'pipe' }
+            )
+          ).toThrow();
+        }
+
+        expect(() =>
+          execFileSync(
+            bashBin,
+            ['-c', `export DEPLOY_ENV="dev"; export PICKER_OAUTH_CLIENT_ID="123-abc.apps.googleusercontent.com"; export PICKER_API_KEY="AIzaSyValidKey123";\n${script}`],
+            { cwd: ROOT_DIR, encoding: 'utf8', stdio: 'pipe' }
+          )
+        ).not.toThrow();
+      });
     });
 
     describe('Post-deployment smoke verification module and workflow behavior (#243)', () => {
@@ -521,6 +666,11 @@ ${buildStep!.run!}
         authHttpStatus?: number;
         authResponseBody?: Record<string, unknown> | string;
         requiredTemplateEnvVars?: string[];
+        pickerUrl?: string;
+        getHttpResponses?: Record<
+          string,
+          { status: number; body: string; headers: Record<string, string> }
+        >;
       }
 
       async function runSmokeVerification(config: SmokeMockConfig = {}): Promise<{
@@ -599,12 +749,42 @@ ${buildStep!.run!}
               return {
                 status: config.authHttpStatus ?? 200,
                 body: authBody,
+                headers: {},
               };
             }
             calls.push(`postWorkspaceHomepage:unauth:${url}`);
             return {
               status: config.unauthHttpStatus ?? 401,
               body: '',
+              headers: {},
+            };
+          },
+          async getHttp({ url }) {
+            calls.push(`getHttp:${url}`);
+            if (config.getHttpResponses && url in config.getHttpResponses) {
+              return config.getHttpResponses[url]!;
+            }
+            if (url.endsWith('/config.json')) {
+              return {
+                status: 200,
+                body: JSON.stringify({
+                  env: 'dev',
+                  clientId: '1234567890-abc.apps.googleusercontent.com',
+                  apiKey: 'AIzaSyMockBrowserKey123',
+                  appId: '1234567890',
+                }),
+                headers: {
+                  'cache-control': 'no-store',
+                  'content-type': 'application/json',
+                },
+              };
+            }
+            return {
+              status: 200,
+              body: '<!doctype html><html></html>',
+              headers: {
+                'content-security-policy': "default-src 'self'",
+              },
             };
           },
         };
@@ -620,6 +800,7 @@ ${buildStep!.run!}
               oidcBearerCredential:
                 config.oidcCredential !== undefined ? config.oidcCredential : 'mock-oidc-jwt',
               requiredTemplateEnvVars: config.requiredTemplateEnvVars,
+              pickerUrl: config.pickerUrl,
             },
             adapter
           );
@@ -817,6 +998,240 @@ ${buildStep!.run!}
         expect(res.stderr).toContain('Failed to query Workspace Add-on deployment');
       });
 
+      it('passes Check 2 when pickerUrl is set and openLinkUrlPrefixes includes ${pickerUrl}/', async () => {
+        const res = await runSmokeVerification({
+          pickerUrl: 'https://inc-io-docs-picker-dev-example.a.run.app/',
+          addonJson: {
+            name: 'projects/inc-io-docs-dev/deployments/inc-io-docs',
+            addOns: {
+              common: {
+                homepageTrigger: {
+                  runFunction: 'https://inc-io-docs-dev-example.a.run.app/workspace/homepage',
+                },
+                openLinkUrlPrefixes: ['https://inc-io-docs-picker-dev-example.a.run.app/'],
+              },
+            },
+          },
+        });
+        expect(res.status).toBe(0);
+        expect(res.stdout).toContain('Workspace Add-on openLinkUrlPrefixes verified');
+      });
+
+      it('fails Check 2 when pickerUrl is set and openLinkUrlPrefixes is missing or mismatched', async () => {
+        const resMissing = await runSmokeVerification({
+          pickerUrl: 'https://inc-io-docs-picker-dev-example.a.run.app',
+        });
+        expect(resMissing.status).not.toBe(0);
+        expect(resMissing.stderr).toContain('openLinkUrlPrefixes');
+
+        const resWrong = await runSmokeVerification({
+          pickerUrl: 'https://inc-io-docs-picker-dev-example.a.run.app',
+          addonJson: {
+            addOns: {
+              common: {
+                homepageTrigger: {
+                  runFunction: 'https://inc-io-docs-dev-example.a.run.app/workspace/homepage',
+                },
+                openLinkUrlPrefixes: ['https://other-picker.a.run.app/'],
+              },
+            },
+          },
+        });
+        expect(resWrong.status).not.toBe(0);
+        expect(resWrong.stderr).toContain('openLinkUrlPrefixes');
+      });
+
+      it('probes Picker GET / and GET /config.json when pickerUrl is provided', async () => {
+        const pickerUrl = 'https://inc-io-docs-picker-dev-example.a.run.app';
+        const res = await runSmokeVerification({
+          pickerUrl,
+          addonJson: {
+            addOns: {
+              common: {
+                homepageTrigger: {
+                  runFunction: 'https://inc-io-docs-dev-example.a.run.app/workspace/homepage',
+                },
+                openLinkUrlPrefixes: [`${pickerUrl}/`],
+              },
+            },
+          },
+        });
+        expect(res.status).toBe(0);
+        expect(res.calls).toEqual([
+          'describeCloudRunService:inc-io-docs-service:us-east4:inc-io-docs-dev',
+          'describeWorkspaceAddonDeployment:inc-io-docs:inc-io-docs-dev',
+          'postWorkspaceHomepage:unauth:https://inc-io-docs-dev-example.a.run.app/workspace/homepage',
+          'postWorkspaceHomepage:auth:https://inc-io-docs-dev-example.a.run.app/workspace/homepage',
+          `getHttp:${pickerUrl}/`,
+          `getHttp:${pickerUrl}/config.json`,
+        ]);
+        expect(res.stdout).toContain('Picker index HTML and security headers verified');
+        expect(res.stdout).toContain('Picker runtime config verified (env=dev)');
+      });
+
+      it('fails Picker GET / probe on non-200, COOP/COEP present, or missing CSP', async () => {
+        const pickerUrl = 'https://inc-io-docs-picker-dev-example.a.run.app';
+        const validAddon = {
+          addOns: {
+            common: {
+              homepageTrigger: {
+                runFunction: 'https://inc-io-docs-dev-example.a.run.app/workspace/homepage',
+              },
+              openLinkUrlPrefixes: [`${pickerUrl}/`],
+            },
+          },
+        };
+
+        const cases: Array<{
+          label: string;
+          indexResp: { status: number; body: string; headers: Record<string, string> };
+          expectedError: string;
+        }> = [
+          {
+            label: 'non-200',
+            indexResp: { status: 503, body: '', headers: { 'content-security-policy': "default-src 'self'" } },
+            expectedError: '503',
+          },
+          {
+            label: 'COOP present',
+            indexResp: {
+              status: 200,
+              body: '<html></html>',
+              headers: {
+                'content-security-policy': "default-src 'self'",
+                'cross-origin-opener-policy': 'same-origin',
+              },
+            },
+            expectedError: 'Cross-Origin-Opener-Policy',
+          },
+          {
+            label: 'COEP present',
+            indexResp: {
+              status: 200,
+              body: '<html></html>',
+              headers: {
+                'content-security-policy': "default-src 'self'",
+                'cross-origin-embedder-policy': 'require-corp',
+              },
+            },
+            expectedError: 'Cross-Origin-Embedder-Policy',
+          },
+          {
+            label: 'CSP missing',
+            indexResp: {
+              status: 200,
+              body: '<html></html>',
+              headers: {},
+            },
+            expectedError: 'Content-Security-Policy',
+          },
+        ];
+
+        for (const c of cases) {
+          const res = await runSmokeVerification({
+            pickerUrl,
+            addonJson: validAddon,
+            getHttpResponses: {
+              [`${pickerUrl}/`]: c.indexResp,
+            },
+          });
+          expect(res.status, c.label).not.toBe(0);
+          expect(res.stderr, c.label).toContain(c.expectedError);
+        }
+      });
+
+      it('fails Picker GET /config.json probe on non-200, wrong Cache-Control, invalid JSON, or invalid config fields', async () => {
+        const pickerUrl = 'https://inc-io-docs-picker-dev-example.a.run.app';
+        const validAddon = {
+          addOns: {
+            common: {
+              homepageTrigger: {
+                runFunction: 'https://inc-io-docs-dev-example.a.run.app/workspace/homepage',
+              },
+              openLinkUrlPrefixes: [`${pickerUrl}/`],
+            },
+          },
+        };
+
+        const cases: Array<{
+          label: string;
+          configResp: { status: number; body: string; headers: Record<string, string> };
+          expectedError: string;
+        }> = [
+          {
+            label: 'non-200',
+            configResp: { status: 404, body: '', headers: { 'cache-control': 'no-store' } },
+            expectedError: '404',
+          },
+          {
+            label: 'missing no-store',
+            configResp: {
+              status: 200,
+              body: JSON.stringify({ env: 'prod', clientId: 'cid', apiKey: 'ak', appId: 'aid' }),
+              headers: { 'cache-control': 'no-cache' },
+            },
+            expectedError: 'no-store',
+          },
+          {
+            label: 'invalid json',
+            configResp: {
+              status: 200,
+              body: 'not-json',
+              headers: { 'cache-control': 'no-store' },
+            },
+            expectedError: 'not valid JSON',
+          },
+          {
+            label: 'invalid env',
+            configResp: {
+              status: 200,
+              body: JSON.stringify({ env: 'staging', clientId: 'cid', apiKey: 'ak', appId: 'aid' }),
+              headers: { 'cache-control': 'no-store' },
+            },
+            expectedError: 'failed validation',
+          },
+          {
+            label: 'empty clientId',
+            configResp: {
+              status: 200,
+              body: JSON.stringify({ env: 'prod', clientId: '  ', apiKey: 'ak', appId: 'aid' }),
+              headers: { 'cache-control': 'no-store' },
+            },
+            expectedError: 'failed validation',
+          },
+          {
+            label: 'empty apiKey',
+            configResp: {
+              status: 200,
+              body: JSON.stringify({ env: 'prod', clientId: 'cid', apiKey: '', appId: 'aid' }),
+              headers: { 'cache-control': 'no-store' },
+            },
+            expectedError: 'failed validation',
+          },
+          {
+            label: 'empty appId',
+            configResp: {
+              status: 200,
+              body: JSON.stringify({ env: 'prod', clientId: 'cid', apiKey: 'ak', appId: '' }),
+              headers: { 'cache-control': 'no-store' },
+            },
+            expectedError: 'failed validation',
+          },
+        ];
+
+        for (const c of cases) {
+          const res = await runSmokeVerification({
+            pickerUrl,
+            addonJson: validAddon,
+            getHttpResponses: {
+              [`${pickerUrl}/config.json`]: c.configResp,
+            },
+          });
+          expect(res.status, c.label).not.toBe(0);
+          expect(res.stderr, c.label).toContain(c.expectedError);
+        }
+      });
+
       it('fails Check 3 when unauthenticated probe returns HTTP 200 instead of 401 or 403', async () => {
         const res = await runSmokeVerification({
           unauthHttpStatus: 200,
@@ -865,6 +1280,40 @@ ${buildStep!.run!}
         });
         expect(res.status).not.toBe(0);
         expect(res.stderr).toContain('not a valid Google Workspace Card response');
+      });
+
+      it('exposes lowercase response headers on GET and POST probes in createCliAndHttpReadinessAdapter', async () => {
+        const server = http.createServer((req, res) => {
+          res.writeHead(200, {
+            'Content-Type': 'text/plain',
+            'X-Custom-Header': 'CustomValue',
+            'Cache-Control': 'no-store',
+          });
+          res.end(req.method === 'GET' ? 'get-ok' : 'post-ok');
+        });
+
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+        try {
+          const address = server.address();
+          if (!address || typeof address === 'string') {
+            throw new Error('Expected numeric server port');
+          }
+          const baseUrl = `http://127.0.0.1:${address.port}`;
+          const adapter = createCliAndHttpReadinessAdapter();
+
+          const getResp = await adapter.getHttp({ url: `${baseUrl}/` });
+          expect(getResp.status).toBe(200);
+          expect(getResp.body).toBe('get-ok');
+          expect(getResp.headers['x-custom-header']).toBe('CustomValue');
+          expect(getResp.headers['cache-control']).toBe('no-store');
+
+          const postResp = await adapter.postWorkspaceHomepage({ url: `${baseUrl}/` });
+          expect(postResp.status).toBe(200);
+          expect(postResp.body).toBe('post-ok');
+          expect(postResp.headers['x-custom-header']).toBe('CustomValue');
+        } finally {
+          await new Promise<void>((resolve) => server.close(() => resolve()));
+        }
       });
     });
 
@@ -1048,6 +1497,7 @@ ${releaseStep!.run!}
       expect(res.status).not.toBe(0);
       expect(res.stderr).toContain('Missing required "--service-url"');
       expect(res.stderr).toContain('--id-token <token>');
+      expect(res.stderr).toContain('--picker-url <url>');
     });
 
     it('accepts --id-token and all required CLI flags, validating HTTPS before remote calls', () => {
@@ -1105,6 +1555,67 @@ ${releaseStep!.run!}
 
       expect(res.status).not.toBe(0);
       expect(res.stderr).toContain('serviceUrl must be a valid HTTPS URL');
+    });
+
+    it('accepts --picker-url CLI flag and validates HTTPS before remote calls', () => {
+      const res = spawnSync(
+        process.execPath,
+        [
+          tsxCli,
+          VERIFY_DEPLOYMENT_CLI_PATH,
+          '--service-url',
+          'https://secure.example.com',
+          '--service-name',
+          'test-service',
+          '--region',
+          'us-east4',
+          '--project-id',
+          'test-project',
+          '--repo-name',
+          'test-repo',
+          '--id-token',
+          'sample-bearer-credential',
+          '--picker-url',
+          'http://insecure-picker.example.com',
+        ],
+        {
+          cwd: ROOT_DIR,
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            SERVICE_URL: '',
+            SERVICE_NAME: '',
+            REGION: '',
+            PROJECT_ID: '',
+            REPO_NAME: '',
+            OIDC_ID_TOKEN: '',
+            PICKER_URL: '',
+          },
+        }
+      );
+
+      expect(res.status).not.toBe(0);
+      expect(res.stderr).toContain('pickerUrl must be a valid HTTPS URL');
+    });
+
+    it('accepts PICKER_URL environment variable and validates HTTPS before remote calls', () => {
+      const res = spawnSync(process.execPath, [tsxCli, VERIFY_DEPLOYMENT_CLI_PATH], {
+        cwd: ROOT_DIR,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          SERVICE_URL: 'https://secure.example.com',
+          SERVICE_NAME: 'test-service',
+          REGION: 'us-east4',
+          PROJECT_ID: 'test-project',
+          REPO_NAME: 'test-repo',
+          OIDC_ID_TOKEN: 'sample-env-bearer-credential',
+          PICKER_URL: 'http://insecure-picker-env.example.com',
+        },
+      });
+
+      expect(res.status).not.toBe(0);
+      expect(res.stderr).toContain('pickerUrl must be a valid HTTPS URL');
     });
   });
 });

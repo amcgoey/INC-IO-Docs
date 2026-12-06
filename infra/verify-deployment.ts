@@ -30,6 +30,7 @@ Options:
   --project-id <id>        GCP project ID (or env PROJECT_ID)
   --repo-name <name>       Workspace Add-on deployment / repository name (or env REPO_NAME)
   --id-token <token>       OIDC ID token for authorization (or env OIDC_ID_TOKEN)
+  --picker-url <url>       Optional HTTPS base URL of the Picker static service (or env PICKER_URL)
 `);
   process.exit(1);
 }
@@ -58,6 +59,7 @@ async function main(): Promise<void> {
         'project-id': { type: 'string' },
         'repo-name': { type: 'string' },
         'id-token': { type: 'string' },
+        'picker-url': { type: 'string' },
       },
       allowPositionals: false,
     });
@@ -72,6 +74,14 @@ async function main(): Promise<void> {
   const projectId = getRequiredOption(values, 'project-id', 'PROJECT_ID');
   const repoName = getRequiredOption(values, 'repo-name', 'REPO_NAME');
   const oidcBearerCredential = getRequiredOption(values, 'id-token', 'OIDC_ID_TOKEN');
+  const rawPickerFlag = values['picker-url'] as string | undefined;
+  const rawPickerEnv = process.env['PICKER_URL'];
+  const pickerUrl =
+    rawPickerFlag !== undefined
+      ? rawPickerFlag
+      : rawPickerEnv !== undefined && rawPickerEnv.trim() !== ''
+        ? rawPickerEnv
+        : undefined;
 
   const adapter = createCliAndHttpReadinessAdapter();
   const requiredTemplateEnvVars = loadRequiredTemplateEnvVars();
@@ -86,6 +96,7 @@ async function main(): Promise<void> {
         repoName,
         oidcBearerCredential,
         requiredTemplateEnvVars,
+        pickerUrl,
       },
       adapter
     );

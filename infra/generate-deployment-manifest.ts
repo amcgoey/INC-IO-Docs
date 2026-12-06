@@ -7,10 +7,11 @@ function printUsageAndExit(errorMessage?: string): never {
   if (errorMessage) {
     console.error(`Error: ${errorMessage}\n`);
   }
-  console.error(`Usage: npm run generate:manifest -- --service-url <url> --environment <dev|prod> [options]
+  console.error(`Usage: npm run generate:manifest -- --service-url <url> --picker-url <url> --environment <dev|prod> [options]
 
 Options:
   --service-url <url>      HTTPS base URL where the service is deployed (required)
+  --picker-url <url>       HTTPS base URL where the Picker static service is deployed (required)
   --environment <env>      Target environment: "dev" or "prod" (required)
   --template <path>        Path to deployment manifest template (default: infra/deployment.template.json)
   --output <path>          Path to write generated deployment manifest (default: infra/deployment.json)
@@ -28,6 +29,7 @@ function main(): void {
       args: process.argv.slice(2),
       options: {
         'service-url': { type: 'string' },
+        'picker-url': { type: 'string' },
         environment: { type: 'string' },
         template: { type: 'string' },
         output: { type: 'string' },
@@ -45,6 +47,11 @@ function main(): void {
   const serviceUrl = values['service-url'] as string | undefined;
   if (!serviceUrl) {
     printUsageAndExit('Missing required option "--service-url"');
+  }
+
+  const pickerUrl = values['picker-url'] as string | undefined;
+  if (!pickerUrl) {
+    printUsageAndExit('Missing required option "--picker-url"');
   }
 
   const environment = values['environment'] as string | undefined;
@@ -70,6 +77,7 @@ function main(): void {
     result = generateDeploymentManifest({
       templateContent,
       serviceUrl,
+      pickerUrl,
       environment,
       ...(addOnName ? { addOnName } : {}),
       ...(logoUrl ? { logoUrl } : {}),

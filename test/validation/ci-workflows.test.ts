@@ -351,6 +351,17 @@ describe('CI/CD & Release Workflow Contract Validation', () => {
         value: '${{ vars.WORKSPACE_ADDON_OAUTH_CLIENT_ID }}',
       });
       expect(parsedConfigMap.workspaceAddonOauthClientId?.secret).toBeUndefined();
+      expect(parsedConfigMap.pickerImage).toEqual({
+        value: '${{ env.PICKER_IMAGE_SHA_TAG }}',
+      });
+      expect(parsedConfigMap.pickerOauthClientId).toEqual({
+        value: '${{ vars.PICKER_OAUTH_CLIENT_ID }}',
+      });
+      expect(parsedConfigMap.pickerOauthClientId?.secret).toBeUndefined();
+      expect(parsedConfigMap.pickerApiKey).toEqual({
+        value: '${{ secrets.PICKER_API_KEY }}',
+        secret: true,
+      });
 
       const validateOauthStep = steps.find(
         (s) => s.run && s.run.includes('WORKSPACE_ADDON_OAUTH_CLIENT_ID')
@@ -358,7 +369,71 @@ describe('CI/CD & Release Workflow Contract Validation', () => {
       expect(validateOauthStep).toBeDefined();
     });
 
-    it('generates Workspace Add-on manifest with dynamic --environment flag', () => {
+    it('validates PICKER_OAUTH_CLIENT_ID (vars) and PICKER_API_KEY (secrets) fail-fast before Pulumi runs', () => {
+      const content = fs.readFileSync(DEPLOY_WORKFLOW_PATH, 'utf8');
+      const doc = YAML.parse(content);
+      const steps: Array<{ name?: string; env?: Record<string, string>; run?: string }> =
+        doc.jobs?.deploy?.steps || [];
+
+      const validateIdx = steps.findIndex(
+        (s) => s.name === 'Validate Required Picker Credentials'
+      );
+      const deployIdx = steps.findIndex((s) => s.name === 'Deploy App to Cloud Run');
+
+      expect(validateIdx).toBeGreaterThanOrEqual(0);
+      expect(deployIdx).toBeGreaterThan(validateIdx);
+
+      const validateStep = steps[validateIdx]!;
+      expect(validateStep.env?.PICKER_OAUTH_CLIENT_ID).toBe('${{ vars.PICKER_OAUTH_CLIENT_ID }}');
+      expect(validateStep.env?.PICKER_API_KEY).toBe('${{ secrets.PICKER_API_KEY }}');
+      expect(validateStep.run).toContain('PICKER_OAUTH_CLIENT_ID');
+      expect(validateStep.run).toContain('PICKER_API_KEY');
+      expect(validateStep.run).toContain('exit 1');
+    });
+
+    it('builds and pushes the inc-io-docs-picker container image from ./picker after Build Docker Image with Version Tags', () => {
+      const content = fs.readFileSync(DEPLOY_WORKFLOW_PATH, 'utf8');
+      const doc = YAML.parse(content);
+      const steps: Array<{ name?: string; run?: string }> = doc.jobs?.deploy?.steps || [];
+
+      const buildMainIdx = steps.findIndex((s) => s.name === 'Build Docker Image with Version Tags');
+      const buildPickerIdx = steps.findIndex(
+        (s) => s.name === 'Build Picker Docker Image with Version Tags'
+      );
+      const pushPickerIdx = steps.findIndex((s) => s.name === 'Push Picker Docker Image');
+
+      expect(buildMainIdx).toBeGreaterThanOrEqual(0);
+      expect(buildPickerIdx).toBeGreaterThan(buildMainIdx);
+      expect(pushPickerIdx).toBeGreaterThan(buildPickerIdx);
+
+      const buildPickerRun = steps[buildPickerIdx]?.run ?? '';
+      expect(buildPickerRun).toContain('inc-io-docs-picker');
+      expect(buildPickerRun).toContain('PICKER_IMAGE_SHA_TAG=');
+      expect(buildPickerRun).toContain('PICKER_IMAGE_LATEST=');
+      expect(buildPickerRun).toContain('docker build');
+      expect(buildPickerRun).toContain('./picker');
+
+      const pushPickerRun = steps[pushPickerIdx]?.run ?? '';
+      expect(pushPickerRun).toContain('docker push "$PICKER_IMAGE_SHA_TAG"');
+      expect(pushPickerRun).toContain('docker push "$PICKER_IMAGE_LATEST"');
+      expect(pushPickerRun).toContain('docker push "$PICKER_IMAGE_VERSION_TAG"');
+    });
+
+    it('reads serviceUrl and pickerUrl from Pulumi stack outputs and exports SERVICE_URL and PICKER_URL', () => {
+      const content = fs.readFileSync(DEPLOY_WORKFLOW_PATH, 'utf8');
+      const doc = YAML.parse(content);
+      const steps: Array<{ name?: string; run?: string }> = doc.jobs?.deploy?.steps || [];
+
+      const outputStep = steps.find((s) => s.name === 'Get Cloud Run URL from Pulumi');
+      expect(outputStep).toBeDefined();
+      const runScript = outputStep!.run!;
+      expect(runScript).toContain('pulumi stack output serviceUrl');
+      expect(runScript).toContain('pulumi stack output pickerUrl');
+      expect(runScript).toContain('echo "SERVICE_URL=$SERVICE_URL" >> $GITHUB_ENV');
+      expect(runScript).toContain('echo "PICKER_URL=$PICKER_URL" >> $GITHUB_ENV');
+    });
+
+    it('generates Workspace Add-on manifest with dynamic --environment flag and --picker-url', () => {
       const content = fs.readFileSync(DEPLOY_WORKFLOW_PATH, 'utf8');
       const doc = YAML.parse(content);
       const steps: Array<{ name?: string; run?: string }> = doc.jobs?.deploy?.steps || [];
@@ -370,6 +445,7 @@ describe('CI/CD & Release Workflow Contract Validation', () => {
       const runScript = manifestStep!.run!;
       expect(runScript).toContain('npm run generate:manifest --');
       expect(runScript).toContain('--service-url');
+      expect(runScript).toContain('--picker-url "$PICKER_URL"');
       expect(runScript).toContain('--environment "$DEPLOY_ENV"');
     });
 
@@ -442,6 +518,7 @@ describe('CI/CD & Release Workflow Contract Validation', () => {
       const run = smokeStep!.run!;
       expect(run).toContain('npm run verify:deployment');
       expect(run).toContain('--service-url "$SERVICE_URL"');
+      expect(run).toContain('--picker-url "$PICKER_URL"');
       expect(run).toContain('--service-name "$SERVICE_NAME"');
       expect(run).toContain('--region "$REGION"');
       expect(run).toContain('--project-id "$PROJECT_ID"');
@@ -467,10 +544,16 @@ describe('CI/CD & Release Workflow Contract Validation', () => {
             homepageTrigger: {
               runFunction: 'https://service-abc.a.run.app/workspace/homepage',
             },
+            openLinkUrlPrefixes: ['https://picker-abc.a.run.app/'],
           },
         },
       };
       expect(Value.Check(WorkspaceAddonDeploymentDescriptorSchema, validAddon)).toBe(true);
+      expect(
+        Value.Check(WorkspaceAddonDeploymentDescriptorSchema, {
+          addOns: { common: { openLinkUrlPrefixes: [123] } },
+        })
+      ).toBe(false);
       expect(Value.Check(WorkspaceAddonDeploymentDescriptorSchema, 'not-an-object')).toBe(false);
 
       // Check 4: Workspace Card response validation (action navigation or renderActions)

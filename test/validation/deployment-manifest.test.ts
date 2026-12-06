@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { describe, it, expect } from 'vitest';
 import { Value } from '@sinclair/typebox/value';
 import {
@@ -19,11 +19,13 @@ describe('Google Workspace Add-on Deployment Manifest Generator', () => {
     const { manifest, json } = generateDeploymentManifest({
       templateContent,
       serviceUrl: 'https://service-dev.run.app',
+      pickerUrl: 'https://picker-dev.run.app',
       environment: 'dev',
     });
 
     expect(manifest.addOns.common.name).toBe('INC-IO Docs (Dev)');
     expect(manifest.addOns.common.logoUrl).toBe(DEFAULT_DEV_LOGO_URL);
+    expect(manifest.addOns.common.openLinkUrlPrefixes).toEqual(['https://picker-dev.run.app/']);
     expect(manifest.addOns.common.homepageTrigger?.runFunction).toBe(
       'https://service-dev.run.app/workspace/homepage'
     );
@@ -48,11 +50,13 @@ describe('Google Workspace Add-on Deployment Manifest Generator', () => {
     const { manifest } = generateDeploymentManifest({
       templateContent,
       serviceUrl: 'https://service-prod.run.app',
+      pickerUrl: 'https://picker-prod.run.app',
       environment: 'prod',
     });
 
     expect(manifest.addOns.common.name).toBe('INC-IO Docs');
     expect(manifest.addOns.common.logoUrl).toBe(DEFAULT_PROD_LOGO_URL);
+    expect(manifest.addOns.common.openLinkUrlPrefixes).toEqual(['https://picker-prod.run.app/']);
     expect(Value.Check(DeploymentManifestSchema, manifest)).toBe(true);
   });
 
@@ -61,6 +65,7 @@ describe('Google Workspace Add-on Deployment Manifest Generator', () => {
     const { manifest } = generateDeploymentManifest({
       templateContent,
       serviceUrl: 'https://service-dev.run.app',
+      pickerUrl: 'https://picker-dev.run.app',
       environment: 'dev',
       logoUrl: customUrl,
     });
@@ -72,6 +77,7 @@ describe('Google Workspace Add-on Deployment Manifest Generator', () => {
     const { manifest: devManifest } = generateDeploymentManifest({
       templateContent,
       serviceUrl: 'https://service-dev.run.app',
+      pickerUrl: 'https://picker-dev.run.app',
       environment: 'dev',
       logoVersion: 'abc1234',
     });
@@ -80,6 +86,7 @@ describe('Google Workspace Add-on Deployment Manifest Generator', () => {
     const { manifest: queryManifest } = generateDeploymentManifest({
       templateContent,
       serviceUrl: 'https://service-dev.run.app',
+      pickerUrl: 'https://picker-dev.run.app',
       environment: 'dev',
       logoUrl: 'https://custom.cdn.com/logo.png?token=secret',
       logoVersion: 'v1.2.3',
@@ -105,6 +112,7 @@ describe('Google Workspace Add-on Deployment Manifest Generator', () => {
     const { manifest } = generateDeploymentManifest({
       templateContent,
       serviceUrl: 'https://service.run.app',
+      pickerUrl: 'https://picker.run.app',
       environment: 'dev',
     });
 
@@ -116,6 +124,7 @@ describe('Google Workspace Add-on Deployment Manifest Generator', () => {
     const { manifest } = generateDeploymentManifest({
       templateContent,
       serviceUrl: 'https://service-dev.run.app',
+      pickerUrl: 'https://picker-dev.run.app',
       environment: 'dev',
       addOnName: 'Custom Addon Title',
     });
@@ -123,13 +132,15 @@ describe('Google Workspace Add-on Deployment Manifest Generator', () => {
     expect(manifest.addOns.common.name).toBe('Custom Addon Title');
   });
 
-  it('normalizes trailing slashes and whitespace on serviceUrl without double slashes', () => {
+  it('normalizes trailing slashes and whitespace on serviceUrl and pickerUrl without double slashes', () => {
     const { manifest } = generateDeploymentManifest({
       templateContent,
       serviceUrl: '   https://service-dev.run.app///   ',
+      pickerUrl: '   https://picker-dev.run.app///   ',
       environment: 'dev',
     });
 
+    expect(manifest.addOns.common.openLinkUrlPrefixes).toEqual(['https://picker-dev.run.app/']);
     expect(manifest.addOns.common.homepageTrigger?.runFunction).toBe(
       'https://service-dev.run.app/workspace/homepage'
     );
@@ -146,6 +157,7 @@ describe('Google Workspace Add-on Deployment Manifest Generator', () => {
       generateDeploymentManifest({
         templateContent,
         serviceUrl: 'http://service-dev.run.app',
+        pickerUrl: 'https://picker-dev.run.app',
         environment: 'dev',
       })
     ).toThrow(/HTTPS/i);
@@ -154,6 +166,7 @@ describe('Google Workspace Add-on Deployment Manifest Generator', () => {
       generateDeploymentManifest({
         templateContent,
         serviceUrl: '   ',
+        pickerUrl: 'https://picker-dev.run.app',
         environment: 'dev',
       })
     ).toThrow(/HTTPS/i);
@@ -162,6 +175,36 @@ describe('Google Workspace Add-on Deployment Manifest Generator', () => {
       generateDeploymentManifest({
         templateContent,
         serviceUrl: 'ftp://service.com',
+        pickerUrl: 'https://picker-dev.run.app',
+        environment: 'dev',
+      })
+    ).toThrow(/HTTPS/i);
+  });
+
+  it('fails fast if pickerUrl is not HTTPS or empty', () => {
+    expect(() =>
+      generateDeploymentManifest({
+        templateContent,
+        serviceUrl: 'https://service-dev.run.app',
+        pickerUrl: 'http://picker-dev.run.app',
+        environment: 'dev',
+      })
+    ).toThrow(/HTTPS/i);
+
+    expect(() =>
+      generateDeploymentManifest({
+        templateContent,
+        serviceUrl: 'https://service-dev.run.app',
+        pickerUrl: '   ',
+        environment: 'dev',
+      })
+    ).toThrow(/HTTPS/i);
+
+    expect(() =>
+      generateDeploymentManifest({
+        templateContent,
+        serviceUrl: 'https://service-dev.run.app',
+        pickerUrl: 'ftp://picker.com',
         environment: 'dev',
       })
     ).toThrow(/HTTPS/i);
@@ -177,6 +220,7 @@ describe('Google Workspace Add-on Deployment Manifest Generator', () => {
       generateDeploymentManifest({
         templateContent: invalidTemplate,
         serviceUrl: 'https://service.run.app',
+        pickerUrl: 'https://picker.run.app',
         environment: 'dev',
       })
     ).toThrow(/UNRESOLVED_TOKEN/i);
@@ -187,20 +231,47 @@ describe('Google Workspace Add-on Deployment Manifest Generator', () => {
       generateDeploymentManifest({
         templateContent: '{ invalid json {{BASE_URL}} }',
         serviceUrl: 'https://service.run.app',
+        pickerUrl: 'https://picker.run.app',
         environment: 'dev',
       })
     ).toThrow(/JSON/i);
   });
 
-  it('fails fast if rendered manifest fails schema validation (non-https logoUrl or triggers)', () => {
+  it('fails fast if rendered manifest fails schema validation (non-https logoUrl, triggers, or openLinkUrlPrefixes)', () => {
     expect(() =>
       generateDeploymentManifest({
         templateContent,
         serviceUrl: 'https://service.run.app',
+        pickerUrl: 'https://picker.run.app',
         environment: 'dev',
         logoUrl: 'http://insecure.com/logo.png',
       })
     ).toThrow(/validation failed/i);
+
+    expect(
+      Value.Check(DeploymentManifestSchema, {
+        oauthScopes: ['https://www.googleapis.com/auth/drive'],
+        addOns: {
+          common: {
+            name: 'INC-IO Docs',
+            logoUrl: DEFAULT_PROD_LOGO_URL,
+          },
+        },
+      })
+    ).toBe(false);
+
+    expect(
+      Value.Check(DeploymentManifestSchema, {
+        oauthScopes: ['https://www.googleapis.com/auth/drive'],
+        addOns: {
+          common: {
+            name: 'INC-IO Docs',
+            logoUrl: DEFAULT_PROD_LOGO_URL,
+            openLinkUrlPrefixes: ['http://insecure-picker.run.app/'],
+          },
+        },
+      })
+    ).toBe(false);
   });
 
   it('CLI writes validated deployment manifest encoded as UTF-8 without BOM', () => {
@@ -217,6 +288,8 @@ describe('Google Workspace Add-on Deployment Manifest Generator', () => {
           'infra/generate-deployment-manifest.ts',
           '--service-url',
           'https://cli-test.run.app',
+          '--picker-url',
+          'https://picker-cli-test.run.app/',
           '--environment',
           'dev',
           '--template',
@@ -239,6 +312,7 @@ describe('Google Workspace Add-on Deployment Manifest Generator', () => {
       const parsed = JSON.parse(buffer.toString('utf8')) as DeploymentManifest;
       expect(parsed.addOns.common.name).toBe('INC-IO Docs (Dev)');
       expect(parsed.addOns.common.logoUrl).toBe(DEFAULT_DEV_LOGO_URL);
+      expect(parsed.addOns.common.openLinkUrlPrefixes).toEqual(['https://picker-cli-test.run.app/']);
       expect(parsed.addOns.common.homepageTrigger?.runFunction).toBe(
         'https://cli-test.run.app/workspace/homepage'
       );
@@ -264,6 +338,8 @@ describe('Google Workspace Add-on Deployment Manifest Generator', () => {
           'infra/generate-deployment-manifest.ts',
           '--service-url',
           'https://cli-test.run.app',
+          '--picker-url',
+          'https://picker-cli-test.run.app',
           '--environment',
           'prod',
           '--template',
@@ -292,6 +368,128 @@ describe('Google Workspace Add-on Deployment Manifest Generator', () => {
       if (fs.existsSync(tmpOutput)) {
         fs.unlinkSync(tmpOutput);
       }
+    }
+  });
+
+  it('CLI fails fast when --picker-url is omitted', () => {
+    const tsxCli = require.resolve('tsx/cli');
+    expect(() =>
+      execFileSync(
+        process.execPath,
+        [
+          tsxCli,
+          'infra/generate-deployment-manifest.ts',
+          '--service-url',
+          'https://cli-test.run.app',
+          '--environment',
+          'dev',
+          '--template',
+          templatePath,
+        ],
+        {
+          cwd: path.resolve(__dirname, '../..'),
+          encoding: 'utf8',
+          stdio: 'pipe',
+        }
+      )
+    ).toThrow(/Missing required option "--picker-url"/);
+  });
+
+  it('.env.example documents PICKER_URL and PICKER_ENV', () => {
+    const envExamplePath = path.resolve(__dirname, '../../.env.example');
+    const envExample = fs.readFileSync(envExamplePath, 'utf8');
+    expect(envExample).toMatch(/^PICKER_URL=/m);
+    expect(envExample).toMatch(/^PICKER_ENV=/m);
+  });
+
+  it('tunnel.ps1 has no hardcoded Picker URLs and resolves -PickerUrl -> $env:PICKER_URL -> .env', () => {
+    const tunnelScriptPath = path.resolve(__dirname, '../../infra/tunnel.ps1');
+    const tunnelScript = fs.readFileSync(tunnelScriptPath, 'utf8');
+
+    expect(tunnelScript).not.toMatch(/\.run\.app/i);
+    expect(tunnelScript).toContain('--picker-url');
+
+    const psShell = process.platform === 'win32' ? 'powershell' : 'pwsh';
+    const minimalPath =
+      process.platform === 'win32'
+        ? `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0;${process.env.SystemRoot ?? 'C:\\Windows'}\\System32`
+        : '/usr/local/bin:/usr/bin:/bin';
+    const tmpDir = path.resolve(__dirname, '../../scratch/test-tunnel-env');
+    fs.mkdirSync(tmpDir, { recursive: true });
+    const missingEnvFile = path.resolve(tmpDir, 'missing.env');
+    const populatedEnvFile = path.resolve(tmpDir, 'populated.env');
+
+    try {
+      fs.writeFileSync(populatedEnvFile, 'PICKER_URL="https://picker-dotenv.example.com/"\n', 'utf8');
+
+      // 1. Fails fast when unset across -PickerUrl, $env:PICKER_URL, and .env
+      const failResult = spawnSync(
+        psShell,
+        ['-NoProfile', '-File', tunnelScriptPath, '-SkipInstall', '-EnvFile', missingEnvFile],
+        {
+          cwd: path.resolve(__dirname, '../..'),
+          env: { ...process.env, PICKER_URL: '', PATH: minimalPath },
+          encoding: 'utf8',
+        }
+      );
+      expect(failResult.error).toBeUndefined();
+      expect(failResult.status).not.toBe(0);
+      const failOutput = `${failResult.stdout ?? ''}\n${failResult.stderr ?? ''}`;
+      expect(failOutput).toMatch(/PICKER_URL/);
+      expect(failOutput).toMatch(/-PickerUrl/);
+
+      // 2. Resolves from .env when -PickerUrl and $env:PICKER_URL are unset
+      const dotenvResult = spawnSync(
+        psShell,
+        ['-NoProfile', '-File', tunnelScriptPath, '-SkipInstall', '-EnvFile', populatedEnvFile],
+        {
+          cwd: path.resolve(__dirname, '../..'),
+          env: { ...process.env, PICKER_URL: '', PATH: minimalPath },
+          encoding: 'utf8',
+        }
+      );
+      expect(dotenvResult.error).toBeUndefined();
+      const dotenvOutput = `${dotenvResult.stdout ?? ''}\n${dotenvResult.stderr ?? ''}`;
+      expect(dotenvOutput).toContain('https://picker-dotenv.example.com/');
+
+      // 3. $env:PICKER_URL overrides .env
+      const envResult = spawnSync(
+        psShell,
+        ['-NoProfile', '-File', tunnelScriptPath, '-SkipInstall', '-EnvFile', populatedEnvFile],
+        {
+          cwd: path.resolve(__dirname, '../..'),
+          env: { ...process.env, PICKER_URL: 'https://picker-env.example.com', PATH: minimalPath },
+          encoding: 'utf8',
+        }
+      );
+      expect(envResult.error).toBeUndefined();
+      const envOutput = `${envResult.stdout ?? ''}\n${envResult.stderr ?? ''}`;
+      expect(envOutput).toContain('https://picker-env.example.com');
+
+      // 4. -PickerUrl overrides $env:PICKER_URL and .env
+      const paramResult = spawnSync(
+        psShell,
+        [
+          '-NoProfile',
+          '-File',
+          tunnelScriptPath,
+          '-PickerUrl',
+          'https://picker-param.example.com',
+          '-SkipInstall',
+          '-EnvFile',
+          populatedEnvFile,
+        ],
+        {
+          cwd: path.resolve(__dirname, '../..'),
+          env: { ...process.env, PICKER_URL: 'https://picker-env.example.com', PATH: minimalPath },
+          encoding: 'utf8',
+        }
+      );
+      expect(paramResult.error).toBeUndefined();
+      const paramOutput = `${paramResult.stdout ?? ''}\n${paramResult.stderr ?? ''}`;
+      expect(paramOutput).toContain('https://picker-param.example.com');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });
